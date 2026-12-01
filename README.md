@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://openvlsi.org/docs/">
+  <a href="https://docs.openvlsi.org/">
     <img alt="Documentation" src="https://img.shields.io/website?down_message=offline&label=docs&up_color=4d4d4d&up_message=online&url=https%3A%2F%2Fopenvlsi.org%2Fdocs"
   ></a>
   <a href="https://openvlsi.org/">
