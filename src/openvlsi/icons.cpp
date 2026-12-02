@@ -170,30 +170,45 @@ QIcon tabIcon(const QString &name, int size) {
 }
 
 QPixmap appLogo(int size) {
-    static const QPixmap logo = [] {
+    static const QByteArray artwork = [] {
         const auto appDir = QCoreApplication::applicationDirPath().toStdString();
         const std::vector<std::filesystem::path> candidates = {
-            std::filesystem::path(appDir) / "logo.png",
-            std::filesystem::path(appDir) / "assets" / "logo.png",
-            std::filesystem::path(appDir) / ".." / "share" / "openvlsi" / "assets" / "logo.png",
-            std::filesystem::path(appDir) / ".." / "Resources" / "assets" / "logo.png",
-            std::filesystem::path(appDir) / ".." / ".." / ".." / ".." / "assets" / "logo.png",
+            std::filesystem::path(appDir) / "logo.svg",
+            std::filesystem::path(appDir) / "assets" / "logo.svg",
+            std::filesystem::path(appDir) / ".." / "share" / "openvlsi" / "assets" / "logo.svg",
+            std::filesystem::path(appDir) / ".." / "Resources" / "assets" / "logo.svg",
+            std::filesystem::path(appDir) / ".." / ".." / ".." / ".." / "assets" / "logo.svg",
 #ifdef OPENVLSI_SOURCE_DIR
-            std::filesystem::path(OPENVLSI_SOURCE_DIR) / "assets" / "logo.png",
+            std::filesystem::path(OPENVLSI_SOURCE_DIR) / "assets" / "logo.svg",
 #endif
-            std::filesystem::path("assets") / "logo.png",
-            std::filesystem::path("/usr/share/openvlsi/logo.png"),
+            std::filesystem::path("assets") / "logo.svg",
+            std::filesystem::path("/usr/share/openvlsi/logo.svg"),
         };
         for (const auto &candidate : candidates) {
             std::error_code status;
-            if (std::filesystem::is_regular_file(candidate, status) && !status)
-                return QPixmap(QString::fromStdString(candidate.string()));
+            if (!std::filesystem::is_regular_file(candidate, status) || status)
+                continue;
+            QFile file(QString::fromStdString(candidate.string()));
+            if (file.open(QIODevice::ReadOnly))
+                return file.readAll();
         }
-        return QPixmap();
+        return QByteArray();
     }();
-    if (logo.isNull() || size <= 0)
-        return logo;
-    return logo.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+
+    if (artwork.isEmpty())
+        return {};
+
+    QSvgRenderer renderer(artwork);
+    if (!renderer.isValid())
+        return {};
+
+    renderer.setAspectRatioMode(Qt::KeepAspectRatio);
+    const int renderSize = size > 0 ? size : 256;
+    QPixmap logo(renderSize, renderSize);
+    logo.fill(Qt::transparent);
+    QPainter painter(&logo);
+    renderer.render(&painter, QRectF(0, 0, renderSize, renderSize));
+    return logo;
 }
 
 } // namespace openvlsi
