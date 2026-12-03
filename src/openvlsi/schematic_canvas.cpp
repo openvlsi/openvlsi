@@ -78,6 +78,34 @@ QCursor commentPlacementCursor() {
     return pixmap.isNull() ? QCursor(Qt::IBeamCursor) : QCursor(pixmap);
 }
 
+openvlsi::ItemState symbolState(const QGraphicsItem *symbol) {
+    if (symbol->data(6).toBool())
+        return openvlsi::ItemState::Pressed;
+    if (symbol->isSelected())
+        return openvlsi::ItemState::Active;
+    if (symbol->data(4).toBool())
+        return openvlsi::ItemState::Hover;
+    return openvlsi::ItemState::Inactive;
+}
+
+void applySymbolState(QGraphicsItem *symbol) {
+    if (!symbol)
+        return;
+    const auto color = openvlsi::itemStateColor(symbolState(symbol));
+    if (auto *label = symbolChild(symbol, QStringLiteral("symbol-label")))
+        static_cast<QGraphicsTextItem *>(label)->setDefaultTextColor(color);
+    for (auto *child : symbol->childItems()) {
+        if (child->data(0).toString() == QStringLiteral("symbol-value"))
+            static_cast<QGraphicsTextItem *>(child)->setDefaultTextColor(color);
+    }
+    if (auto *commentText = symbolChild(symbol, QStringLiteral("comment-text")))
+        static_cast<QGraphicsTextItem *>(commentText)->setDefaultTextColor(color);
+    if (auto *effect = symbolArtworkEffect(symbol)) {
+        effect->setColor(color);
+        effect->setEnabled(true);
+    }
+}
+
 void applySymbolSelectedStyle(QGraphicsItem *symbol, bool selected) {
     if (!symbol)
         return;
@@ -86,36 +114,14 @@ void applySymbolSelectedStyle(QGraphicsItem *symbol, bool selected) {
     const bool comment = symbolChild(symbol, QStringLiteral("comment-text")) != nullptr;
     if (auto *highlight = symbolChild(symbol, QStringLiteral("symbol-highlight")))
         highlight->setVisible(selected && comment);
-    if (auto *label = symbolChild(symbol, QStringLiteral("symbol-label")))
-        static_cast<QGraphicsTextItem *>(label)->setDefaultTextColor(selected ? openvlsi::uiColor(openvlsi::UiColor::Accent4)
-                                                                              : openvlsi::uiColor(openvlsi::UiColor::Axis1));
-    for (auto *child : symbol->childItems()) {
-        if (child->data(0).toString() == QStringLiteral("symbol-value"))
-            static_cast<QGraphicsTextItem *>(child)->setDefaultTextColor(selected ? openvlsi::uiColor(openvlsi::UiColor::Accent4)
-                                                                                  : openvlsi::uiColor(openvlsi::UiColor::Text1));
-    }
-    if (auto *commentText = symbolChild(symbol, QStringLiteral("comment-text")))
-        static_cast<QGraphicsTextItem *>(commentText)
-            ->setDefaultTextColor(selected ? openvlsi::uiColor(openvlsi::UiColor::Accent4) : openvlsi::uiColor(openvlsi::UiColor::Text1));
-    if (auto *effect = symbolArtworkEffect(symbol)) {
-        const auto hovered = symbol->data(4).toBool();
-        effect->setColor(hovered
-                             ? openvlsi::uiColor(openvlsi::UiColor::Accent5)
-                             : (selected ? openvlsi::uiColor(openvlsi::UiColor::Accent4) : openvlsi::uiColor(openvlsi::UiColor::Axis1)));
-        effect->setEnabled(true);
-    }
+    applySymbolState(symbol);
 }
 
 void applySymbolHoverStyle(QGraphicsItem *symbol, bool hovered) {
     if (!symbol)
         return;
     symbol->setData(4, hovered);
-    if (auto *effect = symbolArtworkEffect(symbol)) {
-        effect->setColor(
-            hovered ? openvlsi::uiColor(openvlsi::UiColor::Accent5)
-                    : (symbol->isSelected() ? openvlsi::uiColor(openvlsi::UiColor::Accent4) : openvlsi::uiColor(openvlsi::UiColor::Axis1)));
-        effect->setEnabled(true);
-    }
+    applySymbolState(symbol);
 }
 
 class SchematicCanvasImpl : public SchematicCanvas {
@@ -267,11 +273,13 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 ++it;
         }
         applySelection(selectedInstances_);
+        applyNetState(activeNetId_);
         if (symbolSelected_)
             symbolSelected_(selectedInstanceId());
     }
 
     void clearSelection() override {
+        setActiveNet(0);
         selectedInstances_.clear();
         applySelection({});
         if (symbolSelected_)
@@ -355,10 +363,18 @@ class SchematicCanvasImpl : public SchematicCanvas {
     }
 
     void drawBackground(QPainter *painter, const QRectF &rect) override {
-        painter->fillRect(rect, openvlsi::uiColor(openvlsi::UiColor::Background2));
+        const auto background = openvlsi::uiColor(openvlsi::UiColor::Background2);
+        painter->fillRect(rect, background);
         if (gridVisible_) {
+            // Blend the grid toward the canvas background so it reads as a
+            // texture rather than a set of bright lines.
+            const auto fade = [&background](const QColor &color, qreal amount) {
+                return QColor::fromRgbF(color.redF() * (1.0 - amount) + background.redF() * amount,
+                                        color.greenF() * (1.0 - amount) + background.greenF() * amount,
+                                        color.blueF() * (1.0 - amount) + background.blueF() * amount);
+            };
             const qreal step = 20.0;
-            QPen minor(openvlsi::uiColor(openvlsi::UiColor::Grid1));
+            QPen minor(fade(openvlsi::uiColor(openvlsi::UiColor::Grid1), 0.30));
             minor.setWidthF(0.5);
             painter->setPen(minor);
             const int left = static_cast<int>(std::floor(rect.left() / step));
@@ -369,7 +385,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 painter->drawLine(QPointF(x * step, rect.top()), QPointF(x * step, rect.bottom()));
             for (int y = top; y <= bottom; ++y)
                 painter->drawLine(QPointF(rect.left(), y * step), QPointF(rect.right(), y * step));
-            QPen major(openvlsi::uiColor(openvlsi::UiColor::Grid2));
+            QPen major(fade(openvlsi::uiColor(openvlsi::UiColor::Grid2), 0.15));
             major.setWidthF(1.0);
             painter->setPen(major);
             const auto majorStep = step * 5;
@@ -470,6 +486,19 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 event->accept();
                 return;
             }
+            openvlsi::ObjectId clickedNetId = 0;
+            if (kind == QStringLiteral("wire"))
+                clickedNetId = item->data(1).toULongLong();
+            else if (!item || kind.isEmpty())
+                clickedNetId = netIdAtPosition(event->pos());
+            if (clickedNetId != 0) {
+                clearSelection();
+                pressedNetId_ = clickedNetId;
+                setActiveNet(clickedNetId);
+                event->accept();
+                return;
+            }
+            setActiveNet(0);
             if (kind == QStringLiteral("pin")) {
                 wireStart_ = item;
                 setPinHighlights(item);
@@ -478,6 +507,9 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 return;
             }
             if (kind == QStringLiteral("net-label")) {
+                clearSelection();
+                pressedNetId_ = item->data(1).toULongLong();
+                setActiveNet(pressedNetId_);
                 netLabelDrag_ = item;
                 netLabelDragNetId_ = item->data(1).toULongLong();
                 netLabelDragOriginScene_ = mapToScene(event->pos());
@@ -488,6 +520,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
             }
             if (auto *target = schematicItemOwner(item)) {
                 const auto targetId = target->data(1).toULongLong();
+                target->setData(6, true);
                 const bool additive =
                     event->modifiers().testFlag(Qt::ControlModifier) || event->modifiers().testFlag(Qt::ShiftModifier);
                 if (additive) {
@@ -618,6 +651,19 @@ class SchematicCanvasImpl : public SchematicCanvas {
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            for (auto *item : scene()->items()) {
+                if (isSelectableSchematicItem(item) && item->data(6).toBool()) {
+                    item->setData(6, false);
+                    applySymbolState(item);
+                }
+            }
+            if (pressedNetId_ != 0) {
+                const auto netId = pressedNetId_;
+                pressedNetId_ = 0;
+                applyNetState(netId);
+            }
+        }
         if (panning_ && event->button() == Qt::MiddleButton) {
             panning_ = false;
             if (placeSymbolMode_)
@@ -797,16 +843,43 @@ class SchematicCanvasImpl : public SchematicCanvas {
 
     QGraphicsItem *symbolById(openvlsi::ObjectId instanceId) { return itemById(instanceId); }
 
-    void setNetHovered(openvlsi::ObjectId netId, bool hovered) {
+    openvlsi::ItemState netState(openvlsi::ObjectId netId) const {
+        if (netId != 0 && netId == pressedNetId_)
+            return openvlsi::ItemState::Pressed;
+        if (netId != 0 && netId == activeNetId_)
+            return openvlsi::ItemState::Active;
+        if (netId != 0 && netId == hoveredNetId_)
+            return openvlsi::ItemState::Hover;
+        return openvlsi::ItemState::Inactive;
+    }
+
+    void applyNetState(openvlsi::ObjectId netId) {
         if (netId == 0 || !scene())
             return;
-        const auto color = openvlsi::uiColor(hovered ? openvlsi::UiColor::Accent5 : openvlsi::UiColor::Accent4);
+        const auto state = netState(netId);
+        const auto wireColor = openvlsi::itemStateColor(state, true);
+        const auto labelColor = openvlsi::netLabelColor(state);
         for (auto *item : scene()->items()) {
-            if (item->data(0).toString() != QStringLiteral("wire") || item->data(1).toULongLong() != netId)
+            if (item->data(1).toULongLong() != netId)
                 continue;
-            if (auto *wire = dynamic_cast<QGraphicsPathItem *>(item))
-                wire->setPen(QPen(color, 2));
+            const auto kind = item->data(0).toString();
+            if (kind == QStringLiteral("wire")) {
+                if (auto *wire = dynamic_cast<QGraphicsPathItem *>(item))
+                    wire->setPen(QPen(wireColor, 2));
+            } else if (kind == QStringLiteral("net-label")) {
+                if (auto *label = dynamic_cast<QGraphicsTextItem *>(item))
+                    label->setDefaultTextColor(labelColor);
+            }
         }
+    }
+
+    void setActiveNet(openvlsi::ObjectId netId) {
+        if (netId == activeNetId_)
+            return;
+        const auto previous = activeNetId_;
+        activeNetId_ = netId;
+        applyNetState(previous);
+        applyNetState(netId);
     }
 
     void updateHover(const QPoint &position) {
@@ -826,9 +899,10 @@ class SchematicCanvasImpl : public SchematicCanvas {
 
         const auto netId = netIdAtPosition(position);
         if (netId != hoveredNetId_) {
-            setNetHovered(hoveredNetId_, false);
+            const auto previous = hoveredNetId_;
             hoveredNetId_ = netId;
-            setNetHovered(hoveredNetId_, true);
+            applyNetState(previous);
+            applyNetState(netId);
         }
     }
 
@@ -836,8 +910,9 @@ class SchematicCanvasImpl : public SchematicCanvas {
         if (auto *previous = itemById(hoveredInstanceId_))
             applySymbolHoverStyle(previous, false);
         hoveredInstanceId_ = 0;
-        setNetHovered(hoveredNetId_, false);
+        const auto previousNet = hoveredNetId_;
         hoveredNetId_ = 0;
+        applyNetState(previousNet);
     }
 
     // Selection is view state expressed over stable domain ids, so it survives
@@ -1080,6 +1155,8 @@ class SchematicCanvasImpl : public SchematicCanvas {
     std::set<openvlsi::ObjectId> selectedInstances_;
     openvlsi::ObjectId hoveredInstanceId_ = 0;
     openvlsi::ObjectId hoveredNetId_ = 0;
+    openvlsi::ObjectId activeNetId_ = 0;
+    openvlsi::ObjectId pressedNetId_ = 0;
     bool updatingSelection_ = false;
     bool viewInitialized_ = false;
     qreal zoom_ = 1.0;

@@ -1202,6 +1202,8 @@ class DocumentWindow : public QMainWindow {
             if (appearanceMode_ != openvlsi::AppearanceMode::System)
                 return;
             openvlsi::applyAppearance(appearanceMode_);
+            if (const auto logo = openvlsi::appLogo(); !logo.isNull())
+                setWindowIcon(QIcon(logo));
             refreshAppearance();
         });
 #endif
@@ -3385,9 +3387,13 @@ class DocumentWindow : public QMainWindow {
         const auto id = static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index).toULongLong());
         // Icon editor tabs carry no project cell id.
         if (id == 0) {
+            if (schematicHierarchy_)
+                schematicHierarchy_->setActiveItem(0);
             showSchematicIconEditorTab();
             return;
         }
+        if (schematicHierarchy_)
+            schematicHierarchy_->setActiveItem(id);
         showingIconEditor_ = false;
         if (schematicPropertiesTabs_)
             schematicPropertiesTabs_->setVisible(true);
@@ -3583,6 +3589,8 @@ class DocumentWindow : public QMainWindow {
         if (!layoutCellTabs_ || index < 0 || !project_)
             return;
         const auto id = static_cast<openvlsi::ObjectId>(layoutCellTabs_->tabBar()->tabData(index).toULongLong());
+        if (layoutHierarchy_)
+            layoutHierarchy_->setActiveItem(id);
         const auto &project = project_->project();
         if (project.proceduralLayouts.contains(id)) {
             showProceduralLayoutEditor(id);
@@ -12340,10 +12348,15 @@ class DocumentWindow : public QMainWindow {
             activeProceduralLayoutId_ = 0;
         if (activeLayoutId_ != 0 && !openLayoutTabs_.contains(activeLayoutId_))
             activeLayoutId_ = 0;
-        if (schematicHierarchy_)
+        if (schematicHierarchy_) {
             schematicHierarchy_->setProject(project);
-        if (layoutHierarchy_)
+            schematicHierarchy_->setActiveItem(activeSchematicId_);
+        }
+        if (layoutHierarchy_) {
             layoutHierarchy_->setProject(project);
+            layoutHierarchy_->setActiveItem(activeProceduralLayoutId_ != 0 ? activeProceduralLayoutId_
+                                                                           : activeLayoutId_);
+        }
         if (layersPanel_)
             layersPanel_->setProject(project, activeLayoutId_);
         if (schematicCellTabs_) {
@@ -12794,7 +12807,7 @@ class DocumentWindow : public QMainWindow {
             if (net.name.empty())
                 continue;
             auto *label = scene->addText(QString::fromStdString(net.name));
-            label->setDefaultTextColor(openvlsi::uiColor(openvlsi::UiColor::Accent5));
+            label->setDefaultTextColor(openvlsi::netLabelColor());
             label->setData(0, QStringLiteral("net-label"));
             label->setData(1, QVariant::fromValue<qulonglong>(netId));
             label->setPos(net.x, -net.y);
@@ -12985,7 +12998,7 @@ class DocumentWindow : public QMainWindow {
                     path.moveTo(branch.points.front());
                     for (std::size_t index = 1; index < branch.points.size(); ++index)
                         path.lineTo(branch.points[index]);
-                    auto *wire = scene->addPath(path, QPen(openvlsi::uiColor(openvlsi::UiColor::Accent4), 2));
+                    auto *wire = scene->addPath(path, QPen(openvlsi::uiColor(openvlsi::UiColor::Text2), 2));
                     wire->setZValue(-1);
                     wire->setData(0, QStringLiteral("wire"));
                     wire->setData(1, QVariant::fromValue<qulonglong>(netId));
@@ -13453,6 +13466,8 @@ class DocumentWindow : public QMainWindow {
         appearanceMode_ = mode;
         openvlsi::saveAppearanceMode(mode);
         openvlsi::applyAppearance(mode);
+        if (const auto logo = openvlsi::appLogo(); !logo.isNull())
+            setWindowIcon(QIcon(logo));
         refreshAppearance();
         statusBar()->showMessage(mode == openvlsi::AppearanceMode::System
                                      ? QStringLiteral("Following the system appearance")
@@ -13475,6 +13490,10 @@ class DocumentWindow : public QMainWindow {
             layersPanel_->setProject(project_->project(), activeLayoutId_);
         if (schematicPropertiesPanel_)
             schematicPropertiesPanel_->refreshAppearance();
+        if (schematicHierarchy_)
+            schematicHierarchy_->refreshAppearance();
+        if (layoutHierarchy_)
+            layoutHierarchy_->refreshAppearance();
         if (startupView_)
             startupView_->refreshAppearance();
         if (reportHighlighter_)
@@ -15301,6 +15320,8 @@ class DocumentWindow : public QMainWindow {
     QWidget *makeEditor(const QString &title, bool layoutEditor) {
         auto *editor = new QWidget;
         auto *editorLayout = new QVBoxLayout(editor);
+        editorLayout->setContentsMargins(0, 0, 0, 0);
+        editorLayout->setSpacing(0);
         QGraphicsView *view = nullptr;
         if (!layoutEditor) {
             schematicCanvas_ = createSchematicCanvas();
@@ -15884,7 +15905,17 @@ class DocumentWindow : public QMainWindow {
         view->setBackgroundBrush(openvlsi::uiColor(openvlsi::UiColor::Background2));
         view->setAlignment(Qt::AlignCenter);
         view->setAccessibleName(title);
-        editorLayout->addWidget(view, 1);
+        // Enclose the canvas in a flat frame that touches the document tabs
+        // above, so the editor reads as one panel instead of a floating view.
+        view->setFrameShape(QFrame::NoFrame);
+        auto *canvasFrame = new QFrame;
+        canvasFrame->setFrameShape(QFrame::StyledPanel);
+        canvasFrame->setFrameShadow(QFrame::Plain);
+        auto *canvasLayout = new QVBoxLayout(canvasFrame);
+        canvasLayout->setContentsMargins(0, 0, 0, 0);
+        canvasLayout->setSpacing(0);
+        canvasLayout->addWidget(view);
+        editorLayout->addWidget(canvasFrame, 1);
         return editor;
     }
 
@@ -15908,6 +15939,23 @@ class DocumentWindow : public QMainWindow {
         auto addShortcut = [this](QAction *action, const QString &id, openvlsi::ShortcutScope scope,
                                   const QKeySequence &sequence) {
             shortcuts_.registerAction(action, id, action->text(), scope, sequence);
+        };
+
+        // The spacers give each tool group breathing room, but collapse toward
+        // zero when the canvas is too short to show the whole toolbar.
+        struct GroupSpacer : QWidget {
+            explicit GroupSpacer(QWidget *parent) : QWidget(parent) {
+                setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+                setMinimumSize(0, 0);
+                setMaximumSize(4, 4);
+            }
+            QSize sizeHint() const override { return QSize(4, 4); }
+            QSize minimumSizeHint() const override { return QSize(0, 0); }
+        };
+        auto addGroupSeparator = [toolbar] {
+            toolbar->addWidget(new GroupSpacer(toolbar));
+            toolbar->addSeparator();
+            toolbar->addWidget(new GroupSpacer(toolbar));
         };
 
         auto *selectTool = addTool(QStringLiteral("mouse-pointer-2"), QStringLiteral("Select"));
@@ -16125,7 +16173,7 @@ class DocumentWindow : public QMainWindow {
                         .arg(QString::fromStdString(layoutCanvas_->pathLayerName()))
                         .arg(layoutCanvas_->pathWidth()));
             });
-            toolbar->addSeparator();
+            addGroupSeparator();
             auto *hierarchyUpTool = addTool(QStringLiteral("arrow-up"), QStringLiteral("Hierarchy Go Up"));
             hierarchyUpTool->setToolTip(QStringLiteral("Go to the parent layout (Alt+Up)"));
             hierarchyUpTool->setStatusTip(hierarchyUpTool->toolTip());
@@ -16247,7 +16295,7 @@ class DocumentWindow : public QMainWindow {
             statusBar()->showMessage(QStringLiteral("Click in the schematic to place a comment"));
         });
 
-        toolbar->addSeparator();
+        addGroupSeparator();
         auto *toggleGridTool = addTool(QStringLiteral("grid-3x3"), QStringLiteral("Toggle Grid"));
         toggleGridTool->setCheckable(true);
         toggleGridTool->setChecked(true);
@@ -16280,7 +16328,7 @@ class DocumentWindow : public QMainWindow {
                 schematicCanvas_->fitToContent();
         });
 
-        toolbar->addSeparator();
+        addGroupSeparator();
         auto *rotateTool = addTool(QStringLiteral("rotate-cw"), QStringLiteral("Rotate"));
         rotateTool->setToolTip(QStringLiteral("Rotate selected devices (Shift+R)"));
         rotateTool->setStatusTip(QStringLiteral("Rotate selected devices (Shift+R)"));
@@ -16300,7 +16348,7 @@ class DocumentWindow : public QMainWindow {
                 schematicCanvas_->flipSelectedSymbols();
         });
 
-        toolbar->addSeparator();
+        addGroupSeparator();
         auto *upTool = addTool(QStringLiteral("arrow-up"), QStringLiteral("Go Up the Hierarchy"));
         upTool->setToolTip(QStringLiteral("Go to the parent schematic (Alt+Up)"));
         upTool->setStatusTip(upTool->toolTip());
@@ -16314,7 +16362,7 @@ class DocumentWindow : public QMainWindow {
                     QKeySequence(QStringLiteral("Alt+Down")));
         connect(downTool, &QAction::triggered, this, [this] { openSelectedSchematicCell(); });
 
-        toolbar->addSeparator();
+        addGroupSeparator();
         auto *wrapTool = addTool(QStringLiteral("package"), QStringLiteral("Wrap into Symbol"));
         wrapTool->setToolTip(QStringLiteral("Wrap selected schematic instances into a hierarchical block"));
         wrapTool->setStatusTip(wrapTool->toolTip());

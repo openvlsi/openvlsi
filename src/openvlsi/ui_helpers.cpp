@@ -215,7 +215,14 @@ QPixmap layerPreviewIcon(const LayerStyle &style) {
 }
 
 void drawCanvasAxes(QPainter &painter, const QRectF &exposed) {
-    QPen axisPen(openvlsi::uiColor(openvlsi::UiColor::GridAxis));
+    // Keep the axes visible but blend them toward the canvas background so they
+    // do not stand out more than the softened grid.
+    const auto background = openvlsi::uiColor(openvlsi::UiColor::Background2);
+    const auto axis = openvlsi::uiColor(openvlsi::UiColor::GridAxis);
+    constexpr qreal blendAmount = 0.40;
+    QPen axisPen(QColor::fromRgbF(axis.redF() * (1.0 - blendAmount) + background.redF() * blendAmount,
+                                       axis.greenF() * (1.0 - blendAmount) + background.greenF() * blendAmount,
+                                       axis.blueF() * (1.0 - blendAmount) + background.blueF() * blendAmount));
     axisPen.setCosmetic(true);
     axisPen.setWidthF(1.2);
     painter.setPen(axisPen);

@@ -262,7 +262,7 @@ class ActivityPanel : public QWidget {
     QPushButton *sendButton_ = nullptr;
     QPushButton *cancelButton_ = nullptr;
     QLabel *agentActivity_ = nullptr;
-    QListWidget *mcpServers_ = nullptr;
+    QTableWidget *mcpServers_ = nullptr;
     std::unique_ptr<AgentBackend> agentBackend_;
     std::vector<AgentSession> agentSessions_;
     std::vector<AgentSessionSummary> pastAgentSessions_;
@@ -330,6 +330,7 @@ class StartupView : public QWidget {
     QListWidget *recent_ = nullptr;
     QLabel *subtitle_ = nullptr;
     QLabel *newsPlaceholder_ = nullptr;
+    QLabel *logo_ = nullptr;
     CreateProjectCallback onCreateProject_;
     OpenProjectCallback onOpenProject_;
     OpenRecentCallback onOpenRecent_;

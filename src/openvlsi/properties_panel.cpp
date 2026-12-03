@@ -104,6 +104,7 @@ PropertiesPanel::PropertiesPanel(bool showDisplay, QWidget *parent) : QWidget(pa
     parametersHeaderLayout->addWidget(removeParameterButton_);
     detailsLayout->addWidget(parametersHeader_);
     parameters_ = new QTableWidget(0, 2);
+    parameters_->setAlternatingRowColors(true);
     parameters_->setHorizontalHeaderLabels({QStringLiteral("Name"), QStringLiteral("Value")});
     parameters_->setAccessibleName(QStringLiteral("Parameters"));
     parameters_->setSelectionBehavior(QAbstractItemView::SelectRows);

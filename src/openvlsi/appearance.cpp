@@ -12,6 +12,7 @@
 #include <QStyle>
 #include <QStyleHints>
 #include <QStyleOption>
+#include <QStyleOptionViewItem>
 
 #include <algorithm>
 
@@ -26,6 +27,17 @@ class OpenVLSIStyle : public QProxyStyle {
 
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter,
                        const QWidget *widget) const override {
+        if (element == PE_PanelItemViewItem) {
+            if (const auto *viewItem = qstyleoption_cast<const QStyleOptionViewItem *>(option);
+                viewItem && (viewItem->state & State_Selected)) {
+                auto selected = *viewItem;
+                const auto selection = mutedSelectionColor();
+                selected.palette.setColor(QPalette::Active, QPalette::Highlight, selection);
+                selected.palette.setColor(QPalette::Inactive, QPalette::Highlight, selection);
+                QProxyStyle::drawPrimitive(element, &selected, painter, widget);
+                return;
+            }
+        }
         if (element != PE_IndicatorTabClose) {
             QProxyStyle::drawPrimitive(element, option, painter, widget);
             return;
@@ -53,38 +65,49 @@ constexpr auto kAppearanceKey = "appearance/mode";
 QPalette lightPalette() { return QApplication::style()->standardPalette(); }
 
 QPalette darkPalette() {
+    // OpenVLSI brand palette taken from the logo: accent red, neutral gray,
+    // and near-black ink. The ink anchors the window and canvas background,
+    // the gray marks borders, hover states, and selected tabs, and the red
+    // marks selection and links. Fusion derives its chrome (toolbars, tab
+    // bars, buttons) from QPalette::Button and lightens it, so the button
+    // surface is a shade of the ink rather than the gray itself; otherwise
+    // those areas read as light gray instead of the brand's dark chrome.
     auto palette = lightPalette();
-    const QColor window(QStringLiteral("#353535"));
-    const QColor base(QStringLiteral("#2a2a2a"));
-    const QColor button(QStringLiteral("#3c3c3c"));
-    const QColor text(QStringLiteral("#f0f0f0"));
+    const QColor accent(QStringLiteral("#ff002b"));
+    const QColor gray(QStringLiteral("#4d4d4d"));
+    const QColor ink(QStringLiteral("#1a1a1a"));
+    const QColor surface(QStringLiteral("#262626"));
+    const QColor text(QStringLiteral("#f2f2f2"));
     const QColor disabled(QStringLiteral("#8a8a8a"));
 
-    palette.setColor(QPalette::Window, window);
+    palette.setColor(QPalette::Window, ink);
     palette.setColor(QPalette::WindowText, text);
-    palette.setColor(QPalette::Base, base);
-    palette.setColor(QPalette::AlternateBase, QColor(QStringLiteral("#333333")));
-    palette.setColor(QPalette::ToolTipBase, base);
+    palette.setColor(QPalette::Base, ink);
+    palette.setColor(QPalette::AlternateBase, QColor(QStringLiteral("#242424")));
+    palette.setColor(QPalette::ToolTipBase, ink);
     palette.setColor(QPalette::ToolTipText, text);
-    palette.setColor(QPalette::PlaceholderText, QColor(QStringLiteral("#9f9f9f")));
+    palette.setColor(QPalette::PlaceholderText, QColor(QStringLiteral("#9a9a9a")));
     palette.setColor(QPalette::Text, text);
-    palette.setColor(QPalette::Button, button);
+    palette.setColor(QPalette::Button, surface);
     palette.setColor(QPalette::ButtonText, text);
-    palette.setColor(QPalette::BrightText, QColor(QStringLiteral("#ff6b6b")));
-    palette.setColor(QPalette::Light, QColor(QStringLiteral("#6a6a6a")));
-    palette.setColor(QPalette::Midlight, QColor(QStringLiteral("#555555")));
-    palette.setColor(QPalette::Mid, QColor(QStringLiteral("#4a4a4a")));
-    palette.setColor(QPalette::Dark, QColor(QStringLiteral("#222222")));
-    palette.setColor(QPalette::Shadow, QColor(QStringLiteral("#151515")));
-    palette.setColor(QPalette::Highlight, QColor(QStringLiteral("#2a82da")));
+    palette.setColor(QPalette::BrightText, QColor(QStringLiteral("#ffffff")));
+    palette.setColor(QPalette::Light, gray);
+    palette.setColor(QPalette::Midlight, gray);
+    palette.setColor(QPalette::Mid, gray);
+    palette.setColor(QPalette::Dark, QColor(QStringLiteral("#0f0f0f")));
+    palette.setColor(QPalette::Shadow, QColor(QStringLiteral("#0b0b0b")));
+    palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#ffffff")));
-    palette.setColor(QPalette::Link, QColor(QStringLiteral("#4fa3ff")));
-    palette.setColor(QPalette::LinkVisited, QColor(QStringLiteral("#b08cff")));
+    palette.setColor(QPalette::Link, accent);
+    palette.setColor(QPalette::LinkVisited, QColor(QStringLiteral("#ff6680")));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    palette.setColor(QPalette::Accent, accent);
+#endif
     palette.setColor(QPalette::Disabled, QPalette::WindowText, disabled);
     palette.setColor(QPalette::Disabled, QPalette::Text, disabled);
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled);
     palette.setColor(QPalette::Disabled, QPalette::HighlightedText, disabled);
-    palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(QStringLiteral("#505050")));
+    palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(QStringLiteral("#5c5c5c")));
     return palette;
 }
 

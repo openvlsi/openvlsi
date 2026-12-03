@@ -54,11 +54,14 @@ class ProjectPanel : public QWidget {
     void setLayoutFlattenState(std::shared_ptr<std::set<openvlsi::ObjectId>> state);
     void setHideSystemVerilog(bool hide);
     void setProject(const openvlsi::Project &project);
+    void setActiveItem(openvlsi::ObjectId id);
+    void refreshAppearance();
 
   private:
     openvlsi::ObjectId selectedCellId() const;
     void updateRemoveButton();
     void rebuildTree();
+    void applyActiveItemFont();
     void showContextMenu(const QPoint &pos);
     static bool filterTreeItem(QTreeWidgetItem *item, const QString &needle);
     void applyFilter(const QString &text);
@@ -90,6 +93,7 @@ class ProjectPanel : public QWidget {
     RenameChildCallback onRenameInstance_;
     RenameChildCallback onRenamePlannedDevice_;
     RenameChildCallback onRenameShape_;
+    openvlsi::ObjectId activeItemId_ = 0;
     bool showLayoutHierarchy_ = true;
     bool hideSystemVerilog_ = false;
     bool rebuildingTree_ = false;

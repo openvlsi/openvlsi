@@ -10,6 +10,7 @@
 #include "openvlsilib/simulation_report.hpp"
 
 #include <QAction>
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -24,6 +25,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -228,6 +230,7 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
     tree_->setAccessibleName(showLayoutHierarchy_ ? QStringLiteral("Layout hierarchy")
                                                   : QStringLiteral("Schematic hierarchy"));
     tree_->setIconSize(QSize(16, 16));
+    tree_->setAlternatingRowColors(true);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) { showContextMenu(pos); });
     layout->addWidget(tree_, 1);
@@ -325,6 +328,8 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
         if (portId != 0 && cellId != 0 && onPortVisibilityChanged_)
             onPortVisibilityChanged_(cellId, portId, item->checkState(0) == Qt::Checked);
     });
+
+    refreshAppearance();
 }
 
 void ProjectPanel::setOnAddClicked(std::function<void()> callback) { onAdd_ = std::move(callback); }
@@ -348,6 +353,45 @@ void ProjectPanel::setOnActivateLayout(std::function<void(openvlsi::ObjectId)> c
 }
 
 void ProjectPanel::setOnInstanceSelected(InstanceCallback callback) { onInstanceSelected_ = std::move(callback); }
+
+void ProjectPanel::setActiveItem(openvlsi::ObjectId id) {
+    activeItemId_ = id;
+    applyActiveItemFont();
+}
+
+void ProjectPanel::applyActiveItemFont() {
+    if (!tree_)
+        return;
+    const auto apply = [this](QTreeWidgetItem *item) {
+        const auto itemId = static_cast<openvlsi::ObjectId>(item->data(0, Qt::UserRole).toULongLong());
+        auto font = item->font(0);
+        font.setBold(activeItemId_ != 0 && itemId == activeItemId_);
+        item->setFont(0, font);
+    };
+    for (int index = 0; index < tree_->topLevelItemCount(); ++index) {
+        auto *item = tree_->topLevelItem(index);
+        apply(item);
+        // A procedural script nests its generated static layout one level down.
+        if (item->data(0, kItemKindRole).toInt() != static_cast<int>(HierarchyItemKind::proceduralLayout))
+            continue;
+        for (int child = 0; child < item->childCount(); ++child)
+            apply(item->child(child));
+    }
+}
+
+void ProjectPanel::refreshAppearance() {
+    if (!tree_)
+        return;
+    const auto appPalette = QApplication::palette();
+    auto palette = tree_->palette();
+    const auto highlight = openvlsi::mutedSelectionColor();
+    palette.setColor(QPalette::Highlight, highlight);
+    palette.setColor(QPalette::Inactive, QPalette::Highlight, highlight);
+    palette.setColor(QPalette::HighlightedText, appPalette.color(QPalette::HighlightedText));
+    palette.setColor(QPalette::Inactive, QPalette::HighlightedText,
+                     appPalette.color(QPalette::Inactive, QPalette::HighlightedText));
+    tree_->setPalette(palette);
+}
 
 void ProjectPanel::selectInstance(openvlsi::ObjectId instanceId) {
     if (!tree_ || rebuildingTree_)
@@ -661,6 +705,7 @@ void ProjectPanel::rebuildTree() {
     if (search_)
         applyFilter(search_->text());
     updateRemoveButton();
+    applyActiveItemFont();
     rebuildingTree_ = false;
 }
 
@@ -877,6 +922,7 @@ SimulationPanel::SimulationPanel(QWidget *parent) : QWidget(parent) {
     tree_->setHeaderLabel(QStringLiteral("Hierarchy"));
     tree_->setAccessibleName(QStringLiteral("Simulation hierarchy"));
     tree_->setIconSize(QSize(16, 16));
+    tree_->setAlternatingRowColors(true);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(tree_, 1);
 

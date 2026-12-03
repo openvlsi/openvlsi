@@ -25,6 +25,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
@@ -51,7 +52,9 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QStyleOptionButton>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextCursor>
@@ -289,6 +292,61 @@ bool createAcpSession(agentsdk::acp::acp_client &client, const QString &cwd, std
 }
 #endif
 
+// The bottom panel rail stacks its buttons vertically; rotate the label with
+// the button so each entry stays narrow and the whole rail is one column.
+class VerticalTextButton : public QPushButton {
+  public:
+    explicit VerticalTextButton(const QString &text, QWidget *parent = nullptr) : QPushButton(parent), text_(text) {
+        setText(QString());
+        setAccessibleName(text);
+        setToolTip(text);
+        setCheckable(true);
+        setAutoDefault(false);
+        const QFontMetrics metrics(font());
+        setFixedWidth(metrics.height() + 14);
+        setMinimumHeight(metrics.horizontalAdvance(text_) + 18);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    }
+
+    void paintEvent(QPaintEvent *event) override {
+        QPainter painter(this);
+        if (isChecked()) {
+            // Keep Fusion's checked button shape and gradient, but derive its
+            // palette from the muted selection color instead of the default.
+            QStyleOptionButton option;
+            initStyleOption(&option);
+            option.state |= QStyle::State_On;
+            if (isDown())
+                option.state |= QStyle::State_Sunken;
+            auto palette = option.palette;
+            const auto base = openvlsi::mutedSelectionColor();
+            for (auto group : {QPalette::Active, QPalette::Inactive}) {
+                palette.setColor(group, QPalette::Button, base);
+                palette.setColor(group, QPalette::Light, base.lighter(135));
+                palette.setColor(group, QPalette::Midlight, base.lighter(115));
+                palette.setColor(group, QPalette::Dark, base.darker(130));
+                palette.setColor(group, QPalette::ButtonText, palette.color(group, QPalette::HighlightedText));
+            }
+            option.palette = palette;
+            style()->drawControl(QStyle::CE_PushButton, &option, &painter, this);
+        } else {
+            painter.end();
+            QPushButton::paintEvent(event);
+            painter.begin(this);
+        }
+        const auto group = isEnabled() ? QPalette::Normal : QPalette::Disabled;
+        painter.setPen(palette().color(group, isChecked() ? QPalette::HighlightedText : QPalette::ButtonText));
+        painter.save();
+        painter.translate(0, height());
+        painter.rotate(-90);
+        painter.drawText(QRect(0, 0, height(), width()), Qt::AlignCenter, text_);
+        painter.restore();
+    }
+
+  private:
+    QString text_;
+};
+
 } // namespace
 
 ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(std::make_unique<AgentBackend>()) {
@@ -304,12 +362,13 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     agentTranscriptStack_->addWidget(agentTranscriptPlaceholder_);
 
     auto *sessionPanel = new QFrame;
-    sessionPanel->setFrameShape(QFrame::NoFrame);
+    sessionPanel->setFrameShape(QFrame::StyledPanel);
+    sessionPanel->setFrameShadow(QFrame::Plain);
     sessionPanel->setMinimumWidth(220);
     sessionPanel->setMaximumWidth(480);
     sessionPanel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *panelLayout = new QVBoxLayout(sessionPanel);
-    panelLayout->setContentsMargins(8, 8, 8, 8);
+    panelLayout->setContentsMargins(12, 10, 10, 10);
     panelLayout->setSpacing(6);
 
     auto *agentRow = new QHBoxLayout;
@@ -364,6 +423,27 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     modelRow->addWidget(modelSelector_, 1);
     panelLayout->addLayout(modelRow);
 
+    mcpServers_ = new QTableWidget(0, 2);
+    mcpServers_->setAccessibleName(QStringLiteral("MCP servers"));
+    mcpServers_->setHorizontalHeaderLabels({QStringLiteral("MCP servers"), QStringLiteral("Status")});
+    mcpServers_->verticalHeader()->setVisible(false);
+    mcpServers_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    mcpServers_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    mcpServers_->setSelectionMode(QAbstractItemView::SingleSelection);
+    mcpServers_->setShowGrid(false);
+    mcpServers_->setAlternatingRowColors(true);
+    mcpServers_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    mcpServers_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    mcpServers_->setTextElideMode(Qt::ElideRight);
+    mcpServers_->insertRow(0);
+    auto *noServersName = new QTableWidgetItem(QStringLiteral("None"));
+    auto *noServersStatus = new QTableWidgetItem(QStringLiteral("—"));
+    noServersName->setFlags(Qt::NoItemFlags);
+    noServersStatus->setFlags(Qt::NoItemFlags);
+    mcpServers_->setItem(0, 0, noServersName);
+    mcpServers_->setItem(0, 1, noServersStatus);
+    panelLayout->addWidget(mcpServers_, 1);
+
     tokens_ = new QLabel(QStringLiteral("0 / 0 tokens"));
     tokens_->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
     contextUsage_ = new QProgressBar;
@@ -376,16 +456,6 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     usageRow->addWidget(tokens_);
     usageRow->addWidget(contextUsage_, 1);
     panelLayout->addLayout(usageRow);
-
-    auto *mcpLabel = new QLabel(QStringLiteral("MCP servers"));
-    mcpLabel->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
-    panelLayout->addWidget(mcpLabel);
-    mcpServers_ = new QListWidget;
-    mcpServers_->setAccessibleName(QStringLiteral("MCP servers"));
-    mcpServers_->setAlternatingRowColors(true);
-    auto *noServers = new QListWidgetItem(QStringLiteral("None"), mcpServers_);
-    noServers->setFlags(Qt::NoItemFlags);
-    panelLayout->addWidget(mcpServers_, 1);
 
     auto *conversation = new QWidget;
     auto *conversationColumn = new QVBoxLayout(conversation);
@@ -415,6 +485,7 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     conversationColumn->addLayout(promptRow);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
+    splitter->setHandleWidth(5);
     splitter->setChildrenCollapsible(false);
     splitter->addWidget(conversation);
     splitter->addWidget(sessionPanel);
@@ -920,8 +991,38 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     });
     updateJobsFooter();
 
-    layout->addWidget(tabs);
+    // The bottom panel uses a vertical button rail instead of a tab bar so the
+    // four tools stay visible while the dock is short.
+    tabs->tabBar()->hide();
     tabs_ = tabs;
+
+    auto *nav = new QWidget;
+    nav->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    auto *navLayout = new QVBoxLayout(nav);
+    navLayout->setContentsMargins(0, 0, 0, 0);
+    navLayout->setSpacing(4);
+    auto *navGroup = new QButtonGroup(this);
+    navGroup->setExclusive(true);
+    for (int index = 0; index < tabs->count(); ++index) {
+        auto *button = new VerticalTextButton(tabs->tabText(index));
+        navGroup->addButton(button, index);
+        navLayout->addWidget(button, 1);
+        connect(button, &QPushButton::clicked, tabs, [tabs, index] { tabs->setCurrentIndex(index); });
+    }
+
+    connect(tabs, &QTabWidget::currentChanged, this, [navGroup](int index) {
+        for (auto *button : navGroup->buttons())
+            button->setChecked(navGroup->id(button) == index);
+    });
+    if (auto *first = navGroup->button(tabs->currentIndex()))
+        first->setChecked(true);
+
+    auto *contentRow = new QHBoxLayout;
+    contentRow->setContentsMargins(0, 0, 0, 0);
+    contentRow->setSpacing(6);
+    contentRow->addWidget(nav);
+    contentRow->addWidget(tabs, 1);
+    layout->addLayout(contentRow, 1);
 }
 
 ActivityPanel::~ActivityPanel() {
@@ -3364,6 +3465,7 @@ StartupView::StartupView(QWidget *parent) : QWidget(parent) {
     auto *header = new QHBoxLayout;
     header->setSpacing(16);
     auto *logo = new QLabel;
+    logo_ = logo;
     const auto logoPixmap = openvlsi::appLogo(96);
     logo->setPixmap(logoPixmap);
     logo->setFixedSize(96, 96);
@@ -3560,6 +3662,9 @@ void StartupView::refreshAppearance() {
     const auto muted = openvlsi::uiColor(openvlsi::UiColor::Text2).name();
     subtitle_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
     newsPlaceholder_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
+    const auto logoPixmap = openvlsi::appLogo(96);
+    logo_->setPixmap(logoPixmap);
+    logo_->setVisible(!logoPixmap.isNull());
 }
 
 QLabel *StartupView::makeLink(const QString &text, const QString &url) {

@@ -90,4 +90,64 @@ inline QColor uiColor(UiColor role) {
     return palette.color(QPalette::WindowText);
 }
 
+
+// Selection fill for large rows and rails: the palette highlight with reduced
+// saturation and lightness, so it reads as a tint rather than a saturated block.
+inline QColor mutedSelectionColor() {
+    const auto highlight = QApplication::palette().color(QPalette::Highlight);
+    const int hue = highlight.hslHue();
+    if (hue < 0)
+        return highlight;
+    return QColor::fromHsl(hue, static_cast<int>(highlight.hslSaturation() * 0.55),
+                           static_cast<int>(highlight.lightness() * 0.8));
+}
+
+// Visual states shared by schematic symbols and nets. Hover stays in the same
+// hue as selection so moving from hover to a click does not jump to a
+// different color.
+enum class ItemState {
+    Inactive,
+    Hover,
+    Active,
+    Pressed,
+};
+
+inline QColor itemStateColor(ItemState state, bool connection = false) {
+    const auto accent = QApplication::palette().color(QPalette::Highlight);
+    const auto inactive = connection ? uiColor(UiColor::Text2) : uiColor(UiColor::Axis1);
+    const auto blend = [](const QColor &foreground, const QColor &background, qreal amount) {
+        return QColor::fromRgbF(foreground.redF() * amount + background.redF() * (1.0 - amount),
+                                foreground.greenF() * amount + background.greenF() * (1.0 - amount),
+                                foreground.blueF() * amount + background.blueF() * (1.0 - amount));
+    };
+    switch (state) {
+    case ItemState::Inactive:
+        return inactive;
+    case ItemState::Hover:
+        return blend(accent, inactive, 0.8);
+    case ItemState::Active:
+        return accent;
+    case ItemState::Pressed:
+        return accent.darker(130);
+    }
+    return inactive;
+}
+
+// Net name labels read as annotations rather than wires or selection, so they
+// get their own blue family that stays legible in both appearance modes.
+inline QColor netLabelColor(ItemState state = ItemState::Inactive) {
+    const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+    switch (state) {
+    case ItemState::Inactive:
+        return dark ? QColor(QStringLiteral("#6cb6ff")) : QColor(QStringLiteral("#1f6feb"));
+    case ItemState::Hover:
+        return dark ? QColor(QStringLiteral("#a7d4ff")) : QColor(QStringLiteral("#4a90ff"));
+    case ItemState::Active:
+        return dark ? QColor(QStringLiteral("#3b9cff")) : QColor(QStringLiteral("#0b5ed7"));
+    case ItemState::Pressed:
+        return dark ? QColor(QStringLiteral("#1f6fd0")) : QColor(QStringLiteral("#084298"));
+    }
+    return dark ? QColor(QStringLiteral("#6cb6ff")) : QColor(QStringLiteral("#1f6feb"));
+}
+
 } // namespace openvlsi

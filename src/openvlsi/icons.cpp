@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QHash>
 #include <QPainter>
 #include <QPixmap>
@@ -93,6 +94,31 @@ QByteArray tabIconSource(const QString &name) {
     return source;
 }
 
+QByteArray logoArtwork(const char *fileName) {
+    const auto appDir = QCoreApplication::applicationDirPath().toStdString();
+    const std::vector<std::filesystem::path> candidates = {
+        std::filesystem::path(appDir) / fileName,
+        std::filesystem::path(appDir) / "assets" / fileName,
+        std::filesystem::path(appDir) / ".." / "share" / "openvlsi" / "assets" / fileName,
+        std::filesystem::path(appDir) / ".." / "Resources" / "assets" / fileName,
+        std::filesystem::path(appDir) / ".." / ".." / ".." / ".." / "assets" / fileName,
+#ifdef OPENVLSI_SOURCE_DIR
+        std::filesystem::path(OPENVLSI_SOURCE_DIR) / "assets" / fileName,
+#endif
+        std::filesystem::path("assets") / fileName,
+        std::filesystem::path("/usr/share/openvlsi") / fileName,
+    };
+    for (const auto &candidate : candidates) {
+        std::error_code status;
+        if (!std::filesystem::is_regular_file(candidate, status) || status)
+            continue;
+        QFile file(QString::fromStdString(candidate.string()));
+        if (file.open(QIODevice::ReadOnly))
+            return file.readAll();
+    }
+    return {};
+}
+
 QPixmap renderIcon(const QByteArray &source, const QColor &color, int size) {
     auto colored = source;
     colored.replace("currentColor", color.name(QColor::HexRgb).toUtf8());
@@ -170,31 +196,11 @@ QIcon tabIcon(const QString &name, int size) {
 }
 
 QPixmap appLogo(int size) {
-    static const QByteArray artwork = [] {
-        const auto appDir = QCoreApplication::applicationDirPath().toStdString();
-        const std::vector<std::filesystem::path> candidates = {
-            std::filesystem::path(appDir) / "logo.svg",
-            std::filesystem::path(appDir) / "assets" / "logo.svg",
-            std::filesystem::path(appDir) / ".." / "share" / "openvlsi" / "assets" / "logo.svg",
-            std::filesystem::path(appDir) / ".." / "Resources" / "assets" / "logo.svg",
-            std::filesystem::path(appDir) / ".." / ".." / ".." / ".." / "assets" / "logo.svg",
-#ifdef OPENVLSI_SOURCE_DIR
-            std::filesystem::path(OPENVLSI_SOURCE_DIR) / "assets" / "logo.svg",
-#endif
-            std::filesystem::path("assets") / "logo.svg",
-            std::filesystem::path("/usr/share/openvlsi/logo.svg"),
-        };
-        for (const auto &candidate : candidates) {
-            std::error_code status;
-            if (!std::filesystem::is_regular_file(candidate, status) || status)
-                continue;
-            QFile file(QString::fromStdString(candidate.string()));
-            if (file.open(QIODevice::ReadOnly))
-                return file.readAll();
-        }
-        return QByteArray();
-    }();
+    static const QByteArray lightArtwork = logoArtwork("logo.svg");
+    static const QByteArray darkArtwork = logoArtwork("logo_dark.svg");
 
+    const bool dark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+    const QByteArray &artwork = dark && !darkArtwork.isEmpty() ? darkArtwork : lightArtwork;
     if (artwork.isEmpty())
         return {};
 
