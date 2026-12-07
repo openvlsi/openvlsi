@@ -114,46 +114,64 @@ QPointF constrainedPathPoint(QPointF anchor, QPointF point, bool orthogonal) {
     return {anchor.x(), point.y()};
 }
 
-// Planned devices are schematic-level placeholders, so their canvas item draws
-// its own label and selection feedback instead of depending on a child text
-// item (which would steal drag events from the box).
+// Planned devices are schematic-level placeholders. They are drawn as circles
+// with one small pin circle per device terminal; planned connections attach to
+// those pin centers.
 class PlannedDeviceItem : public QGraphicsItem {
   public:
-    PlannedDeviceItem(QString name, QSizeF size) : name_(std::move(name)), size_(size) {}
+    PlannedDeviceItem(QString name, QSizeF size, bool portLike, QStringList pins)
+        : name_(std::move(name)), size_(size), portLike_(portLike), pins_(std::move(pins)) {}
 
     QRectF boundingRect() const override { return QRectF(QPointF(0.0, 0.0), size_); }
 
     QPainterPath shape() const override {
         QPainterPath path;
-        path.addRect(boundingRect());
+        path.addEllipse(layoutPlannedDevicePinGeometry(boundingRect(), pins_).circle);
         return path;
     }
 
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override {
         const auto rect = boundingRect();
+        const auto geometry = layoutPlannedDevicePinGeometry(rect, pins_);
+        if (!geometry.circle.isValid() || geometry.circle.isEmpty())
+            return;
         const bool selected = isSelected();
-        const auto accent = openvlsi::uiColor(openvlsi::UiColor::Accent4);
-        const auto outline = openvlsi::uiColor(selected ? openvlsi::UiColor::Accent5 : openvlsi::UiColor::Accent4);
-        const auto radius = std::min(rect.width(), rect.height()) * 0.08;
+        // Port-convertible planned devices (sources, grounds, port symbols)
+        // are highlighted; devices that can be instantiated stay gray.
+        const auto fillColor =
+            portLike_ ? openvlsi::uiColor(openvlsi::UiColor::Accent4)
+                      : openvlsi::uiColor(openvlsi::UiColor::Border1);
+        const auto outline =
+            openvlsi::uiColor(selected ? openvlsi::UiColor::Accent5 : openvlsi::UiColor::Text2);
         painter->setRenderHint(QPainter::Antialiasing);
 
-        // Use fully opaque fill to completely cover any previous drawing
-        QColor fill = accent;
+        // Use fully opaque fill to completely cover any previous drawing.
+        QColor fill = fillColor;
         fill.setAlpha(255);
         QPen pen(outline);
         pen.setCosmetic(true);
         pen.setWidthF(selected ? 2.5 : 1.5);
         painter->setPen(pen);
         painter->setBrush(fill);
-        painter->drawRoundedRect(rect, radius, radius);
+        painter->drawEllipse(geometry.circle);
+
+        if (!geometry.centers.empty()) {
+            QPen pinPen(outline);
+            pinPen.setCosmetic(true);
+            pinPen.setWidthF(selected ? 2.0 : 1.2);
+            painter->setPen(pinPen);
+            painter->setBrush(openvlsi::uiColor(openvlsi::UiColor::Background2));
+            for (const auto &center : geometry.centers)
+                painter->drawEllipse(center, geometry.pinRadius, geometry.pinRadius);
+        }
 
         if (name_.isEmpty())
             return;
         QFont font = painter->font();
-        qreal pixelSize = std::max<qreal>(1.0, rect.height() * 0.28);
+        qreal pixelSize = std::max<qreal>(1.0, geometry.circle.height() * 0.22);
         font.setPixelSize(std::max(1, static_cast<int>(std::lround(pixelSize))));
         QFontMetricsF metrics(font);
-        const auto available = rect.width() * 0.86;
+        const auto available = geometry.circle.width() * 0.74;
         const auto textWidth = metrics.horizontalAdvance(name_);
         if (textWidth > available && textWidth > 0.0) {
             pixelSize *= available / textWidth;
@@ -161,12 +179,14 @@ class PlannedDeviceItem : public QGraphicsItem {
         }
         painter->setFont(font);
         painter->setPen(openvlsi::uiColor(openvlsi::UiColor::Text1));
-        painter->drawText(rect, Qt::AlignCenter | Qt::TextSingleLine, name_);
+        painter->drawText(geometry.circle, Qt::AlignCenter | Qt::TextSingleLine, name_);
     }
 
   private:
     QString name_;
     QSizeF size_;
+    bool portLike_ = false;
+    QStringList pins_;
 };
 
 class PlannedConnectionItem : public QGraphicsItem {
@@ -177,7 +197,7 @@ class PlannedConnectionItem : public QGraphicsItem {
         setData(2, QStringLiteral("planned-connection"));
         setFlag(QGraphicsItem::ItemIsSelectable);
         setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
-        setZValue(-5.0);
+        setZValue(11.0);
     }
 
     QRectF boundingRect() const override {
@@ -1497,8 +1517,16 @@ class LayoutCanvasImpl : public LayoutCanvas {
         // widths would shrink to sub-pixel sizes when zoomed out.
         const qreal minor = major / 5.0;
         const bool drawMinor = (right - left) * 5 + (bottom - top) * 5 <= 5000;
+        // Match the schematic canvas: blend both grid levels toward the
+        // background so they read as texture rather than bright lines.
+        const auto background = openvlsi::uiColor(openvlsi::UiColor::Background2);
+        const auto fade = [&background](const QColor &color, qreal amount) {
+            return QColor::fromRgbF(color.redF() * (1.0 - amount) + background.redF() * amount,
+                                    color.greenF() * (1.0 - amount) + background.greenF() * amount,
+                                    color.blueF() * (1.0 - amount) + background.blueF() * amount);
+        };
         if (drawMinor) {
-            QPen minorPen(openvlsi::uiColor(openvlsi::UiColor::Grid1));
+            QPen minorPen(fade(openvlsi::uiColor(openvlsi::UiColor::Grid1), 0.30));
             minorPen.setCosmetic(true);
             minorPen.setWidth(1);
             painter.setPen(minorPen);
@@ -1511,7 +1539,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
             for (int y = minorTop; y <= minorBottom; ++y)
                 painter.drawLine(QPointF(exposed.left(), y * minor), QPointF(exposed.right(), y * minor));
         }
-        QPen majorPen(openvlsi::uiColor(openvlsi::UiColor::Grid2));
+        QPen majorPen(fade(openvlsi::uiColor(openvlsi::UiColor::Grid2), 0.15));
         majorPen.setCosmetic(true);
         majorPen.setWidth(1);
         painter.setPen(majorPen);
@@ -2761,11 +2789,6 @@ class LayoutCanvasImpl : public LayoutCanvas {
             if (planned) {
                 const auto tag = planned->data(2).toString();
                 const auto id = static_cast<openvlsi::ObjectId>(planned->data(0).toULongLong());
-                if (tag == QStringLiteral("planned-device") && plannedDeviceActivated_) {
-                    plannedDeviceActivated_(id);
-                    event->accept();
-                    return;
-                }
                 if ((tag == QStringLiteral("planned-connection") || tag == QStringLiteral("planned-connection-hit")) &&
                     plannedConnectionActivated_) {
                     plannedConnectionActivated_(id);
@@ -2797,6 +2820,19 @@ class LayoutCanvasImpl : public LayoutCanvas {
     void contextMenuEvent(QContextMenuEvent *event) override {
         const bool suppressed = suppressFigureContextMenu_;
         suppressFigureContextMenu_ = false;
+        if (!suppressed && !readOnly_ && (tool_ == Tool::select || tool_ == Tool::move)) {
+            // Planned devices keep their device-specific menu on right-click;
+            // a plain left click selects them and shows their properties.
+            auto *planned = itemAt(event->pos());
+            while (planned && planned->data(2).toString().isEmpty())
+                planned = planned->parentItem();
+            if (planned && planned->data(2).toString() == QStringLiteral("planned-device") &&
+                plannedDeviceActivated_) {
+                plannedDeviceActivated_(static_cast<openvlsi::ObjectId>(planned->data(0).toULongLong()));
+                event->accept();
+                return;
+            }
+        }
         if (!suppressed && !readOnly_ && emptyContextMenu_) {
             // Empty canvas space: the host builds the tool/clipboard menu.
             auto *hit = itemAt(event->pos());
@@ -3790,8 +3826,44 @@ class LayoutCanvasImpl : public LayoutCanvas {
 // role 0: item kind ("symbol", "symbol-artwork", "symbol-label",
 //        "symbol-highlight", "pin", "wire", "net-label")
 // role 1: the stable domain id of the object the item projects
-QGraphicsItem *createLayoutPlannedDeviceItem(openvlsi::ObjectId id, const QString &name, const QRectF &rect, bool readOnly) {
-    auto *item = new PlannedDeviceItem(name, rect.size());
+PlannedDevicePinGeometry layoutPlannedDevicePinGeometry(const QRectF &rect, const QStringList &pins) {
+    PlannedDevicePinGeometry geometry;
+    const qreal diameter = std::max<qreal>(0.0, std::min(rect.width(), rect.height()));
+    geometry.circle = QRectF(rect.center().x() - diameter * 0.5, rect.center().y() - diameter * 0.5, diameter,
+                             diameter);
+    if (diameter <= 0.0 || pins.isEmpty())
+        return geometry;
+    geometry.pinRadius = std::max<qreal>(1.0, diameter * 0.075);
+    const qreal radius = diameter * 0.5 - geometry.pinRadius;
+    constexpr qreal kPi = 3.14159265358979323846;
+    geometry.centers.reserve(static_cast<std::size_t>(pins.size()));
+    for (int index = 0; index < pins.size(); ++index) {
+        const qreal angle = -kPi * 0.5 + (2.0 * kPi * index) / static_cast<qreal>(pins.size());
+        geometry.centers.emplace_back(geometry.circle.center().x() + radius * std::cos(angle),
+                                      geometry.circle.center().y() + radius * std::sin(angle));
+    }
+    return geometry;
+}
+
+QPointF layoutPlannedDevicePinPoint(const QRectF &rect, const QStringList &pins, const QString &pin,
+                                    const QPointF &toward) {
+    const auto geometry = layoutPlannedDevicePinGeometry(rect, pins);
+    const auto index = pins.indexOf(pin);
+    if (index >= 0 && index < static_cast<int>(geometry.centers.size()))
+        return geometry.centers[static_cast<std::size_t>(index)];
+    if (geometry.circle.width() <= 0.0)
+        return rect.center();
+    const auto center = geometry.circle.center();
+    const auto delta = toward - center;
+    const auto length = std::hypot(delta.x(), delta.y());
+    if (length <= 0.0)
+        return center;
+    return center + delta / length * (geometry.circle.width() * 0.5);
+}
+
+QGraphicsItem *createLayoutPlannedDeviceItem(openvlsi::ObjectId id, const QString &name, const QRectF &rect,
+                                             bool readOnly, bool portLike, const QStringList &pins) {
+    auto *item = new PlannedDeviceItem(name, rect.size(), portLike, pins);
     item->setPos(rect.topLeft());
     item->setData(0, QVariant::fromValue<qulonglong>(id));
     item->setData(2, QStringLiteral("planned-device"));
@@ -3802,6 +3874,43 @@ QGraphicsItem *createLayoutPlannedDeviceItem(openvlsi::ObjectId id, const QStrin
         item->setFlag(QGraphicsItem::ItemIsMovable);
     }
     return item;
+}
+
+namespace {
+class PlannedConnectionLabelItem : public QGraphicsItem {
+  public:
+    explicit PlannedConnectionLabelItem(QString text) : text_(std::move(text)) {
+        font_.setPixelSize(11);
+        setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+        setAcceptedMouseButtons(Qt::NoButton);
+        setZValue(12.0);
+    }
+
+    QRectF boundingRect() const override {
+        const QFontMetricsF metrics(font_);
+        const auto bounds = metrics.boundingRect(text_);
+        const qreal width = bounds.width() + 8.0;
+        const qreal height = bounds.height() + 4.0;
+        return QRectF(-width * 0.5, -height - 4.0, width, height);
+    }
+
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setFont(font_);
+        painter->setPen(openvlsi::netLabelColor());
+        painter->drawText(boundingRect(), Qt::AlignCenter, text_);
+        painter->restore();
+    }
+
+  private:
+    QString text_;
+    QFont font_;
+};
+} // namespace
+
+QGraphicsItem *createLayoutPlannedConnectionLabelItem(const QString &text) {
+    return new PlannedConnectionLabelItem(text);
 }
 
 QGraphicsItem *createLayoutPlannedConnectionItem(openvlsi::ObjectId id, const QLineF &line, const QColor &color) {

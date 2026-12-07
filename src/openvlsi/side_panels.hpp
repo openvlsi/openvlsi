@@ -31,7 +31,9 @@ class ProjectPanel : public QWidget {
     void setOnActivateSchematic(std::function<void(openvlsi::ObjectId)> callback);
     void setOnActivateLayout(std::function<void(openvlsi::ObjectId)> callback);
     using InstanceCallback = std::function<void(openvlsi::ObjectId ownerCellId, openvlsi::ObjectId instanceId)>;
+    using LayoutObjectCallback = std::function<void(openvlsi::ObjectId ownerCellId, openvlsi::ObjectId objectId)>;
     void setOnInstanceSelected(InstanceCallback callback);
+    void setOnLayoutObjectSelected(LayoutObjectCallback callback);
     // Highlights the tree row for a placed instance without re-emitting the
     // selection callback. Used to mirror canvas selections into the hierarchy.
     void selectInstance(openvlsi::ObjectId instanceId);
@@ -82,6 +84,7 @@ class ProjectPanel : public QWidget {
     std::function<void(openvlsi::ObjectId)> onActivateSchematic_;
     std::function<void(openvlsi::ObjectId)> onActivateLayout_;
     InstanceCallback onInstanceSelected_;
+    LayoutObjectCallback onLayoutObjectSelected_;
     PortCallback onActivatePort_;
     PortVisibilityCallback onPortVisibilityChanged_;
     std::function<void(openvlsi::ObjectId)> onRegenerateProceduralLayout_;
@@ -155,19 +158,23 @@ class LayersPanel : public QWidget {
     void setOnLayerGroupVisibilityChanged(std::function<void(const std::vector<openvlsi::ObjectId> &, bool)> callback);
     void setOnAllLayersVisibilityChanged(std::function<void(bool)> callback);
     void setOnShowDrawingLayers(std::function<void()> callback);
+    void setOnOnlyPortsToggled(std::function<void(bool)> callback);
 
   private:
     void applyFilter(const QString &text);
     void showContextMenu(const QPoint &pos);
     void updateVisibilityButton();
+    void clearOnlyPorts();
 
     QTreeWidget *tree_ = nullptr;
     QLineEdit *search_ = nullptr;
     QPushButton *visibilityButton_ = nullptr;
+    QPushButton *onlyPortsButton_ = nullptr;
     std::function<void(openvlsi::ObjectId, bool)> onLayerVisibilityChanged_;
     std::function<void(const std::vector<openvlsi::ObjectId> &, bool)> onLayerGroupVisibilityChanged_;
     std::function<void(bool)> onAllLayersVisibilityChanged_;
     std::function<void()> onShowDrawingLayers_;
+    std::function<void(bool)> onOnlyPortsToggled_;
     std::function<void()> onCreateLayer_;
     std::function<void(openvlsi::ObjectId)> onLayerSelected_;
 };

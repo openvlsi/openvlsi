@@ -2,6 +2,7 @@
 
 #include "openvlsilib/core.hpp"
 #include "openvlsilib/layout_library.hpp"
+#include "openvlsilib/verification.hpp"
 #include "layout_devices.hpp"
 #include "symbol_ui.hpp"
 
@@ -49,6 +50,9 @@ class PropertiesPanel : public QWidget {
         std::function<void(openvlsi::ObjectId shapeId, int segmentIndex, int width, openvlsi::ObjectId layer)>;
     using LayoutPortLayer = std::pair<openvlsi::ObjectId, std::string>;
     using SymbolIconEditRequested = std::function<void(openvlsi::ObjectId instanceId)>;
+    using OpenSchematicDevice = std::function<void(openvlsi::ObjectId cellId, openvlsi::ObjectId instanceId)>;
+    using OpenLayoutDevice = std::function<void(openvlsi::ObjectId cellId, openvlsi::ObjectId objectId,
+                                                openvlsi::LvsObjectKind kind)>;
 
     explicit PropertiesPanel(bool showDisplay = true, QWidget *parent = nullptr);
 
@@ -66,6 +70,8 @@ class PropertiesPanel : public QWidget {
     void setOnLayoutPathPointChanged(LayoutPathPointChanged callback);
     void setOnLayoutPathSegmentChanged(LayoutPathSegmentChanged callback);
     void setOnSymbolIconEditRequested(SymbolIconEditRequested callback);
+    void setOnOpenSchematicDevice(OpenSchematicDevice callback);
+    void setOnOpenLayoutDevice(OpenLayoutDevice callback);
 
     void refreshAppearance();
     // Shows the pencil button in the panel heading. The button is enabled only
@@ -81,6 +87,14 @@ class PropertiesPanel : public QWidget {
                                 const openvlsi::LayoutRenderer::DeviceStyleMap &deviceStyles);
     void setLayoutCell(const openvlsi::LayoutCell &cell, const openvlsi::LayoutPreviewModel &model);
     void setLayoutDevice(const openvlsi::LayoutDeviceCell *cell);
+    void setLayoutPlannedDevice(const openvlsi::PlannedDevice &device, openvlsi::ObjectId schematicCell,
+                                openvlsi::ObjectId schematicInstance, const QString &schematicCellName,
+                                const QString &schematicInstanceName, const QString &symbolName,
+                                const QString &elementName);
+    // Link below the parameters table of a schematic device to its layout
+    // counterpart. Pass an empty label to hide it.
+    void setLayoutLink(openvlsi::ObjectId layoutCell, openvlsi::ObjectId layoutObject,
+                       openvlsi::LvsObjectKind kind, const QString &label);
     void setPathTool(const std::string &layerName);
     // The model carries only the selected figure (including the members of a
     // text polygon), so the preview never shows the rest of the cell.
@@ -164,6 +178,15 @@ class PropertiesPanel : public QWidget {
     LayoutPathPointChanged onLayoutPathPointChanged_;
     LayoutPathSegmentChanged onLayoutPathSegmentChanged_;
     SymbolIconEditRequested onSymbolIconEditRequested_;
+    OpenSchematicDevice onOpenSchematicDevice_;
+    OpenLayoutDevice onOpenLayoutDevice_;
+    QLabel *schematicLink_ = nullptr;
+    QLabel *layoutLink_ = nullptr;
+    openvlsi::ObjectId plannedSchematicCell_ = 0;
+    openvlsi::ObjectId plannedSchematicInstance_ = 0;
+    openvlsi::ObjectId layoutLinkCell_ = 0;
+    openvlsi::ObjectId layoutLinkObject_ = 0;
+    openvlsi::LvsObjectKind layoutLinkKind_ = openvlsi::LvsObjectKind::device;
     bool editButtonVisible_ = false;
     bool symbolIconEditable_ = false;
     bool emptyState_ = true;

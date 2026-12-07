@@ -75,6 +75,18 @@ PropertiesPanel::PropertiesPanel(bool showDisplay, QWidget *parent) : QWidget(pa
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(layout->spacing());
 
+    schematicLink_ = new QLabel;
+    schematicLink_->setTextFormat(Qt::RichText);
+    schematicLink_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    schematicLink_->setOpenExternalLinks(false);
+    schematicLink_->setWordWrap(true);
+    schematicLink_->setVisible(false);
+    connect(schematicLink_, &QLabel::linkActivated, this, [this](const QString &) {
+        if (onOpenSchematicDevice_)
+            onOpenSchematicDevice_(plannedSchematicCell_, plannedSchematicInstance_);
+    });
+    detailsLayout->addWidget(schematicLink_);
+
     gridOptions_ = new QGroupBox(QStringLiteral("Grid"));
     auto *gridForm = new QFormLayout(gridOptions_);
     gridSpacingSpin_ = new QSpinBox;
@@ -112,6 +124,17 @@ PropertiesPanel::PropertiesPanel(bool showDisplay, QWidget *parent) : QWidget(pa
     parameters_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     parameters_->verticalHeader()->setVisible(false);
     detailsLayout->addWidget(parameters_, 1);
+    layoutLink_ = new QLabel;
+    layoutLink_->setTextFormat(Qt::RichText);
+    layoutLink_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    layoutLink_->setOpenExternalLinks(false);
+    layoutLink_->setWordWrap(true);
+    layoutLink_->setVisible(false);
+    connect(layoutLink_, &QLabel::linkActivated, this, [this](const QString &) {
+        if (onOpenLayoutDevice_)
+            onOpenLayoutDevice_(layoutLinkCell_, layoutLinkObject_, layoutLinkKind_);
+    });
+    detailsLayout->addWidget(layoutLink_);
     if (showDisplay) {
         detailsLayout->addWidget(heading(QStringLiteral("Display")));
         auto *layerSelector = new QComboBox;
@@ -160,6 +183,10 @@ void PropertiesPanel::setEditButtonVisible(bool visible) {
 
 void PropertiesPanel::setEmptyState(bool empty) {
     emptyState_ = empty;
+    if (schematicLink_)
+        schematicLink_->setVisible(false);
+    if (layoutLink_)
+        layoutLink_->setVisible(false);
     if (emptyHint_)
         emptyHint_->setVisible(empty);
     if (contentSplitter_)
@@ -219,6 +246,30 @@ void PropertiesPanel::setOnLayoutPathSegmentChanged(LayoutPathSegmentChanged cal
 void PropertiesPanel::setOnSymbolIconEditRequested(SymbolIconEditRequested callback) {
     onSymbolIconEditRequested_ = std::move(callback);
     updateParameterButtons();
+}
+
+void PropertiesPanel::setOnOpenSchematicDevice(OpenSchematicDevice callback) {
+    onOpenSchematicDevice_ = std::move(callback);
+}
+
+void PropertiesPanel::setOnOpenLayoutDevice(OpenLayoutDevice callback) {
+    onOpenLayoutDevice_ = std::move(callback);
+}
+
+void PropertiesPanel::setLayoutLink(openvlsi::ObjectId layoutCell, openvlsi::ObjectId layoutObject,
+                                    openvlsi::LvsObjectKind kind, const QString &label) {
+    layoutLinkCell_ = layoutCell;
+    layoutLinkObject_ = layoutObject;
+    layoutLinkKind_ = kind;
+    if (!layoutLink_)
+        return;
+    if (label.isEmpty() || layoutCell == 0 || layoutObject == 0) {
+        layoutLink_->setVisible(false);
+        return;
+    }
+    layoutLink_->setText(QStringLiteral("Layout: <a href=\"open\">%1</a>").arg(label.toHtmlEscaped()));
+    layoutLink_->setToolTip(QStringLiteral("Open the related layout device"));
+    layoutLink_->setVisible(true);
 }
 
 void PropertiesPanel::refreshAppearance() {
@@ -358,6 +409,64 @@ void PropertiesPanel::setLayoutDevice(const openvlsi::LayoutDeviceCell *cell) {
     previewStack_->setCurrentWidget(layoutDevicePreview_);
     previewFrame_->setVisible(true);
     populateLayoutDeviceParameters(cell->parameters);
+    updateParameterButtons();
+}
+
+void PropertiesPanel::setLayoutPlannedDevice(const openvlsi::PlannedDevice &device, openvlsi::ObjectId schematicCell,
+                                             openvlsi::ObjectId schematicInstance,
+                                             const QString &schematicCellName,
+                                             const QString &schematicInstanceName, const QString &symbolName,
+                                             const QString &elementName) {
+    setEmptyState(false);
+    parameterNamesEditable_ = false;
+    instanceId_ = 0;
+    cellId_ = 0;
+    layoutCellId_ = 0;
+    layoutDeviceName_.clear();
+    pathMode_ = false;
+    pathPointMode_ = false;
+    shapeMode_ = false;
+    portMode_ = false;
+    layoutShapeId_ = 0;
+    plannedSchematicCell_ = schematicCell;
+    plannedSchematicInstance_ = schematicInstance;
+    if (gridOptions_)
+        gridOptions_->setVisible(false);
+    setParametersVisible(false);
+    setTitle(device.name.empty() ? QStringLiteral("Planned device") : QString::fromStdString(device.name));
+
+    openvlsi::LayoutPreviewModel model;
+    openvlsi::LayoutPreviewPlannedDevice planned;
+    planned.rectangle = QRectF(0.0, 0.0, std::max<qreal>(1.0, device.width),
+                               std::max<qreal>(1.0, device.height));
+    planned.name = QString::fromStdString(device.name);
+    planned.id = static_cast<int>(device.id);
+    planned.master = QString::fromStdString(device.device);
+    model.bounds = planned.rectangle;
+    model.plannedDevices.push_back(std::move(planned));
+    layoutDevicePreview_->setStyles(layoutPreviewStyles_, layoutPreviewDeviceStyles_);
+    layoutDevicePreview_->setModel(model);
+    previewStack_->setCurrentWidget(layoutDevicePreview_);
+    previewFrame_->setVisible(true);
+
+    if (schematicLink_) {
+        if (schematicInstanceName.isEmpty()) {
+            schematicLink_->setText(QStringLiteral("Not linked to a schematic device"));
+            schematicLink_->setToolTip({});
+        } else {
+            const auto label = schematicCellName.isEmpty()
+                                   ? schematicInstanceName
+                                   : QStringLiteral("%1 / %2").arg(schematicCellName, schematicInstanceName);
+            schematicLink_->setText(
+                QStringLiteral("Schematic: <a href=\"open\">%1</a>").arg(label.toHtmlEscaped()));
+            schematicLink_->setToolTip(QStringLiteral("Open the linked schematic device"));
+        }
+        schematicLink_->setVisible(true);
+    }
+    (void)symbolName;
+    (void)elementName;
+    QSignalBlocker blocker(parameters_);
+    parameters_->setRowCount(0);
     updateParameterButtons();
 }
 

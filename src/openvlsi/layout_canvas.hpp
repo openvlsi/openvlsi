@@ -9,6 +9,8 @@
 #include <QGraphicsView>
 #include <QPointF>
 #include <QPolygonF>
+#include <QRectF>
+#include <QStringList>
 
 #include <functional>
 #include <map>
@@ -202,14 +204,31 @@ QGraphicsItem *createLayoutPathItem(openvlsi::ObjectId id, const std::vector<QPo
                                     LayoutPathPointInsertedCallback pointInserted,
                                     LayoutPathPointsDeletedCallback pointsDeleted);
 
-// Creates the selectable/movable canvas box used for a planned device. The
+// Circle and pin layout for a planned device. Pin centers sit just inside the
+// circle edge so their outer tangent touches it.
+struct PlannedDevicePinGeometry {
+    QRectF circle;
+    qreal pinRadius = 0.0;
+    std::vector<QPointF> centers;
+};
+PlannedDevicePinGeometry layoutPlannedDevicePinGeometry(const QRectF &rect, const QStringList &pins);
+QPointF layoutPlannedDevicePinPoint(const QRectF &rect, const QStringList &pins, const QString &pin,
+                                    const QPointF &toward);
+
+// Creates the selectable/movable canvas circle used for a planned device. The
 // rectangle is given in scene coordinates and the item is positioned at its
-// top-left corner so drag deltas map directly onto layout coordinates.
-QGraphicsItem *createLayoutPlannedDeviceItem(openvlsi::ObjectId id, const QString &name, const QRectF &rect, bool readOnly);
+// top-left corner so drag deltas map directly onto layout coordinates. Pin
+// names are drawn as small circles on the edge.
+QGraphicsItem *createLayoutPlannedDeviceItem(openvlsi::ObjectId id, const QString &name, const QRectF &rect,
+                                             bool readOnly, bool portLike, const QStringList &pins);
 
 // Creates the selectable line used for a planned connection. The line is given
 // in scene coordinates and has a wide invisible hit area.
 QGraphicsItem *createLayoutPlannedConnectionItem(openvlsi::ObjectId id, const QLineF &line, const QColor &color);
+
+// Net name label for a planned connection. The item ignores view transforms so
+// its text stays readable at any zoom; place it at the line midpoint.
+QGraphicsItem *createLayoutPlannedConnectionLabelItem(const QString &text);
 
 // Rectangle resize handles use the same square point style as routed paths.
 // Handle 0..3 are the corners; 4..7 are the left, right, top, and bottom

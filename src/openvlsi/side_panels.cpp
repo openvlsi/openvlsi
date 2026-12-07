@@ -278,7 +278,7 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
         const auto instanceId = current->data(0, kInstanceIdRole).toULongLong();
         if (instanceId == 0) {
             // A single click on a layout row opens (or switches to) its editor
-            // tab, matching the schematic hierarchy.  Instance rows keep
+            // tab, matching the schematic hierarchy. Instance rows keep
             // selecting the instance instead.
             const auto kind = current->data(0, kItemKindRole).toInt();
             if (kind == static_cast<int>(HierarchyItemKind::layout) ||
@@ -286,6 +286,30 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
                 const auto cellId = static_cast<openvlsi::ObjectId>(current->data(0, Qt::UserRole).toULongLong());
                 if (cellId != 0 && onActivateLayout_)
                     onActivateLayout_(cellId);
+                return;
+            }
+            const bool layoutObject =
+                kind == static_cast<int>(HierarchyItemKind::plannedDevice) ||
+                kind == static_cast<int>(HierarchyItemKind::rectangle) ||
+                kind == static_cast<int>(HierarchyItemKind::polygon) ||
+                kind == static_cast<int>(HierarchyItemKind::path) ||
+                kind == static_cast<int>(HierarchyItemKind::routedPath) ||
+                kind == static_cast<int>(HierarchyItemKind::text) ||
+                kind == static_cast<int>(HierarchyItemKind::textPolygon) ||
+                kind == static_cast<int>(HierarchyItemKind::port);
+            if (layoutObject && onLayoutObjectSelected_) {
+                const auto objectId =
+                    static_cast<openvlsi::ObjectId>(current->data(0, Qt::UserRole).toULongLong());
+                openvlsi::ObjectId ownerCellId = 0;
+                if (kind == static_cast<int>(HierarchyItemKind::port)) {
+                    ownerCellId = static_cast<openvlsi::ObjectId>(
+                        current->data(0, kOwnerCellRole).toULongLong());
+                } else if (const auto *parent = current->parent()) {
+                    ownerCellId =
+                        static_cast<openvlsi::ObjectId>(parent->data(0, Qt::UserRole).toULongLong());
+                }
+                if (ownerCellId != 0 && objectId != 0)
+                    onLayoutObjectSelected_(ownerCellId, objectId);
             }
             return;
         }
@@ -353,6 +377,10 @@ void ProjectPanel::setOnActivateLayout(std::function<void(openvlsi::ObjectId)> c
 }
 
 void ProjectPanel::setOnInstanceSelected(InstanceCallback callback) { onInstanceSelected_ = std::move(callback); }
+
+void ProjectPanel::setOnLayoutObjectSelected(LayoutObjectCallback callback) {
+    onLayoutObjectSelected_ = std::move(callback);
+}
 
 void ProjectPanel::setActiveItem(openvlsi::ObjectId id) {
     activeItemId_ = id;
@@ -1231,6 +1259,13 @@ LayersPanel::LayersPanel(QWidget *parent) : QWidget(parent) {
     drawingButton->setAccessibleName(QStringLiteral("Show only drawing layers"));
     setLucideIcon(drawingButton, QStringLiteral("square"), 16);
     controls->addWidget(drawingButton);
+    onlyPortsButton_ = new QPushButton;
+    onlyPortsButton_->setFixedWidth(28);
+    onlyPortsButton_->setCheckable(true);
+    onlyPortsButton_->setToolTip(QStringLiteral("Show only ports"));
+    onlyPortsButton_->setAccessibleName(QStringLiteral("Show only ports"));
+    setLucideIcon(onlyPortsButton_, QStringLiteral("circle-dot"), 16);
+    controls->addWidget(onlyPortsButton_);
     visibilityButton_ = new QPushButton;
     visibilityButton_->setFixedWidth(28);
     setLucideIcon(visibilityButton_, QStringLiteral("eye"), 16);
@@ -1248,11 +1283,17 @@ LayersPanel::LayersPanel(QWidget *parent) : QWidget(parent) {
     layout->addWidget(tree_, 1);
     setMinimumWidth(190);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    connect(onlyPortsButton_, &QPushButton::toggled, this, [this](bool checked) {
+        if (onOnlyPortsToggled_)
+            onOnlyPortsToggled_(checked);
+    });
     connect(drawingButton, &QPushButton::clicked, this, [this] {
+        clearOnlyPorts();
         if (onShowDrawingLayers_)
             onShowDrawingLayers_();
     });
     connect(visibilityButton_, &QPushButton::clicked, this, [this] {
+        clearOnlyPorts();
         if (!onAllLayersVisibilityChanged_)
             return;
         bool allVisible = true;
@@ -1276,6 +1317,7 @@ LayersPanel::LayersPanel(QWidget *parent) : QWidget(parent) {
     connect(tree_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, int column) {
         if (!item || column != 0)
             return;
+        clearOnlyPorts();
         const bool visible = item->checkState(0) == Qt::Checked;
         const auto groupIds = item->data(0, kLayerGroupIdsRole).toStringList();
         if (!groupIds.isEmpty()) {
@@ -1333,6 +1375,21 @@ LayersPanel::LayersPanel(QWidget *parent) : QWidget(parent) {
 }
 
 void LayersPanel::setOnCreateLayer(std::function<void()> callback) { onCreateLayer_ = std::move(callback); }
+
+void LayersPanel::setOnOnlyPortsToggled(std::function<void(bool)> callback) {
+    onOnlyPortsToggled_ = std::move(callback);
+}
+
+void LayersPanel::clearOnlyPorts() {
+    if (!onlyPortsButton_ || !onlyPortsButton_->isChecked())
+        return;
+    {
+        const QSignalBlocker blocker(onlyPortsButton_);
+        onlyPortsButton_->setChecked(false);
+    }
+    if (onOnlyPortsToggled_)
+        onOnlyPortsToggled_(false);
+}
 
 void LayersPanel::setOnLayerSelected(std::function<void(openvlsi::ObjectId)> callback) {
     onLayerSelected_ = std::move(callback);

@@ -227,6 +227,63 @@ QPen layoutLabelHaloPen() {
     return pen;
 }
 
+QPolygonF layoutPortSideMarkerPolygon(const QRectF &rect, openvlsi::PortSide side) {
+    const qreal marker = std::max<qreal>(1.0, std::min(rect.width(), rect.height()) * 0.45);
+    const qreal halfBase = marker * 0.6;
+    const qreal height = marker * 0.42;
+    const qreal gap = std::max<qreal>(
+        1.0, std::min((rect.width() + rect.height()) * 0.04, std::min(rect.width(), rect.height()) * 0.35));
+    const auto center = rect.center();
+    QPolygonF polygon;
+    switch (side) {
+    case openvlsi::PortSide::left:
+        polygon << QPointF(rect.left() - gap - height, center.y())
+                << QPointF(rect.left() - gap, center.y() - halfBase)
+                << QPointF(rect.left() - gap, center.y() + halfBase);
+        break;
+    case openvlsi::PortSide::right:
+        polygon << QPointF(rect.right() + gap + height, center.y())
+                << QPointF(rect.right() + gap, center.y() - halfBase)
+                << QPointF(rect.right() + gap, center.y() + halfBase);
+        break;
+    case openvlsi::PortSide::top:
+        polygon << QPointF(center.x(), rect.top() - gap - height)
+                << QPointF(center.x() - halfBase, rect.top() - gap)
+                << QPointF(center.x() + halfBase, rect.top() - gap);
+        break;
+    case openvlsi::PortSide::bottom:
+        polygon << QPointF(center.x(), rect.bottom() + gap + height)
+                << QPointF(center.x() - halfBase, rect.bottom() + gap)
+                << QPointF(center.x() + halfBase, rect.bottom() + gap);
+        break;
+    }
+    return polygon;
+}
+
+// Instance ports inherit the child cell's side; rotate that side into the
+// parent orientation before drawing the marker.
+openvlsi::PortSide layoutTransformedPortSide(openvlsi::PortSide side, openvlsi::Orientation orientation) {
+    openvlsi::Point normal{0, 0};
+    switch (side) {
+    case openvlsi::PortSide::left:
+        normal = {-1000, 0};
+        break;
+    case openvlsi::PortSide::right:
+        normal = {1000, 0};
+        break;
+    case openvlsi::PortSide::top:
+        normal = {0, 1000};
+        break;
+    case openvlsi::PortSide::bottom:
+        normal = {0, -1000};
+        break;
+    }
+    const auto transformed = openvlsi::Transform{0, 0, orientation}.apply(normal);
+    if (std::abs(transformed.x) >= std::abs(transformed.y))
+        return transformed.x < 0 ? openvlsi::PortSide::left : openvlsi::PortSide::right;
+    return transformed.y >= 0 ? openvlsi::PortSide::top : openvlsi::PortSide::bottom;
+}
+
 QPainterPath layoutShapeScenePath(const openvlsi::Shape &shape) {
     if (shape.isText())
         return {};
@@ -278,6 +335,34 @@ QPointF layoutPlannedEdgeScenePoint(const QRectF &rect, const QPointF &toward) {
     const auto scaleY =
         delta.y() != 0.0 ? rect.height() * 0.5 / std::abs(delta.y()) : std::numeric_limits<qreal>::max();
     return center + delta * std::min(scaleX, scaleY);
+}
+
+std::map<openvlsi::ObjectId, QStringList> layoutPlannedDevicePinNames(const openvlsi::LayoutCell &cell) {
+    std::map<openvlsi::ObjectId, QStringList> result;
+    for (const auto &[id, device] : cell.plannedDevices) {
+        auto &names = result[id];
+        for (const auto &[name, _] : device.terminals)
+            names.append(QString::fromStdString(name));
+    }
+    const auto addPin = [&](openvlsi::ObjectId id, const std::string &pin) {
+        if (pin.empty() || !cell.plannedDevices.contains(id))
+            return;
+        auto &names = result[id];
+        const auto name = QString::fromStdString(pin);
+        if (!names.contains(name))
+            names.append(name);
+    };
+    for (const auto &[_, connection] : cell.plannedConnections) {
+        addPin(connection.from, connection.fromPin);
+        addPin(connection.to, connection.toPin);
+    }
+    for (auto &[_, names] : result) {
+        std::sort(names.begin(), names.end(), [](const QString &left, const QString &right) {
+            return QString::compare(left, right, Qt::CaseInsensitive) < 0;
+        });
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+    }
+    return result;
 }
 
 QRectF layoutRectToScene(const openvlsi::Rect &rect) {
@@ -362,6 +447,28 @@ std::optional<QRectF> layoutConnectionEndpointSceneRect(const openvlsi::Project 
         return layoutRectToScene(*rect);
     return std::nullopt;
 }
+
+std::optional<QLineF> layoutConnectionSceneLine(const openvlsi::Project &project, const openvlsi::LayoutCell &cell,
+                                                const openvlsi::PlannedConnection &connection,
+                                                const std::map<openvlsi::ObjectId, QStringList> &pinNames) {
+    const auto fromRect = layoutConnectionEndpointSceneRect(project, cell, connection.from, connection.fromPort);
+    const auto toRect = layoutConnectionEndpointSceneRect(project, cell, connection.to, connection.toPort);
+    if (!fromRect || !toRect)
+        return std::nullopt;
+    const auto endpoint = [&](openvlsi::ObjectId id, const std::string &pin, const QRectF &rect,
+                              const QPointF &toward) {
+        if (const auto planned = cell.plannedDevices.find(id); planned != cell.plannedDevices.end()) {
+            const auto names = pinNames.find(id);
+            return layoutPlannedDevicePinPoint(layoutPlannedDeviceSceneRect(planned->second),
+                                               names != pinNames.end() ? names->second : QStringList{},
+                                               QString::fromStdString(pin), toward);
+        }
+        return layoutPlannedEdgeScenePoint(rect, toward);
+    };
+    return QLineF(endpoint(connection.from, connection.fromPin, *fromRect, toRect->center()),
+                  endpoint(connection.to, connection.toPin, *toRect, fromRect->center()));
+}
+
 
 char plannedDeviceSpiceElement(const openvlsi::Project &project, const openvlsi::PlannedDevice &device) {
     if (device.schematicInstance != 0) {
@@ -3971,13 +4078,54 @@ class DocumentWindow : public QMainWindow {
         const auto portDirection =
             element == 'P' ? plannedDevicePortDirection(project_->project(), planned) : std::nullopt;
 
-        std::set<openvlsi::ObjectId> connectedNets;
-        for (const auto &[_, connection] : cellIt->second.plannedConnections) {
-            if (connection.from != deviceId && connection.to != deviceId)
-                continue;
-            if (connection.net != 0)
-                connectedNets.insert(connection.net);
+        const auto normalized = [](std::string value) {
+            std::transform(value.begin(), value.end(), value.begin(),
+                           [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+            return value;
+        };
+
+        // One port per device terminal. The terminal map is authoritative; when
+        // it is empty, derive terminals from the planned connections.
+        struct Terminal {
+            std::string pin;
+            openvlsi::ObjectId net = 0;
+        };
+        std::vector<Terminal> terminals;
+        for (const auto &[pin, net] : planned.terminals)
+            terminals.push_back({pin, net});
+        if (terminals.empty()) {
+            std::set<std::string> seenPins;
+            std::set<openvlsi::ObjectId> seenNets;
+            for (const auto &[_, connection] : cellIt->second.plannedConnections) {
+                const auto add = [&](const std::string &pin, openvlsi::ObjectId net) {
+                    if (!pin.empty()) {
+                        if (!seenPins.insert(normalized(pin)).second)
+                            return;
+                    } else if (!seenNets.insert(net).second) {
+                        return;
+                    }
+                    terminals.push_back({pin, net});
+                };
+                if (connection.from == deviceId)
+                    add(connection.fromPin, connection.net);
+                if (connection.to == deviceId)
+                    add(connection.toPin, connection.net);
+            }
         }
+        if (terminals.empty()) {
+            std::set<openvlsi::ObjectId> connectedNets;
+            for (const auto &[_, connection] : cellIt->second.plannedConnections) {
+                if (connection.from != deviceId && connection.to != deviceId)
+                    continue;
+                if (connection.net != 0)
+                    connectedNets.insert(connection.net);
+            }
+            terminals.push_back({std::string{}, connectedNets.size() == 1 ? *connectedNets.begin() : 0});
+        }
+        std::sort(terminals.begin(), terminals.end(), [](const Terminal &left, const Terminal &right) {
+            return QString::compare(QString::fromStdString(left.pin), QString::fromStdString(right.pin),
+                                    Qt::CaseInsensitive) < 0;
+        });
 
         const auto availableLayers = layoutLayers(project_->project(), activeLayoutId_);
         if (availableLayers.empty()) {
@@ -3991,83 +4139,120 @@ class DocumentWindow : public QMainWindow {
             return;
         }
         const auto portLayer = activeLayoutLayerId_ != 0 ? activeLayoutLayerId_ : availableLayers.front().get().id;
+        const auto portSize = std::max<openvlsi::Coordinate>(1, project_->project().snap(400));
 
         openvlsi::ObjectId existingPort = 0;
-        if (element != 'P' && connectedNets.size() == 1) {
-            const auto net = *connectedNets.begin();
+        if (terminals.size() == 1 && element != 'P' && terminals.front().net != 0) {
             for (const auto &[portId, port] : cellIt->second.ports) {
-                if (port.net == net) {
+                if (port.net == terminals.front().net) {
                     existingPort = portId;
                     break;
                 }
             }
         }
 
-        const auto portSize = std::max<openvlsi::Coordinate>(1, project_->project().snap(400));
-        openvlsi::ObjectId usedPort = 0;
+        QStringList pinNames;
+        for (const auto &terminal : terminals)
+            pinNames.append(QString::fromStdString(terminal.pin));
+        const auto plannedRect = layoutPlannedDeviceSceneRect(planned);
+        const auto pinGeometry = layoutPlannedDevicePinGeometry(plannedRect, pinNames);
+        const bool placeAtPins = terminals.size() > 1 && pinGeometry.centers.size() == terminals.size();
+
+        std::vector<openvlsi::ObjectId> createdPorts;
+        std::map<std::string, openvlsi::ObjectId> portByPin;
+        std::map<openvlsi::ObjectId, openvlsi::ObjectId> portByNet;
         try {
-            project_->execute("convert planned device to port", [&](openvlsi::Project &project) {
+            project_->execute("convert planned device to ports", [&](openvlsi::Project &project) {
                 auto cell = project.layoutCells.find(activeLayoutId_);
                 if (cell == project.layoutCells.end() || cell->second.library)
                     return;
                 auto &layout = cell->second;
-                const auto normalized = [](std::string value) {
-                    std::transform(value.begin(), value.end(), value.begin(),
-                                   [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-                    return value;
-                };
                 std::set<std::string> names;
                 for (const auto &[_, port] : layout.ports)
                     names.insert(normalized(port.name));
 
-                const auto portNet = connectedNets.size() == 1 ? *connectedNets.begin() : openvlsi::ObjectId{0};
-                std::string base;
-                if (element != 'P' && portNet != 0) {
-                    if (const auto netIt = layout.nets.find(portNet); netIt != layout.nets.end())
-                        base = netIt->second.name;
-                    if (base == "0")
-                        base = "GND";
-                }
-                if (base.empty()) {
-                    if (element == 'G')
-                        base = "GND";
-                    else if (!planned.name.empty())
-                        base = planned.name;
-                    else
-                        base = "PORT";
-                }
-                std::string name = base;
-                for (int suffix = 2; names.contains(normalized(name)); ++suffix)
-                    name = base + "_" + std::to_string(suffix);
-                names.insert(normalized(name));
+                for (std::size_t index = 0; index < terminals.size(); ++index) {
+                    const auto &terminal = terminals[index];
+                    auto portId = terminals.size() == 1 ? existingPort : openvlsi::ObjectId{0};
+                    if (portId == 0) {
+                        std::string base;
+                        if (element != 'P' && terminal.net != 0) {
+                            if (const auto netIt = layout.nets.find(terminal.net); netIt != layout.nets.end())
+                                base = netIt->second.name;
+                            if (base == "0")
+                                base = "GND";
+                        }
+                        if (base.empty()) {
+                            if (element == 'G')
+                                base = "GND";
+                            else if (!planned.name.empty())
+                                base = planned.name +
+                                       (terminal.pin.empty() ? std::string{} : "_" + terminal.pin);
+                            else
+                                base = terminal.pin.empty() ? "PORT" : terminal.pin;
+                        }
+                        std::string name = base;
+                        for (int suffix = 2; names.contains(normalized(name)); ++suffix)
+                            name = base + "_" + std::to_string(suffix);
+                        names.insert(normalized(name));
 
-                auto portId = existingPort;
-                if (portId == 0) {
-                    auto x = planned.x + planned.width / 2 - portSize / 2;
-                    auto y = planned.y + planned.height / 2 - portSize / 2;
-                    x = std::clamp(x, planned.x, planned.x + std::max<openvlsi::Coordinate>(0, planned.width - portSize));
-                    y = std::clamp(y, planned.y, planned.y + std::max<openvlsi::Coordinate>(0, planned.height - portSize));
-                    portId = openvlsi::addPort(
-                        project, activeLayoutId_, name, portLayer, openvlsi::Rect{x, y, portSize, portSize},
-                        portDirection.value_or(openvlsi::PortDirection::inout), openvlsi::PortSide::left, portNet, name);
-                    if (planned.schematicInstance != 0) {
-                        auto &port = project.layoutCells.at(activeLayoutId_).ports.at(portId);
-                        port.schematicInstance = planned.schematicInstance;
+                        openvlsi::Coordinate x = planned.x + planned.width / 2 - portSize / 2;
+                        openvlsi::Coordinate y = planned.y + planned.height / 2 - portSize / 2;
+                        auto side = openvlsi::PortSide::left;
+                        if (placeAtPins) {
+                            const auto center = pinGeometry.centers[index];
+                            x = static_cast<openvlsi::Coordinate>(std::lround(center.x())) - portSize / 2;
+                            y = static_cast<openvlsi::Coordinate>(std::lround(-center.y())) - portSize / 2;
+                            const auto delta = center - plannedRect.center();
+                            if (std::abs(delta.x()) >= std::abs(delta.y()))
+                                side = delta.x() < 0.0 ? openvlsi::PortSide::left : openvlsi::PortSide::right;
+                            else
+                                side = delta.y() < 0.0 ? openvlsi::PortSide::top : openvlsi::PortSide::bottom;
+                        } else {
+                            x = std::clamp(x, planned.x,
+                                           planned.x + std::max<openvlsi::Coordinate>(0, planned.width - portSize));
+                            y = std::clamp(y, planned.y,
+                                           planned.y + std::max<openvlsi::Coordinate>(0, planned.height - portSize));
+                        }
+                        portId = openvlsi::addPort(
+                            project, activeLayoutId_, name, portLayer, openvlsi::Rect{x, y, portSize, portSize},
+                            portDirection.value_or(openvlsi::PortDirection::inout), side, terminal.net, name);
+                        if (terminals.size() == 1 && planned.schematicInstance != 0) {
+                            auto &port = project.layoutCells.at(activeLayoutId_).ports.at(portId);
+                            port.schematicInstance = planned.schematicInstance;
+                        }
                     }
+                    createdPorts.push_back(portId);
+                    if (!terminal.pin.empty())
+                        portByPin[normalized(terminal.pin)] = portId;
+                    if (terminal.net != 0 && !portByNet.contains(terminal.net))
+                        portByNet[terminal.net] = portId;
                 }
-                usedPort = portId;
+
+                const auto firstPort = createdPorts.empty() ? openvlsi::ObjectId{0} : createdPorts.front();
+                const auto portFor = [&](const std::string &pin, openvlsi::ObjectId net) {
+                    if (!pin.empty()) {
+                        if (const auto found = portByPin.find(normalized(pin)); found != portByPin.end())
+                            return found->second;
+                    }
+                    if (net != 0) {
+                        if (const auto found = portByNet.find(net); found != portByNet.end())
+                            return found->second;
+                    }
+                    return firstPort;
+                };
 
                 for (auto connection = layout.plannedConnections.begin();
                      connection != layout.plannedConnections.end();) {
                     auto &value = connection->second;
                     bool touches = false;
                     if (value.from == deviceId) {
-                        value.from = portId;
+                        value.from = portFor(value.fromPin, value.net);
                         value.fromPort = 0;
                         touches = true;
                     }
                     if (value.to == deviceId) {
-                        value.to = portId;
+                        value.to = portFor(value.toPin, value.net);
                         value.toPort = 0;
                         touches = true;
                     }
@@ -4084,15 +4269,17 @@ class DocumentWindow : public QMainWindow {
             QMessageBox::critical(this, QStringLiteral("Convert to Port"), QString::fromStdString(error.what()));
             return;
         }
-        if (usedPort == 0) {
+        if (createdPorts.empty()) {
             statusBar()->showMessage(QStringLiteral("Could not create a layout port"));
             return;
         }
-        project_->setLastHistoryLabel("Converted layout planned device " + planned.name + " to port");
+        project_->setLastHistoryLabel("Converted layout planned device " + planned.name + " to ports");
         refreshProject();
-        QTimer::singleShot(0, this, [this, portId = usedPort] { selectLayoutShapeItem(portId); });
+        QTimer::singleShot(0, this, [this, ids = createdPorts] { selectLayoutShapeItems(ids); });
         statusBar()->showMessage(
-            QStringLiteral("Converted %1 to a layout port.").arg(QString::fromStdString(planned.name)));
+            QStringLiteral("Converted %1 to %2 layout port(s).")
+                .arg(QString::fromStdString(planned.name))
+                .arg(createdPorts.size()));
     }
 
     void placeLayoutDeviceForPlanned(openvlsi::ObjectId deviceId) {
@@ -4942,6 +5129,26 @@ class DocumentWindow : public QMainWindow {
         }
     }
 
+    // Hierarchy selection of a planned device, shape, or port opens the owning
+    // layout and selects that object on the canvas.
+    void selectLayoutObjectFromHierarchy(openvlsi::ObjectId ownerCellId, openvlsi::ObjectId objectId) {
+        if (!project_ || ownerCellId == 0 || objectId == 0)
+            return;
+        QTimer::singleShot(0, this, [this, ownerCellId, objectId] {
+            if (!project_ || !layoutCanvas_)
+                return;
+            const auto cell = project_->project().layoutCells.find(ownerCellId);
+            if (cell == project_->project().layoutCells.end() || cell->second.library)
+                return;
+            selectLayoutTab(ownerCellId);
+            if (layoutCanvas_->currentTool() != LayoutCanvas::Tool::select &&
+                layoutCanvas_->currentTool() != LayoutCanvas::Tool::move)
+                layoutCanvas_->setTool(LayoutCanvas::Tool::select);
+            selectLayoutShapeItem(objectId);
+            refreshLayoutProperties(true);
+        });
+    }
+
     // Hierarchy selection of a placed instance opens the owning layout and
     // selects the instance group on the canvas. Deferred so the tree rebuild
     // caused by the tab switch never runs inside the tree's own signal.
@@ -5322,12 +5529,16 @@ class DocumentWindow : public QMainWindow {
                                [&](const QPainterPath &shapePath) { return hit.intersects(shapePath); });
         };
 
+        const auto plannedPins = layoutPlannedDevicePinNames(cell);
         std::set<openvlsi::ObjectId> touchedDevices;
         for (const auto &[deviceId, device] : cell.plannedDevices) {
             if (!device.placeholder)
                 continue;
+            const auto pins = plannedPins.find(deviceId);
+            const auto geometry = layoutPlannedDevicePinGeometry(
+                layoutPlannedDeviceSceneRect(device), pins != plannedPins.end() ? pins->second : QStringList{});
             QPainterPath box;
-            box.addRect(layoutPlannedDeviceSceneRect(device));
+            box.addEllipse(geometry.circle);
             if (touches(box))
                 touchedDevices.insert(deviceId);
         }
@@ -5336,15 +5547,12 @@ class DocumentWindow : public QMainWindow {
         for (const auto &[connectionId, connection] : cell.plannedConnections) {
             if (connection.routed)
                 continue;
-            const auto fromRect =
-                layoutConnectionEndpointSceneRect(project_->project(), cell, connection.from, connection.fromPort);
-            const auto toRect =
-                layoutConnectionEndpointSceneRect(project_->project(), cell, connection.to, connection.toPort);
-            if (!fromRect || !toRect)
+            const auto segment = layoutConnectionSceneLine(project_->project(), cell, connection, plannedPins);
+            if (!segment)
                 continue;
             QPainterPath line;
-            line.moveTo(layoutPlannedEdgeScenePoint(*fromRect, toRect->center()));
-            line.lineTo(layoutPlannedEdgeScenePoint(*toRect, fromRect->center()));
+            line.moveTo(segment->p1());
+            line.lineTo(segment->p2());
             if (touches(line) || touchedDevices.contains(connection.from) || touchedDevices.contains(connection.to)) {
                 touchedConnections.insert(connectionId);
                 touchedDevices.insert(connection.from);
@@ -6591,6 +6799,8 @@ class DocumentWindow : public QMainWindow {
         }
         std::map<openvlsi::ObjectId, QGraphicsItemGroup *> textPolygonItems;
         for (const auto &[id, shape] : cellIt->second.shapes) {
+            if (layoutOnlyPorts_)
+                continue;
             if (!shape.isPath() && !layerVisible(shape.layer))
                 continue;
             const auto style = styles.contains(shape.layer)
@@ -6756,7 +6966,7 @@ class DocumentWindow : public QMainWindow {
         }
 
         for (const auto &[id, port] : cellIt->second.ports) {
-            if (!port.visible || !layerVisible(port.layer))
+            if (!port.visible || (!layoutOnlyPorts_ && !layerVisible(port.layer)))
                 continue;
             const auto style = styles.contains(port.layer)
                                    ? styles.at(port.layer)
@@ -6779,6 +6989,15 @@ class DocumentWindow : public QMainWindow {
                 if (!port.locked)
                     item->setFlag(QGraphicsItem::ItemIsMovable);
             }
+            // A small flat triangle marks which side of the cell the port faces.
+            // It floats slightly away from the port edge instead of touching it.
+            const QPolygonF markerPolygon = layoutPortSideMarkerPolygon(rect, port.side);
+            auto *sideMarker = new QGraphicsPolygonItem(markerPolygon, item);
+            sideMarker->setBrush(QBrush(style.color));
+            QPen markerPen(style.color, 1.0);
+            markerPen.setCosmetic(true);
+            sideMarker->setPen(markerPen);
+            sideMarker->setAcceptedMouseButtons(Qt::NoButton);
             auto *label = new QGraphicsSimpleTextItem(QString::fromStdString(port.label), item);
             QFont font = label->font();
             font.setPixelSize(std::max(1, static_cast<int>(std::max<qreal>(1.0, rect.height() * 0.35))));
@@ -6804,6 +7023,8 @@ class DocumentWindow : public QMainWindow {
 
         std::vector<openvlsi::ObjectId> ancestors{activeLayoutId_};
         for (const auto &[_, instance] : cellIt->second.instances) {
+            if (layoutOnlyPorts_)
+                continue;
             const auto childIt = project.layoutCells.find(instance.cell);
             if (childIt == project.layoutCells.end() ||
                 std::find(ancestors.begin(), ancestors.end(), instance.cell) != ancestors.end())
@@ -6852,6 +7073,14 @@ class DocumentWindow : public QMainWindow {
                 portFill.setAlpha(30);
                 auto *portItem = layoutCanvas_->scene()->addRect(portRect.normalized(), portPen, QBrush(portFill));
                 portItem->setZValue(7.0);
+                auto *instanceSideMarker = new QGraphicsPolygonItem(
+                    layoutPortSideMarkerPolygon(portRect, layoutTransformedPortSide(port.side, instance.orientation)),
+                    portItem);
+                instanceSideMarker->setBrush(QBrush(style.color));
+                QPen instanceMarkerPen(style.color, 1.0);
+                instanceMarkerPen.setCosmetic(true);
+                instanceSideMarker->setPen(instanceMarkerPen);
+                instanceSideMarker->setAcceptedMouseButtons(Qt::NoButton);
                 portItem->setData(3, QStringLiteral("instance-port"));
                 portItem->setData(4, QVariant::fromValue<qulonglong>(instance.id));
                 portItem->setData(5, QVariant::fromValue<qulonglong>(portId));
@@ -6906,26 +7135,38 @@ class DocumentWindow : public QMainWindow {
                 delta.y() != 0.0 ? rect.height() * 0.5 / std::abs(delta.y()) : std::numeric_limits<qreal>::max();
             return center + delta * std::min(scaleX, scaleY);
         };
+        const auto plannedPins = layoutPlannedDevicePinNames(cellIt->second);
         for (const auto &[connectionId, connection] : cellIt->second.plannedConnections) {
+            if (layoutOnlyPorts_)
+                continue;
             if (connection.routed)
                 continue;
-            const auto fromRect = layoutConnectionEndpointSceneRect(project_->project(), cellIt->second,
-                                                                    connection.from, connection.fromPort);
-            const auto toRect = layoutConnectionEndpointSceneRect(project_->project(), cellIt->second, connection.to,
-                                                                  connection.toPort);
-            if (!fromRect || !toRect)
+            const auto segment =
+                layoutConnectionSceneLine(project_->project(), cellIt->second, connection, plannedPins);
+            if (!segment)
                 continue;
-            const QLineF segment(plannedEdge(*fromRect, toRect->center()), plannedEdge(*toRect, fromRect->center()));
-            auto *item = createLayoutPlannedConnectionItem(connectionId, segment, openvlsi::uiColor(openvlsi::UiColor::Accent4));
+            auto *item =
+                createLayoutPlannedConnectionItem(connectionId, *segment, openvlsi::uiColor(openvlsi::UiColor::Accent4));
             layoutCanvas_->scene()->addItem(item);
-            if (const auto net = cellIt->second.nets.find(connection.net); net != cellIt->second.nets.end())
+            if (const auto net = cellIt->second.nets.find(connection.net);
+                net != cellIt->second.nets.end() && !net->second.name.empty()) {
                 item->setToolTip(QString::fromStdString(net->second.name));
+                auto *label = createLayoutPlannedConnectionLabelItem(QString::fromStdString(net->second.name));
+                label->setPos(segment->pointAt(0.5));
+                label->setData(0, QStringLiteral("planned-connection-label"));
+                label->setData(1, QVariant::fromValue<qulonglong>(connectionId));
+                layoutCanvas_->scene()->addItem(label);
+            }
         }
         for (const auto &[deviceId, device] : cellIt->second.plannedDevices) {
-            if (!device.placeholder)
+            if (layoutOnlyPorts_ || !device.placeholder)
                 continue;
-            layoutCanvas_->scene()->addItem(createLayoutPlannedDeviceItem(deviceId, QString::fromStdString(device.name),
-                                                                          plannedRect(device), readOnly));
+            const auto pins = plannedPins.find(deviceId);
+            const auto element = plannedDeviceSpiceElement(project_->project(), device);
+            const bool portLike = element == 'V' || element == 'I' || element == 'G' || element == 'P';
+            layoutCanvas_->scene()->addItem(createLayoutPlannedDeviceItem(
+                deviceId, QString::fromStdString(device.name), plannedRect(device), readOnly, portLike,
+                pins != plannedPins.end() ? pins->second : QStringList{}));
         }
         layoutCanvas_->refreshInteractionState();
         layoutCanvas_->restoreSelectionState(selectionState,
@@ -7721,6 +7962,71 @@ class DocumentWindow : public QMainWindow {
 
             const auto activeIt = project_->project().layoutCells.find(activeLayoutId_);
             if (activeIt != project_->project().layoutCells.end()) {
+                openvlsi::ObjectId selectedPlannedDeviceId = 0;
+                bool multiplePlannedDevices = false;
+                for (auto *item : layoutCanvas_->scene()->selectedItems()) {
+                    if (item->data(2).toString() != QStringLiteral("planned-device"))
+                        continue;
+                    const auto id = static_cast<openvlsi::ObjectId>(item->data(0).toULongLong());
+                    if (id == 0)
+                        continue;
+                    if (selectedPlannedDeviceId != 0 && selectedPlannedDeviceId != id) {
+                        multiplePlannedDevices = true;
+                        break;
+                    }
+                    selectedPlannedDeviceId = id;
+                }
+                if (!multiplePlannedDevices && selectedPlannedDeviceId != 0) {
+                    const auto plannedIt = activeIt->second.plannedDevices.find(selectedPlannedDeviceId);
+                    if (plannedIt != activeIt->second.plannedDevices.end()) {
+                        const auto &planned = plannedIt->second;
+                        openvlsi::ObjectId schematicCellId = 0;
+                        openvlsi::ObjectId schematicInstanceId = 0;
+                        QString schematicCell;
+                        QString schematicInstance;
+                        QString symbolName;
+                        if (planned.schematicInstance != 0) {
+                            for (const auto &[cellId, schematic] : project_->project().schematicCells) {
+                                const auto instance = schematic.instances.find(planned.schematicInstance);
+                                if (instance == schematic.instances.end())
+                                    continue;
+                                schematicCellId = cellId;
+                                schematicInstanceId = planned.schematicInstance;
+                                schematicCell = QString::fromStdString(schematic.name);
+                                schematicInstance = QString::fromStdString(instance->second.name);
+                                if (const auto symbol = schematic.symbols.find(instance->second.symbol);
+                                    symbol != schematic.symbols.end())
+                                    symbolName = QString::fromStdString(symbol->second.name);
+                                break;
+                            }
+                        }
+                        if (schematicInstanceId == 0) {
+                            for (const auto &binding :
+                                 openvlsi::layoutDeviceBindings(project_->project(), activeLayoutId_)) {
+                                if (binding.layoutObject != selectedPlannedDeviceId)
+                                    continue;
+                                schematicCellId = binding.schematicCell;
+                                schematicInstanceId = binding.schematicInstance;
+                                schematicInstance = QString::fromStdString(binding.schematicName);
+                                if (const auto cell =
+                                        project_->project().schematicCells.find(binding.schematicCell);
+                                    cell != project_->project().schematicCells.end())
+                                    schematicCell = QString::fromStdString(cell->second.name);
+                                break;
+                            }
+                        }
+                        const auto element = plannedDeviceSpiceElement(project_->project(), planned);
+                        const auto elementName = element != 0
+                                                     ? QStringLiteral("SPICE element %1").arg(QChar(element))
+                                                     : QStringLiteral("Planned device");
+                        layoutPropertiesPanel_->setLayoutPlannedDevice(
+                            planned, schematicCellId, schematicInstanceId, schematicCell, schematicInstance, symbolName,
+                            elementName);
+                        if (layoutRightTabs_)
+                            layoutRightTabs_->setCurrentWidget(layoutPropertiesPanel_);
+                        return;
+                    }
+                }
                 openvlsi::ObjectId selectedPortId = 0;
                 bool multiplePorts = false;
                 for (auto *item : layoutCanvas_->scene()->selectedItems()) {
@@ -8090,6 +8396,53 @@ class DocumentWindow : public QMainWindow {
         }
     }
 
+    struct LayoutCounterpart {
+        openvlsi::ObjectId cell = 0;
+        openvlsi::ObjectId object = 0;
+        openvlsi::LvsObjectKind kind = openvlsi::LvsObjectKind::device;
+        QString label;
+    };
+
+    std::optional<LayoutCounterpart> findLayoutCounterpart(openvlsi::ObjectId schematicCellId,
+                                                           openvlsi::ObjectId instanceId) const {
+        if (!project_ || instanceId == 0)
+            return std::nullopt;
+        const auto &project = project_->project();
+        const auto matchCell = [&](const openvlsi::LayoutCell &cell) -> std::optional<LayoutCounterpart> {
+            for (const auto &[id, device] : cell.plannedDevices) {
+                if (device.schematicInstance != instanceId)
+                    continue;
+                return LayoutCounterpart{cell.id, id, openvlsi::LvsObjectKind::plannedDevice,
+                                         QStringLiteral("%1 / %2").arg(QString::fromStdString(cell.name),
+                                                                        QString::fromStdString(device.name))};
+            }
+            for (const auto &[id, instance] : cell.instances) {
+                if (instance.schematicInstance != instanceId)
+                    continue;
+                return LayoutCounterpart{cell.id, id, openvlsi::LvsObjectKind::instance,
+                                         QStringLiteral("%1 / %2").arg(QString::fromStdString(cell.name),
+                                                                        QString::fromStdString(instance.name))};
+            }
+            for (const auto &[id, port] : cell.ports) {
+                if (port.schematicInstance != instanceId)
+                    continue;
+                return LayoutCounterpart{cell.id, id, openvlsi::LvsObjectKind::port,
+                                         QStringLiteral("%1 / %2").arg(QString::fromStdString(cell.name),
+                                                                        QString::fromStdString(port.name))};
+            }
+            return std::nullopt;
+        };
+        // Prefer the layout authored from this schematic, then any other cell.
+        for (const auto &[_, cell] : project.layoutCells)
+            if (cell.schematicCell == schematicCellId)
+                if (auto found = matchCell(cell))
+                    return found;
+        for (const auto &[_, cell] : project.layoutCells)
+            if (auto found = matchCell(cell))
+                return found;
+        return std::nullopt;
+    }
+
     // Selection is view state, but it is discussed with the domain model so the
     // status bar and properties panel always describe the selected instance.
     void updateSelectionStatus() {
@@ -8127,7 +8480,7 @@ class DocumentWindow : public QMainWindow {
             selectionStatus_->setText(QStringLiteral("Selection: none"));
             return;
         }
-        for (const auto &[_, cell] : project_->project().schematicCells) {
+        for (const auto &[cellId, cell] : project_->project().schematicCells) {
             const auto comm = cell.comments.find(instanceId);
             if (comm != cell.comments.end()) {
                 selectionStatus_->setText(
@@ -8152,6 +8505,10 @@ class DocumentWindow : public QMainWindow {
             selectionStatus_->setText(
                 QStringLiteral("Selection: %1 (%2)").arg(QString::fromStdString(instance->second.name), type));
             schematicPropertiesPanel_->setInstance(instance->second, symbolName, symbolSvg, iconEditable);
+            if (const auto counterpart = findLayoutCounterpart(cellId, instanceId)) {
+                schematicPropertiesPanel_->setLayoutLink(counterpart->cell, counterpart->object,
+                                                         counterpart->kind, counterpart->label);
+            }
             return;
         }
         selectionStatus_->setText(QStringLiteral("Selection: none"));
@@ -11986,6 +12343,10 @@ class DocumentWindow : public QMainWindow {
     void refreshProject() {
         if (!project_)
             return;
+        // Rebuilding the embedded editors must not move the user to another
+        // top-level document tab. Keep whichever page was active across the
+        // refresh (callers that intend to switch do so explicitly afterwards).
+        QWidget *const activePage = documents_ ? documents_->currentWidget() : nullptr;
         refreshSimulationSchematics();
         refreshEmbeddedPanels();
         refreshSchematic();
@@ -11994,6 +12355,9 @@ class DocumentWindow : public QMainWindow {
         updateSimulationNetlistState();
         if (implementationController_)
             implementationController_->setProject(&project_->project(), projectPath_);
+        if (documents_ && activePage && documents_->indexOf(activePage) >= 0 &&
+            documents_->currentWidget() != activePage)
+            documents_->setCurrentWidget(activePage);
     }
 
     struct SectionHistoryEntry {
@@ -14181,6 +14545,16 @@ class DocumentWindow : public QMainWindow {
         schematicPropertiesTabs_ = new QTabWidget;
         auto *schematicProperties = schematicPropertiesTabs_;
         schematicPropertiesPanel_ = new PropertiesPanel(false);
+        schematicPropertiesPanel_->setOnOpenLayoutDevice(
+            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId objectId, openvlsi::LvsObjectKind kind) {
+                if (!project_ || cellId == 0 || objectId == 0)
+                    return;
+                openvlsi::LvsObjectRef ref;
+                ref.kind = kind;
+                ref.cell = cellId;
+                ref.id = objectId;
+                focusLvsObject(ref);
+            });
         schematicPropertiesPanel_->setEditButtonVisible(true);
         schematicPropertiesPanel_->setOnParameterChanged(
             [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name,
@@ -14241,6 +14615,9 @@ class DocumentWindow : public QMainWindow {
         layoutHierarchy_->setOnUnlinkLayoutFromSchematic([this](openvlsi::ObjectId id) { unlinkLayoutSchematic(id); });
         layoutHierarchy_->setOnInstanceSelected([this](openvlsi::ObjectId ownerId, openvlsi::ObjectId instanceId) {
             selectLayoutInstanceFromHierarchy(ownerId, instanceId);
+        });
+        layoutHierarchy_->setOnLayoutObjectSelected([this](openvlsi::ObjectId ownerId, openvlsi::ObjectId objectId) {
+            selectLayoutObjectFromHierarchy(ownerId, objectId);
         });
         layoutHierarchy_->setOnActivatePort([this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId) {
             QTimer::singleShot(0, this, [this, cellId, portId] { selectLayoutPort(cellId, portId); });
@@ -14342,6 +14719,16 @@ class DocumentWindow : public QMainWindow {
         layoutRightTabs_ = new QTabWidget;
         auto *layoutRightTabs = layoutRightTabs_;
         layoutPropertiesPanel_ = new PropertiesPanel(false);
+        layoutPropertiesPanel_->setOnOpenSchematicDevice(
+            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId instanceId) {
+                if (cellId == 0 || instanceId == 0 || !project_)
+                    return;
+                openvlsi::LvsObjectRef ref;
+                ref.kind = openvlsi::LvsObjectKind::device;
+                ref.cell = cellId;
+                ref.id = instanceId;
+                focusLvsObject(ref);
+            });
         layoutPropertiesPanel_->setOnLayoutCellParameterChanged(
             [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name, const std::string &value) {
                 updateLayoutCellParameter(cellId, parameterId, name, value);
@@ -14431,6 +14818,10 @@ class DocumentWindow : public QMainWindow {
             });
             if (changed)
                 refreshLayout();
+        });
+        layersPanel_->setOnOnlyPortsToggled([this](bool enabled) {
+            layoutOnlyPorts_ = enabled;
+            refreshLayout();
         });
         layersPanel_->setOnAllLayersVisibilityChanged([this](bool visible) {
             if (!project_)
@@ -16731,6 +17122,7 @@ class DocumentWindow : public QMainWindow {
     QAction *layoutXorTool_ = nullptr;
     bool layoutGridVisible_ = true;
     bool layoutSnapToGrid_ = true;
+    bool layoutOnlyPorts_ = false;
     QAction *layoutDeleteTool_ = nullptr;
     int layoutTextHeight_ = 1000;
     QShortcut *toolEscapeShortcut_ = nullptr;
