@@ -265,7 +265,8 @@ StageOutputs stageOutputs(ImplementationStage stage, bool ctsEnabled) {
                  "scripts/00-elaborate.ys"}};
     case ImplementationStage::synthesis:
         return {{"synth/1_synth.v"},
-                {"logs/00-synthesis.log", "scripts/00-synth.ys", "reports/synthesis.svg", "reports/synthesis.dot"}};
+                {"synth/1_synth.il", "logs/00-synthesis.log", "scripts/00-synth.ys", "reports/synthesis.svg",
+                 "reports/synthesis.dot"}};
     case ImplementationStage::floorplan:
         return {{"db/2_floorplan.odb", "def/2_floorplan.def"},
                 {"final/2_floorplan.sdc", "logs/01-floorplan.log", "logs/01-floorplan.metrics.json"}};
@@ -731,9 +732,10 @@ ImplementationExecutionResult executeImplementationRun(Project &project, Impleme
         addDiagnostic(result.diagnostics, Diagnostic::Severity::error, "implementation.toolchain",
                       "Yosys was not found. Install Yosys or set OPENVLSI_YOSYS to its executable.");
     if (needsOpenRoad && toolchain.openvlsiOpenRoad.path.empty())
-        addDiagnostic(result.diagnostics, Diagnostic::Severity::error, "implementation.toolchain",
-                      "The openvlsi-openroad helper was not found. Build it with `xmake build openvlsi-openroad` or set "
-                      "OPENVLSI_OPENROAD_HELPER to its executable.");
+        addDiagnostic(
+            result.diagnostics, Diagnostic::Severity::error, "implementation.toolchain",
+            "The openvlsi-openroad helper was not found. Build it with `xmake build openvlsi-openroad` or set "
+            "OPENVLSI_OPENROAD_HELPER to its executable.");
     if (hasErrors(result.diagnostics)) {
         run.status = ImplementationStatus::failed;
         run.lastError = result.diagnostics.front().message;

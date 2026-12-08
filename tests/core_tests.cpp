@@ -383,6 +383,7 @@ if [ "$1" = "-V" ]; then
 fi
 mkdir -p synth reports
 printf 'module counter(input clk); endmodule\n' > synth/1_synth.v
+printf 'module counter(input clk); endmodule\n' > synth/1_synth.il
 printf 'module counter(input clk); endmodule\n' > synth/2_tech_map.v
 if [ "$1" = "-s" ]; then
   case "$2" in
