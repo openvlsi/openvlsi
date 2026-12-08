@@ -1,7 +1,7 @@
 # Building and Testing
 
 This page is for developers building OpenVLSI from source. If you only want to use
-OpenVLSI, start with the {doc}`/user/getting-started` guide instead.
+OpenVLSI, start with the {doc}`/user/start/getting-started` guide instead.
 
 Product intent is in {doc}`/project/vision`; technical contracts are in
 {doc}`architecture`. The workspace layout and contribution workflow are in
@@ -175,7 +175,7 @@ export PYTHONPATH="$PWD/build/linux/x86_64/release:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ```
 
-See {doc}`/user/openvlsipy` for the layout builder and PDK PCell runtime.
+See {doc}`/user/automation/python` for the layout builder and PDK PCell runtime.
 
 Simulation PDKs are provided by OpenVLSI packages under `~/.openvlsi/packages` (or
 `OPENVLSI_PACKAGE_ROOT`); Volare, CIEL, `PDK_ROOT`, and `PDK` are not used.
@@ -191,7 +191,7 @@ Verify the package before simulating with:
 openvlsi-cli pdk-info ihp-sg13g2 --probe
 ```
 
-See {doc}`/user/packages` for installing and selecting packages, and
+See {doc}`/user/shared/packages` for installing and selecting packages, and
 {doc}`packages` for the package format and PDK authoring contracts.
 
 ## Test
@@ -236,7 +236,7 @@ xmake docs
 ```
 
 The API reference for procedural layouts is generated with Sphinx autodoc from
-`assets/layout/procedural_runner.py`. See {doc}`/user/procedural-layout` for the
+`assets/layout/procedural_runner.py`. See {doc}`/user/shared/procedural-layout` for the
 published page and {doc}`plan` for the documentation structure.
 
 ## Next steps

@@ -11,17 +11,14 @@ task-oriented guidance short without hiding the engineering details.
 docs/
 ├── index.md                     # landing page and audience chooser
 ├── user/                        # using OpenVLSI
-│   ├── index.md
-│   ├── getting-started.md
-│   ├── gui.md
-│   ├── cli.md
-│   ├── simulation.md
-│   ├── symbols.md
-│   ├── packages.md              # install, resolve, and select packages
-│   ├── openvlsipy.md
-│   ├── procedural-layout.md
-│   ├── openvlsi-mcp.md
-│   └── agent-cookbook.md
+│   ├── index.md                 # flow chooser and user-guide root
+│   ├── start/                   # install, choose a flow, workspace
+│   ├── analog/                  # schematic, simulation, layout, verification
+│   ├── mixed-signal/            # HDL blocks and co-simulation
+│   ├── digital/                 # HDL, synthesis, physical design, testbenches
+│   ├── shared/                  # packages and procedural layout
+│   ├── reference/               # symbols, shortcuts, troubleshooting
+│   └── automation/              # CLI, Python, MCP, agent cookbook
 ├── developer/                   # building and extending OpenVLSI
 │   ├── index.md
 │   ├── building.md
@@ -66,7 +63,7 @@ Use the Developer Guide for anything a contributor or integrator needs:
 - capability parity and contribution conventions.
 
 Developer pages may link to user pages for workflows, but should not duplicate
-task instructions. Package installation belongs in {doc}`/user/packages`;
+task instructions. Package installation belongs in {doc}`/user/shared/packages`;
 package format and authoring belong in {doc}`packages`.
 
 ## Project
@@ -84,10 +81,26 @@ When pages disagree:
 The roadmap is intentionally narrower than the long-term vision. Features not
 listed there are proposals, not current implementation commitments.
 
+## Diagrams
+
+Use Mermaid for flows, pipelines, process boundaries, and relationships between
+components:
+
+````markdown
+```{mermaid}
+flowchart LR
+    input["Input"] --> process["Process"] --> output["Output"]
+```
+````
+
+Use tables or bullet lists for enumerations, and keep literal directory layouts
+in `text` code blocks. Mermaid diagrams are rendered client-side and follow the
+light or dark documentation theme.
+
 ## Cross-references
 
-- Within the same directory, use a short reference such as `{doc}`gui``.
-- Across areas, use an absolute reference such as `{doc}`/user/packages`` or
+- Within the same directory, use a short reference such as `{doc}`building``.
+- Across areas, use an absolute reference such as `{doc}`/user/shared/packages`` or
   `{doc}`/project/vision``.
 - When moving a page, update every `{doc}` reference. Sphinx `-W` builds fail
   on broken or orphaned documents.
@@ -116,8 +129,8 @@ listed there are proposals, not current implementation commitments.
 The procedural layout API reference is generated with `sphinx.ext.autodoc`
 from `assets/layout/procedural_runner.py`. Docstrings in that module are the
 source of truth for the published builder reference. See
-{doc}`/user/procedural-layout` for the rendered page.
+{doc}`/user/shared/procedural-layout` for the rendered page.
 
 Python bindings (`openvlsipy`) are an optional compiled extension, so their prose
-stays in {doc}`/user/openvlsipy`; do not make the documentation build depend on the
+stays in {doc}`/user/automation/python`; do not make the documentation build depend on the
 extension being built.

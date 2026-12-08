@@ -1,7 +1,8 @@
 # OpenVLSI
 
 <div class="openvlsi-hero">
-<img class="openvlsi-logo" src="_static/logo.svg" alt="OpenVLSI logo" />
+<img class="openvlsi-logo only-light" src="_static/logo.svg" alt="OpenVLSI logo" />
+<img class="openvlsi-logo only-dark" src="_static/logo_dark.svg" alt="OpenVLSI logo" />
 <div class="openvlsi-hero-name">OpenVLSI</div>
 <div class="openvlsi-hero-text">A programmable integrated-circuit design environment</div>
 <div class="openvlsi-hero-tagline">Schematic, layout, simulation, and AI-assisted automation on one canonical core — <code>openvlsilib</code>.</div>

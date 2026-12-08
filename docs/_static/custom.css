@@ -1,15 +1,197 @@
-/* OpenVLSI docs theme — brand palette borrowed from xmake-docs (VitePress).
-   xmake-docs uses --vp-c-brand-1 #4acf93, --vp-c-brand-2 #42d392,
-   --vp-c-brand-3 #42b883, 300px sidebar, 8px rounded buttons. */
+/* OpenVLSI docs theme — accent red, neutral gray, and near-black ink taken
+   from the application palette and the logo. */
 
-:root {
-  --openvlsi-brand-1: #4acf93;
-  --openvlsi-brand-2: #42d392;
-  --openvlsi-brand-3: #42b883;
-  --openvlsi-brand-soft: #e6f6ee;
+/* The application's dark palette uses these exact anchors:
+   accent #ff002b, gray #4d4d4d, ink #1a1a1a, surface #262626, text #f2f2f2. */
+
+body,
+body[data-theme="light"],
+body[data-theme="auto"] {
+  --color-brand-primary: #ff002b;
+  --color-brand-content: #d10023;
+  --color-brand-visited: #a3001c;
+  --color-highlight-on-target: #ffe3e8;
+  --color-problematic: #d10023;
+
+  --color-background-primary: #ffffff;
+  --color-background-secondary: #f5f5f5;
+  --color-background-hover: #ededed;
+  --color-background-hover--transparent: #ededed00;
+  --color-background-border: #d1d1d1;
+  --color-background-item: #c7c7c7;
+
+  --color-foreground-primary: #1a1a1a;
+  --color-foreground-secondary: #4d4d4d;
+  --color-foreground-muted: #6b6b6b;
+  --color-foreground-border: #b3b3b3;
+
+  --color-code-background: #f6f6f6;
+  --color-code-foreground: #1a1a1a;
+  --color-inline-code-background: #f2f2f2;
+  --color-table-header-background: #f0f0f0;
+  --color-table-border: #d1d1d1;
+  --color-admonition-background: #fafafa;
+
+  --color-guilabel-background: #ffe3e8;
+  --color-guilabel-border: #ffb3c0;
+  --color-guilabel-text: #1a1a1a;
+
+  --color-sidebar-background: #f5f5f5;
+  --color-sidebar-background-border: #d1d1d1;
+  --color-sidebar-link-text: #4d4d4d;
+  --color-sidebar-link-text--top-level: #1a1a1a;
+  --color-sidebar-item-background--current: #ffe3e8;
+  --color-sidebar-item-background--hover: #ededed;
+  --color-toc-item-text--active: #d10023;
+
+  --color-admonition-title--note: #d10023;
+  --color-admonition-title-background--note: #ffe3e8;
+  --color-admonition-title--seealso: #d10023;
+  --color-admonition-title-background--seealso: #ffe3e8;
+  --color-admonition-title--tip: #ff3350;
+  --color-admonition-title-background--tip: #ffe9ed;
+  --color-admonition-title--hint: #ff3350;
+  --color-admonition-title-background--hint: #ffe9ed;
+  --color-admonition-title--important: #ff002b;
+  --color-admonition-title-background--important: #ffe3e8;
+  --color-admonition-title--danger: #d10023;
+  --color-admonition-title-background--danger: #ffe3e8;
+  --color-admonition-title--error: #d10023;
+  --color-admonition-title-background--error: #ffe3e8;
+  --color-topic-title: #d10023;
+  --color-topic-title-background: #ffe3e8;
+
+  --openvlsi-brand-1: #ff002b;
+  --openvlsi-brand-2: #ff3350;
+  --openvlsi-brand-3: #d10023;
+  --openvlsi-brand-soft: #ffe3e8;
 }
 
-/* Hero block on the index page (mirrors the xmake-docs home hero). */
+body[data-theme="dark"] {
+  --color-brand-primary: #ff002b;
+  --color-brand-content: #ff5c73;
+  --color-brand-visited: #ff6680;
+  --color-highlight-on-target: #4a1018;
+  --color-problematic: #ff5c73;
+
+  --color-background-primary: #1a1a1a;
+  --color-background-secondary: #242424;
+  --color-background-hover: #262626;
+  --color-background-hover--transparent: #26262600;
+  --color-background-border: #4d4d4d;
+  --color-background-item: #4d4d4d;
+
+  --color-foreground-primary: #f2f2f2;
+  --color-foreground-secondary: #c7c7c7;
+  --color-foreground-muted: #9a9a9a;
+  --color-foreground-border: #4d4d4d;
+
+  --color-code-background: #242424;
+  --color-code-foreground: #f2f2f2;
+  --color-inline-code-background: #262626;
+  --color-table-header-background: #262626;
+  --color-table-border: #4d4d4d;
+  --color-admonition-background: #242424;
+
+  --color-guilabel-background: #3a121a;
+  --color-guilabel-border: #6b1f2c;
+  --color-guilabel-text: #f2f2f2;
+
+  --color-sidebar-background: #1a1a1a;
+  --color-sidebar-background-border: #4d4d4d;
+  --color-sidebar-link-text: #c7c7c7;
+  --color-sidebar-link-text--top-level: #f2f2f2;
+  --color-sidebar-item-background--current: #3a121a;
+  --color-sidebar-item-background--hover: #2e2e2e;
+  --color-toc-item-text--active: #ff5c73;
+
+  --color-admonition-title--note: #ff5c73;
+  --color-admonition-title-background--note: #3a121a;
+  --color-admonition-title--seealso: #ff5c73;
+  --color-admonition-title-background--seealso: #3a121a;
+  --color-admonition-title--tip: #ff7a8c;
+  --color-admonition-title-background--tip: #3a121a;
+  --color-admonition-title--hint: #ff7a8c;
+  --color-admonition-title-background--hint: #3a121a;
+  --color-admonition-title--important: #ff002b;
+  --color-admonition-title-background--important: #3a121a;
+  --color-admonition-title--danger: #ff5c73;
+  --color-admonition-title-background--danger: #3a121a;
+  --color-admonition-title--error: #ff5c73;
+  --color-admonition-title-background--error: #3a121a;
+  --color-topic-title: #ff5c73;
+  --color-topic-title-background: #3a121a;
+
+  --openvlsi-brand-1: #ff5c73;
+  --openvlsi-brand-2: #ff7a8c;
+  --openvlsi-brand-3: #ff002b;
+  --openvlsi-brand-soft: #3a121a;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) {
+    --color-brand-primary: #ff002b;
+    --color-brand-content: #ff5c73;
+    --color-brand-visited: #ff6680;
+    --color-highlight-on-target: #4a1018;
+    --color-problematic: #ff5c73;
+
+    --color-background-primary: #1a1a1a;
+    --color-background-secondary: #242424;
+    --color-background-hover: #262626;
+    --color-background-hover--transparent: #26262600;
+    --color-background-border: #4d4d4d;
+    --color-background-item: #4d4d4d;
+
+    --color-foreground-primary: #f2f2f2;
+    --color-foreground-secondary: #c7c7c7;
+    --color-foreground-muted: #9a9a9a;
+    --color-foreground-border: #4d4d4d;
+
+    --color-code-background: #242424;
+    --color-code-foreground: #f2f2f2;
+    --color-inline-code-background: #262626;
+    --color-table-header-background: #262626;
+    --color-table-border: #4d4d4d;
+    --color-admonition-background: #242424;
+
+    --color-guilabel-background: #3a121a;
+    --color-guilabel-border: #6b1f2c;
+    --color-guilabel-text: #f2f2f2;
+
+    --color-sidebar-background: #1a1a1a;
+    --color-sidebar-background-border: #4d4d4d;
+    --color-sidebar-link-text: #c7c7c7;
+    --color-sidebar-link-text--top-level: #f2f2f2;
+    --color-sidebar-item-background--current: #3a121a;
+    --color-sidebar-item-background--hover: #2e2e2e;
+    --color-toc-item-text--active: #ff5c73;
+
+    --color-admonition-title--note: #ff5c73;
+    --color-admonition-title-background--note: #3a121a;
+    --color-admonition-title--seealso: #ff5c73;
+    --color-admonition-title-background--seealso: #3a121a;
+    --color-admonition-title--tip: #ff7a8c;
+    --color-admonition-title-background--tip: #3a121a;
+    --color-admonition-title--hint: #ff7a8c;
+    --color-admonition-title-background--hint: #3a121a;
+    --color-admonition-title--important: #ff002b;
+    --color-admonition-title-background--important: #3a121a;
+    --color-admonition-title--danger: #ff5c73;
+    --color-admonition-title-background--danger: #3a121a;
+    --color-admonition-title--error: #ff5c73;
+    --color-admonition-title-background--error: #3a121a;
+    --color-topic-title: #ff5c73;
+    --color-topic-title-background: #3a121a;
+
+    --openvlsi-brand-1: #ff5c73;
+    --openvlsi-brand-2: #ff7a8c;
+    --openvlsi-brand-3: #ff002b;
+    --openvlsi-brand-soft: #3a121a;
+  }
+}
+
+/* Hero block on the index page. */
 .openvlsi-hero {
   padding: 3rem 0 1.5rem;
 }
@@ -25,7 +207,7 @@
   font-weight: 800;
   line-height: 1.1;
   letter-spacing: -0.02em;
-  background: -webkit-linear-gradient(120deg, #42d392 30%, #41d1ff);
+  background: -webkit-linear-gradient(120deg, var(--openvlsi-brand-1) 20%, var(--openvlsi-brand-2) 80%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -61,12 +243,12 @@
 
 .openvlsi-hero-actions a.openvlsi-btn-brand {
   background: var(--openvlsi-brand-3);
-  color: #fff;
+  color: #ffffff;
 }
 
 .openvlsi-hero-actions a.openvlsi-btn-brand:hover {
   background: var(--openvlsi-brand-2);
-  color: #000;
+  color: #1a1a1a;
 }
 
 .openvlsi-hero-actions a.openvlsi-btn-alt {
@@ -74,7 +256,7 @@
   color: inherit;
 }
 
-/* Feature cards (mirrors the xmake-docs home features grid). */
+/* Feature cards on the index page. */
 .openvlsi-features {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -92,6 +274,79 @@
 .openvlsi-feature .openvlsi-feature-title {
   font-weight: 700;
   margin-bottom: 0.5rem;
+}
+
+::selection {
+  background: var(--color-highlight-on-target);
+}
+
+.openvlsi-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin: 1.5rem 0 2rem;
+}
+
+.openvlsi-gallery a {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-background-border);
+  border-radius: 10px;
+  background: var(--color-background-secondary);
+  color: inherit;
+  text-decoration: none;
+}
+
+.openvlsi-gallery a:hover {
+  border-color: var(--color-brand-content);
+}
+
+.openvlsi-gallery img {
+  width: 100%;
+  height: 130px;
+  object-fit: cover;
+  object-position: center;
+  border-bottom: 1px solid var(--color-background-border);
+}
+
+.openvlsi-gallery span {
+  padding: 0.55rem 0.75rem;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+figure {
+  margin: 1.5rem 0;
+}
+
+figure img {
+  border: 1px solid var(--color-background-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+}
+
+figcaption {
+  color: var(--color-foreground-muted);
+  font-size: 0.9em;
+  margin-top: 0.5rem;
+}
+
+pre.mermaid {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--color-background-border);
+  border-radius: 10px;
+  background: var(--color-background-secondary);
+}
+
+html body pre.mermaid > svg {
+  display: block;
+  width: auto !important;
+  max-width: none !important;
+  height: auto !important;
+  margin: 0 auto;
 }
 
 /* Sidebar width parity with xmake-docs (300px). */

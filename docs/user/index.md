@@ -1,43 +1,57 @@
 # User Guide
 
-OpenVLSI combines a desktop application, a headless CLI, Python automation, and
-agent-facing tools on one project model. This guide is task-oriented: each page
-shows how to use a surface from the user's point of view.
+OpenVLSI is one design environment with three flows — analog, mixed-signal, and
+digital — on the same validated project model. Use the desktop application,
+`openvlsi-cli`, the Python API, or an agent; all of them read and write the same
+files.
 
-If you are building OpenVLSI from source, extending it, or working on the core, use
-the {doc}`/developer/index` instead.
+If you are building OpenVLSI from source or extending the core, use the
+{doc}`/developer/index` instead.
 
-## Essentials
+## Choose your flow
 
-Start here if you are new to OpenVLSI:
+<div class="openvlsi-gallery">
+<a href="analog/index.html"><img src="../_static/tutorials/first-schematic.png" alt="Analog schematic"/><span>Analog &amp; custom layout</span></a>
+<a href="mixed-signal/index.html"><img src="../_static/tutorials/simulation-panel.png" alt="Mixed-signal simulation"/><span>Mixed-signal</span></a>
+<a href="digital/index.html"><img src="../_static/tutorials/physical-design.png" alt="Digital physical design"/><span>Digital RTL-to-GDS</span></a>
+<a href="automation/index.html"><img src="../_static/tutorials/layout-workspace.png" alt="Automation"/><span>Automation &amp; agents</span></a>
+</div>
+
+## Start here
 
 ```{toctree}
 :maxdepth: 1
 
-getting-started
-gui
-cli
-simulation
-symbols
+start/getting-started
+start/choose-your-flow
+start/workspace
 ```
 
-## Packages and PDKs
+## Design flows
 
 ```{toctree}
 :maxdepth: 1
 
-packages
+analog/index
+mixed-signal/index
+digital/index
 ```
 
-## Automation and agents
+## Shared workflows and reference
 
 ```{toctree}
 :maxdepth: 1
 
-openvlsipy
-procedural-layout
-openvlsi-mcp
-agent-cookbook
+shared/index
+reference/index
+```
+
+## Automation
+
+```{toctree}
+:maxdepth: 1
+
+automation/index
 ```
 
 ## Related
