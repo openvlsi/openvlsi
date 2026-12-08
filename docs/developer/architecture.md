@@ -11,21 +11,22 @@ OpenVLSI is a unified product composed of several executables and one shared cor
 library. The executables provide focused process boundaries while reusing the
 same domain model and application services from `openvlsilib`.
 
-```text
-                         OpenVLSI product
-                              │
-              ┌───────────────┼───────────────┐
-              │               │               │
-             openvlsi           openvlsi-cli         openvlsi-pkg
-        main EDA GUI     automation CLI   package manager
-              │               │               │
-              └───────────────┼───────────────┘
-                              │
-                           openvlsilib
-                    canonical core library
-                              │
-                           openvlsi-mcp
-                         MCP server
+```{mermaid}
+flowchart TB
+    product["OpenVLSI product"]
+    gui["openvlsi<br/>main EDA GUI"]
+    cli["openvlsi-cli<br/>automation CLI"]
+    pkg["openvlsi-pkg<br/>package manager"]
+    lib["openvlsilib<br/>canonical core library"]
+    mcp["openvlsi-mcp<br/>MCP server"]
+
+    product --> gui
+    product --> cli
+    product --> pkg
+    gui --> lib
+    cli --> lib
+    pkg --> lib
+    lib --> mcp
 ```
 
 The executables, Python bindings, MCP server, and plugins must operate on the
@@ -60,51 +61,59 @@ OpenVLSI should provide an integrated workflow for:
 
 ## 2. High-Level Architecture
 
-```text
-                                      OpenVLSI
-                                       │
-             ┌─────────────────────────┼─────────────────────────┐
-             │                         │                         │
-             ▼                         ▼                         ▼
-            openvlsi                     openvlsi-cli                    Python
-         Qt 6 GUI                CLI11 frontend              bindings
-             │                         │                         │
-             └─────────────────────────┼─────────────────────────┘
-                                       │
-                                openvlsilib Core API
-                                       │
-       ┌───────────────┬───────────────┼───────────────┬───────────────┐
-       │               │               │               │               │
-       ▼               ▼               ▼               ▼               ▼
-   Schematic        Layout         Simulation      Analysis        Packages
-   Database         Database         Engine         Engine          Manager
-       │               │               │               │
-       │               │               │               │
-       │            Clipper2        ngspice         Python
-       │               │               │          scientific stack
-       │               │               │
-       └───────────────┴───────────────┴───────────────┘
-                                       │
-                               External systems
-                                       │
-                ┌──────────────────────┼──────────────────────┐
-                │                      │                      │
-              ALIGN                 PDKs                GDS/OASIS
-                │                      │                      │
-         Analog layout           Technology data        Layout exchange
+```{mermaid}
+flowchart TB
+    ov["OpenVLSI"]
+    gui["openvlsi<br/>Qt 6 GUI"]
+    cli["openvlsi-cli<br/>CLI11 frontend"]
+    py["Python<br/>bindings"]
+    core["openvlsilib Core API"]
+
+    ov --> gui
+    ov --> cli
+    ov --> py
+    gui --> core
+    cli --> core
+    py --> core
 ```
+
+The core exposes the domain services:
+
+```{mermaid}
+flowchart LR
+    core["openvlsilib Core API"]
+    core --> sch["Schematic Database"]
+    core --> lay["Layout Database"]
+    core --> sim["Simulation Engine"]
+    core --> ana["Analysis Engine"]
+    core --> pkg["Packages Manager"]
+```
+
+Those services connect to external systems:
+
+```{mermaid}
+flowchart LR
+    core["Core services"] --> ext["External systems"]
+    ext --> align["ALIGN<br/>automated analog layout"]
+    ext --> pdk["PDKs<br/>technology data"]
+    ext --> gds["GDS/OASIS<br/>layout exchange"]
+```
+
+Layout geometry uses Clipper2; simulation uses ngspice; analysis uses the
+Python scientific stack.
 
 Separate product services use the same core:
 
-```text
-                         openvlsilib
-                            │
-                ┌───────────┴───────────┐
-                │                       │
-             openvlsi-mcp                 openvlsi-pkg
-          MCP JSON-RPC          package/PDK manager
-                │
-            AI agents
+```{mermaid}
+flowchart TB
+    lib["openvlsilib"]
+    mcp["openvlsi-mcp<br/>MCP JSON-RPC"]
+    pkg["openvlsi-pkg<br/>package/PDK manager"]
+    agents["AI agents"]
+
+    lib --> mcp
+    lib --> pkg
+    mcp --> agents
 ```
 
 ---
@@ -127,19 +136,18 @@ separate domain models. Python bindings should also be generated from
 
 The main `openvlsi` application contains:
 
-```text
-OpenVLSI
-├── Project Manager
-├── Schematic Editor
-├── Layout Editor
-├── Simulation Environment
-├── Model Analysis
-├── Benchmarking
-├── Python Console / Scripting
-├── Package Manager Client
-├── DRC / LVS / PEX interfaces
-└── Agent Client Protocol Chatbox
-```
+| Component | Responsibility |
+| --- | --- |
+| Project Manager | Create, open, validate, and save projects; manage dependencies. |
+| Schematic Editor | Draw and wire schematics, symbols, hierarchy, and cross-probes. |
+| Layout Editor | Edit shapes, ports, layers, planned devices, and placed devices. |
+| Simulation Environment | Configure, run, and inspect SPICE and mixed-signal simulations. |
+| Model Analysis | Inspect device and circuit model behavior. |
+| Benchmarking | Extract and compare design metrics. |
+| Python Console / Scripting | Automate projects and layouts with Python. |
+| Package Manager Client | Install PDKs, libraries, and other packages. |
+| DRC / LVS / PEX interfaces | Run verification and parasitic extraction. |
+| Agent Client Protocol Chatbox | Chat with agents that use the same core operations. |
 
 `openvlsi-pkg` remains a separate executable because package installation and
 repository operations have different permissions, lifecycles, and failure
@@ -165,63 +173,54 @@ share through `openvlsilib`:
 
 For example:
 
-```text
-Select transistor in schematic
-        │
-        ├── highlight corresponding layout device
-        │
-        └── highlight corresponding simulation/model data
+```{mermaid}
+flowchart LR
+    select["Select transistor in schematic"]
+    layout["Highlight corresponding layout device"]
+    data["Highlight corresponding simulation/model data"]
+
+    select --> layout
+    select --> data
 ```
 
 And:
 
-```text
-Select layout shape
-        │
-        ├── identify device/net
-        ├── identify schematic object
-        └── show relevant PDK information
+```{mermaid}
+flowchart LR
+    select["Select layout shape"]
+    device["Identify device/net"]
+    schematic["Identify schematic object"]
+    pdk["Show relevant PDK information"]
+
+    select --> device
+    select --> schematic
+    select --> pdk
 ```
 
 ## Process-boundary diagram
 
-```text
-                         External AI agent
-                                │ stdio JSON-RPC
-                                ▼
-                           ┌─────────┐
-                           │ openvlsi-mcp │
-                           └────┬────┘
-                                │
-                                ▼
-┌──────────────┐      ┌──────────────────────┐      ┌──────────────┐
-│     openvlsi      │      │       openvlsilib         │      │   openvlsi-cli    │
-│ Qt GUI/ACP   │◄────►│ domain + operations  │◄────►│ headless CLI  │
-└──────┬───────┘      └──────────┬───────────┘      └──────────────┘
-       │                         │
-       │                         ├── Python bindings
-       │                         ├── geometry/PDK adapters
-       │                         └── job and persistence services
-       │
-       └───────────────┐
-                       ▼
-                 ┌──────────┐
-                 │  openvlsi-pkg │
-                 │ packages │
-                 └────┬─────┘
-                      │
-                      ▼
-             repositories, PDKs, lockfiles
+```{mermaid}
+flowchart TB
+    agent["External AI agent"]
+    mcp["openvlsi-mcp"]
+    gui["openvlsi<br/>Qt GUI / ACP"]
+    lib["openvlsilib<br/>domain + operations"]
+    cli["openvlsi-cli<br/>headless CLI"]
+    py["Python bindings"]
+    adapters["geometry / PDK adapters"]
+    jobs["job and persistence services"]
+    pkg["openvlsi-pkg<br/>packages"]
+    repos["repositories, PDKs, lockfiles"]
 
-Optional workers are separate processes where isolation or tool lifecycle
-requires it:
-
-  openvlsi / openvlsi-cli / openvlsi-mcp
-              │
-              ├── ngspice worker
-              ├── ALIGN worker
-              ├── DRC/LVS/PEX workers
-              └── plugin or package worker
+    agent -->|stdio JSON-RPC| mcp
+    mcp --> lib
+    gui <--> lib
+    cli <--> lib
+    lib --> py
+    lib --> adapters
+    lib --> jobs
+    gui --> pkg
+    pkg --> repos
 ```
 
 `openvlsilib` owns the canonical model and operation contracts. Workers communicate
@@ -236,16 +235,18 @@ The GUI should **not** be the primary abstraction.
 
 `openvlsilib` should provide the reusable application API:
 
-```text
-                       openvlsilib API
-                          │
-          ┌───────────────┼───────────────┐
-          │               │               │
-         GUI             CLI           Python
-          │               │               │
-          └───────────────┼───────────────┘
-                          │
-                       Database
+```{mermaid}
+flowchart TB
+    gui["GUI"]
+    cli["CLI"]
+    py["Python"]
+    api["openvlsilib API"]
+    db[("Database")]
+
+    gui --> api
+    cli --> api
+    py --> api
+    api --> db
 ```
 
 Anything the GUI can do should ultimately correspond to an operation in the core API.
@@ -314,13 +315,20 @@ The schematic editor should support:
 
 Example hierarchy:
 
-```text
-Project
-└── Schematic
-    ├── top
-    ├── opamp
-    ├── differential_pair
-    └── bias_generator
+```{mermaid}
+flowchart LR
+    project["Project"]
+    schematic["Schematic"]
+    top["top"]
+    opamp["opamp"]
+    diff["differential_pair"]
+    bias["bias_generator"]
+
+    project --> schematic
+    schematic --> top
+    schematic --> opamp
+    schematic --> diff
+    schematic --> bias
 ```
 
 The schematic database should be independent from the graphical representation.
@@ -329,18 +337,24 @@ A schematic symbol should not simply be a collection of Qt graphics objects.
 
 Instead:
 
-```text
-Schematic Database
-        │
-        ├── Cell
-        ├── Instance
-        ├── Pin
-        ├── Net
-        ├── Parameter
-        └── Symbol
-                │
-                ▼
-             Qt View
+```{mermaid}
+flowchart LR
+    db["Schematic Database"]
+    cell["Cell"]
+    instance["Instance"]
+    pin["Pin"]
+    net["Net"]
+    parameter["Parameter"]
+    symbol["Symbol"]
+    view["Qt View"]
+
+    db --> cell
+    db --> instance
+    db --> pin
+    db --> net
+    db --> parameter
+    db --> symbol
+    symbol --> view
 ```
 
 ### Symbol format
@@ -437,17 +451,28 @@ It should be defined natively in OpenVLSI rather than mirroring an external tool
 
 Conceptually:
 
-```text
-Design
-├── Libraries
-├── Cells
-│   ├── Shapes
-│   ├── Instances
-│   ├── Ports
-│   └── Properties
-├── Nets
-├── Layers
-└── PDK
+```{mermaid}
+flowchart LR
+    design["Design"]
+    libraries["Libraries"]
+    cells["Cells"]
+    shapes["Shapes"]
+    instances["Instances"]
+    ports["Ports"]
+    properties["Properties"]
+    nets["Nets"]
+    layers["Layers"]
+    pdk["PDK"]
+
+    design --> libraries
+    design --> cells
+    cells --> shapes
+    cells --> instances
+    cells --> ports
+    cells --> properties
+    design --> nets
+    design --> layers
+    design --> pdk
 ```
 
 OpenVLSI calls a layout-cell terminal a **port** and a schematic-symbol terminal a
@@ -461,15 +486,7 @@ identity. GDS/OASIS writers project each port onto its layer; LEF/DEF writers
 use the same layer. `OPENVLSI_PORT` remains a fallback for malformed interchange
 input with no layer.
 
-A shape can conceptually contain:
-
-```text
-shape
-├── geometry
-├── layer
-├── net
-└── properties
-```
+A shape carries its geometry, layer, net, and properties.
 
 Coordinates should use **integer database units**, rather than floating-point coordinates.
 
@@ -506,14 +523,14 @@ public:
 
 Clipper2 implements the underlying computational geometry:
 
-```text
-OpenVLSI Geometry API
-       │
-       ▼
-Geometry Kernel
-       │
-       ▼
-Clipper2
+```{mermaid}
+flowchart LR
+    api["OpenVLSI Geometry API"]
+    kernel["Geometry Kernel"]
+    clipper["Clipper2"]
+
+    api --> kernel
+    kernel --> clipper
 ```
 
 Clipper2 is the implementation behind OpenVLSI's geometry model, and it covers the operations OpenVLSI needs:
@@ -566,14 +583,19 @@ The spatial index should be integrated with the OpenVLSI layout database rather 
 
 Hierarchy should be a core feature.
 
-```text
-Top Cell
-├── Instance A
-│   └── Cell A
-├── Instance B
-│   └── Cell B
-└── Instance C
-    └── Cell C
+```{mermaid}
+flowchart LR
+    top["Top Cell"]
+    ia["Instance A"]
+    ca["Cell A"]
+    ib["Instance B"]
+    cb["Cell B"]
+    ic["Instance C"]
+    cc["Cell C"]
+
+    top --> ia --> ca
+    top --> ib --> cb
+    top --> ic --> cc
 ```
 
 Instances should support transformations:
@@ -591,17 +613,7 @@ The layout system should preserve hierarchy when possible rather than flattening
 
 OpenVLSI should use a **port abstraction** for programmable layout.
 
-A port should conceptually contain:
-
-```text
-Port
-├── name
-├── position
-├── orientation
-├── width
-├── layer
-└── properties
-```
+A port carries its name, position, orientation, width, layer, and properties.
 
 Ports enable generic operations such as:
 
@@ -629,21 +641,12 @@ PDKs should be treated as packages providing technology information and design f
 
 A PDK can provide:
 
-```text
-PDK
-├── Layers
-├── Layer rules
-├── Design rules
-├── Via definitions
-├── Device definitions
-├── Device generators
-├── Symbols
-├── Models
-├── Extraction rules
-├── DRC rules
-├── LVS rules
-└── Simulation information
-```
+| PDK data | Examples |
+| --- | --- |
+| Layers and rules | Layer stack, layer rules, design rules, via definitions |
+| Devices and artwork | Device definitions, device generators, symbols, models |
+| Verification | Extraction, DRC, and LVS rules |
+| Simulation | Simulation information |
 
 The core OpenVLSI layout API should remain PDK-agnostic.
 
@@ -673,42 +676,45 @@ OpenVLSI should integrate **ALIGN** as an analog layout synthesis backend.
 
 ALIGN's role is:
 
-```text
-Schematic / SPICE
-       │
-       ▼
-ALIGN
-       │
-       ▼
-Automated layout
-       │
-       ▼
-OpenVLSI Layout Database
+```{mermaid}
+flowchart TB
+    source["Schematic / SPICE"]
+    align["ALIGN"]
+    layout["Automated layout"]
+    db["OpenVLSI Layout Database"]
+
+    source --> align
+    align --> layout
+    layout --> db
 ```
 
 ALIGN should be treated as a synthesis engine rather than the owner of OpenVLSI's final layout database.
 
 The desired workflow is:
 
-```text
-Schematic
-    │
-    ▼
-ALIGN synthesis
-    │
-    ▼
-Initial layout
-    │
-    ▼
-OpenVLSI Layout Editor
-    │
-    ├── manual modifications
-    ├── Python modifications
-    ├── AI modifications
-    └── automated optimization
-    │
-    ▼
-Final layout
+```{mermaid}
+flowchart TB
+    schematic["Schematic"]
+    align["ALIGN synthesis"]
+    initial["Initial layout"]
+    editor["OpenVLSI Layout Editor"]
+    manual["Manual modifications"]
+    python["Python modifications"]
+    ai["AI modifications"]
+    optimization["Automated optimization"]
+    final["Final layout"]
+
+    schematic --> align
+    align --> initial
+    initial --> editor
+    editor --> manual
+    editor --> python
+    editor --> ai
+    editor --> optimization
+    manual --> final
+    python --> final
+    ai --> final
+    optimization --> final
 ```
 
 OpenVLSI should avoid a workflow where the layout must be exported to GDS and re-imported merely to move between ALIGN and OpenVLSI.
@@ -725,20 +731,18 @@ OpenVLSI should provide a **Python-first layout scripting API**.
 
 The scripting API operates directly on the OpenVLSI layout database:
 
-```text
-Python
-  │
-  ▼
-OpenVLSI Python API
-  │
-  ▼
-OpenVLSI Layout Database
-  │
-  ▼
-Geometry Kernel
-  │
-  ▼
-Clipper2
+```{mermaid}
+flowchart TB
+    python["Python"]
+    api["OpenVLSI Python API"]
+    db["OpenVLSI Layout Database"]
+    kernel["Geometry Kernel"]
+    clipper["Clipper2"]
+
+    python --> api
+    api --> db
+    db --> kernel
+    kernel --> clipper
 ```
 
 Python scripts should be able to create:
@@ -801,13 +805,14 @@ The C++ API should be the underlying implementation API, exposed to Python.
 
 Conceptually:
 
-```text
-             Python
-                │
-              nanobind
-                │
-                ▼
-           OpenVLSI C++ API
+```{mermaid}
+flowchart LR
+    python["Python"]
+    nanobind["nanobind"]
+    api["OpenVLSI C++ API"]
+
+    python --> nanobind
+    nanobind --> api
 ```
 
 This avoids maintaining separate Python and C++ implementations.
@@ -935,16 +940,18 @@ A reusable experiment abstraction should sit above individual simulations.
 
 Conceptually:
 
-```text
-Model
-  ↓
-Circuit
-  ↓
-Testbench
-  ↓
-Experiment
-  ↓
-Results
+```{mermaid}
+flowchart LR
+    model["Model"]
+    circuit["Circuit"]
+    testbench["Testbench"]
+    experiment["Experiment"]
+    results["Results"]
+
+    model --> circuit
+    circuit --> testbench
+    testbench --> experiment
+    experiment --> results
 ```
 
 For example:
@@ -982,18 +989,8 @@ A benchmark should define:
 * Simulation conditions
 * Reference targets
 
-Example:
-
-```text
-Opamp Benchmark
-├── DC gain
-├── Unity-gain bandwidth
-├── Phase margin
-├── Slew rate
-├── Input-referred noise
-├── Power consumption
-└── Area
-```
+For an op-amp, the metrics include DC gain, unity-gain bandwidth, phase
+margin, slew rate, input-referred noise, power consumption, and area.
 
 Benchmark results should support comparison across:
 
@@ -1010,31 +1007,26 @@ Benchmark results should support comparison across:
 
 A major long-term feature should be a closed design loop:
 
-```text
-Schematic
-    │
-    ▼
-ALIGN
-    │
-    ▼
-Layout
-    │
-    ▼
-DRC
-    │
-    ▼
-PEX
-    │
-    ▼
-Post-layout SPICE
-    │
-    ▼
-Benchmark
-    │
-    ▼
-Optimization
-    │
-    └───────────────► improved design/layout
+```{mermaid}
+flowchart TB
+    schematic["Schematic"]
+    align["ALIGN"]
+    layout["Layout"]
+    drc["DRC"]
+    pex["PEX"]
+    spice["Post-layout SPICE"]
+    benchmark["Benchmark"]
+    optimization["Optimization"]
+    improved["Improved design/layout"]
+
+    schematic --> align
+    align --> layout
+    layout --> drc
+    drc --> pex
+    pex --> spice
+    spice --> benchmark
+    benchmark --> optimization
+    optimization --> improved
 ```
 
 This allows OpenVLSI to evaluate designs based not only on schematic-level performance but also:
@@ -1062,13 +1054,18 @@ OASIS
 
 The layout database should remain independent of the interchange representation.
 
-```text
-OpenVLSI Layout DB
-      │
-      ├── GDSII exporter
-      ├── GDSII importer
-      ├── OASIS exporter
-      └── OASIS importer
+```{mermaid}
+flowchart LR
+    db["OpenVLSI Layout DB"]
+    gds_export["GDSII exporter"]
+    gds_import["GDSII importer"]
+    oasis_export["OASIS exporter"]
+    oasis_import["OASIS importer"]
+
+    db --> gds_export
+    db --> gds_import
+    db --> oasis_export
+    db --> oasis_import
 ```
 
 The external format should never become the internal database representation.
@@ -1176,23 +1173,11 @@ OpenVLSI should support multiple package repositories.
 
 Example:
 
-```text
-OpenVLSI Official Repository
-├── PDKs
-├── official libraries
-└── official plugins
-
-Community Repository
-├── symbols
-├── generators
-├── libraries
-└── plugins
-
-Private Repository
-├── proprietary PDKs
-├── company libraries
-└── internal tools
-```
+| Repository | Contents |
+| --- | --- |
+| OpenVLSI Official Repository | PDKs, official libraries, official plugins |
+| Community Repository | Symbols, generators, libraries, plugins |
+| Private Repository | Proprietary PDKs, company libraries, internal tools |
 
 Packages should have:
 
@@ -1219,14 +1204,14 @@ domain behavior.
 
 The goal is:
 
-```text
-GUI action
-     │
-     ▼
-openvlsilib core operation
-     ▲
-     │
-CLI command
+```{mermaid}
+flowchart LR
+    gui["GUI action"]
+    core["openvlsilib core operation"]
+    cli["CLI command"]
+
+    gui --> core
+    cli --> core
 ```
 
 For example:
@@ -1437,23 +1422,28 @@ It should operate through the same `openvlsilib` APIs exposed to `openvlsi-cli` 
 
 The desired architecture is:
 
-```text
-                          openvlsilib
-                            │
-           ┌────────────────┼────────────────┐
-           │                │                │
-          GUI              CLI            Python
-           │                │                │
-           └────────────────┼────────────────┘
-                            │
-                     Core Operations
-                            │
-             ┌──────────────┴──────────────┐
-             │                             │
-        openvlsi-mcp                  ACP Chatbox in openvlsi
-             │                             │
-          External                   User-facing
-          AI agents                     agent
+```{mermaid}
+flowchart TB
+    lib["openvlsilib"]
+    gui["GUI"]
+    cli["CLI"]
+    python["Python"]
+    operations["Core Operations"]
+    mcp["openvlsi-mcp"]
+    agents["External AI agents"]
+    acp["ACP Chatbox in openvlsi"]
+    user["User-facing agent"]
+
+    lib --> gui
+    lib --> cli
+    lib --> python
+    gui --> operations
+    cli --> operations
+    python --> operations
+    operations --> mcp
+    operations --> acp
+    mcp --> agents
+    acp --> user
 ```
 
 This prevents AI functionality from becoming tightly coupled to the GUI.
@@ -1548,20 +1538,18 @@ The DRC system should be able to provide immediate/local feedback during editing
 
 Conceptually:
 
-```text
-User edits geometry
-       │
-       ▼
-Spatial index
-       │
-       ▼
-Affected geometry
-       │
-       ▼
-Incremental DRC
-       │
-       ▼
-Editor markers
+```{mermaid}
+flowchart TB
+    edits["User edits geometry"]
+    index["Spatial index"]
+    affected["Affected geometry"]
+    drc["Incremental DRC"]
+    markers["Editor markers"]
+
+    edits --> index
+    index --> affected
+    affected --> drc
+    drc --> markers
 ```
 
 ---
@@ -1570,10 +1558,12 @@ Editor markers
 
 LVS should compare:
 
-```text
-Schematic
-    ↕
-Extracted Layout
+```{mermaid}
+flowchart LR
+    schematic["Schematic"]
+    layout["Extracted Layout"]
+
+    schematic <--> layout
 ```
 
 The LVS system should eventually identify:
@@ -1616,20 +1606,18 @@ recursive hierarchical correspondence remain later extensions.
 
 PEX should bridge layout and post-layout simulation:
 
-```text
-Layout
-  │
-  ▼
-Extraction
-  │
-  ▼
-Parasitic model
-  │
-  ▼
-SPICE
-  │
-  ▼
-Post-layout results
+```{mermaid}
+flowchart TB
+    layout["Layout"]
+    extraction["Extraction"]
+    parasitic["Parasitic model"]
+    spice["SPICE"]
+    results["Post-layout results"]
+
+    layout --> extraction
+    extraction --> parasitic
+    parasitic --> spice
+    spice --> results
 ```
 
 The extracted representation should be usable directly by the OpenVLSI simulation/benchmarking environment.
@@ -1677,26 +1665,22 @@ A central OpenVLSI philosophy should be that **automation and manual editing are
 
 Instead:
 
-```text
-Automatic
-    │
-    ▼
-Generated layout
-    │
-    ▼
-Manual editing
-    │
-    ▼
-Python automation
-    │
-    ▼
-AI editing
-    │
-    ▼
-Optimization
-    │
-    ▼
-Final layout
+```{mermaid}
+flowchart TB
+    automatic["Automatic"]
+    generated["Generated layout"]
+    manual["Manual editing"]
+    python["Python automation"]
+    ai["AI editing"]
+    optimization["Optimization"]
+    final["Final layout"]
+
+    automatic --> generated
+    generated --> manual
+    manual --> python
+    python --> ai
+    ai --> optimization
+    optimization --> final
 ```
 
 All operations manipulate the same layout database.
@@ -1759,69 +1743,79 @@ need for explicit lifecycle, dependency, permission, and failure behavior.
 
 The architecture should maintain strict boundaries:
 
-```text
-GUI
- │
- ▼
-OpenVLSI Application API
- │
- ▼
-Domain Model
- │
- ├── Schematic
- ├── Layout ──▶ Native GDSII/OASIS interchange
- ├── Simulation
- ├── PDK
- ├── Packages
- └── Analysis
- │
- ▼
-Backend adapters
- │
- ├── Clipper2
- ├── ALIGN
- ├── ngspice
- └── other tools
+```{mermaid}
+flowchart LR
+    domain["Domain Model"]
+    domain --> schematic["Schematic"]
+    domain --> layout["Layout"]
+    layout --> gds["Native GDSII/OASIS interchange"]
+    domain --> simulation["Simulation"]
+    domain --> pdk["PDK"]
+    domain --> packages["Packages"]
+    domain --> analysis["Analysis"]
+```
+
+The application layers call the domain through one API, and external tools sit
+behind adapters:
+
+```{mermaid}
+flowchart TB
+    gui["GUI"]
+    api["OpenVLSI Application API"]
+    domain["Domain Model"]
+    adapters["Backend adapters"]
+    clipper["Clipper2"]
+    align["ALIGN"]
+    ngspice["ngspice"]
+    other["other tools"]
+
+    gui --> api
+    api --> domain
+    domain --> adapters
+    adapters --> clipper
+    adapters --> align
+    adapters --> ngspice
+    adapters --> other
 ```
 
 External dependencies should generally be accessed through adapters.
 
 For example:
 
-```text
-OpenVLSI Layout Geometry
-        │
-        ▼
-Geometry Kernel Interface
-        │
-        ▼
-Clipper2 Backend
+```{mermaid}
+flowchart LR
+    geometry["OpenVLSI Layout Geometry"]
+    interface["Geometry Kernel Interface"]
+    clipper["Clipper2 Backend"]
+
+    geometry --> interface
+    interface --> clipper
 ```
 
 rather than spreading Clipper2 types throughout OpenVLSI.
 
 Likewise:
 
-```text
-OpenVLSI Simulation API
-        │
-        ▼
-ngspice Adapter
-        │
-        ▼
-ngspice
+```{mermaid}
+flowchart LR
+    api["OpenVLSI Simulation API"]
+    adapter["ngspice Adapter"]
+    ngspice["ngspice"]
+
+    api --> adapter
+    adapter --> ngspice
 ```
 
 and:
 
-```text
-OpenVLSI Analog Layout API
-        │
-        ▼
-ALIGN Adapter
-        │
-        ▼
-ALIGN
+```{mermaid}
+flowchart LR
+    api["OpenVLSI Analog Layout API"]
+    adapter["ALIGN Adapter"]
+    align["ALIGN"]
+
+    api --> adapter
+    adapter --> align
 ```
 
 ---
@@ -1890,59 +1884,48 @@ format/style checks should enforce the project conventions as they are added.
 
 A complete OpenVLSI analog workflow should eventually look like:
 
-```text
-                    PDK
-                     │
-                     ▼
-                Schematic
-                     │
-                     ▼
-              Device selection
-                     │
-                     ▼
-                Testbench
-                     │
-                     ▼
-                 ngspice
-                     │
-                     ▼
-               Model analysis
-                     │
-                     ▼
-                Benchmark
-                     │
-                     ▼
-                 ALIGN
-                     │
-                     ▼
-             Initial layout
-                     │
-                     ▼
-              OpenVLSI Layout Editor
-                     │
-           ┌─────────┼─────────┐
-           │         │         │
-        Manual     Python      AI
-         edits     scripts    agent
-           │         │         │
-           └─────────┼─────────┘
-                     ▼
-                    DRC
-                     │
-                     ▼
-                    LVS
-                     │
-                     ▼
-                    PEX
-                     │
-                     ▼
-             Post-layout SPICE
-                     │
-                     ▼
-                 Benchmark
-                     │
-                     ▼
-                Optimization
+```{mermaid}
+flowchart TB
+    pdk["PDK"]
+    schematic["Schematic"]
+    device["Device selection"]
+    testbench["Testbench"]
+    ngspice["ngspice"]
+    model["Model analysis"]
+    benchmark["Benchmark"]
+    align["ALIGN"]
+    initial["Initial layout"]
+    editor["OpenVLSI Layout Editor"]
+    manual["Manual edits"]
+    python["Python scripts"]
+    ai["AI agent"]
+    drc["DRC"]
+    lvs["LVS"]
+    pex["PEX"]
+    post["Post-layout SPICE"]
+    final_benchmark["Benchmark"]
+    optimization["Optimization"]
+
+    pdk --> schematic
+    schematic --> device
+    device --> testbench
+    testbench --> ngspice
+    ngspice --> model
+    model --> benchmark
+    benchmark --> align
+    align --> initial
+    initial --> editor
+    editor --> manual
+    editor --> python
+    editor --> ai
+    manual --> drc
+    python --> drc
+    ai --> drc
+    drc --> lvs
+    lvs --> pex
+    pex --> post
+    post --> final_benchmark
+    final_benchmark --> optimization
 ```
 
 ---
@@ -1995,30 +1978,31 @@ The agent should use OpenVLSI's structured APIs rather than interacting with Qt 
 
 OpenVLSI should eventually function as a programmable IC design environment:
 
-```text
-                     ┌───────────────┐
-                     │      OpenVLSI      │
-                     └───────┬───────┘
-                             │
-          ┌──────────────────┼──────────────────┐
-          │                  │                  │
-       Schematic           Layout           Simulation
-          │                  │                  │
-          └──────────────────┼──────────────────┘
-                             │
-                         Analysis
-                             │
-                         Benchmark
-                             │
-                       Optimization
-                             │
-                    ┌────────┴────────┐
-                    │                 │
-                 Python               AI
-                    │                 │
-                    └────────┬────────┘
-                             │
-                         Automation
+```{mermaid}
+flowchart TB
+    ov["OpenVLSI"]
+    schematic["Schematic"]
+    layout["Layout"]
+    simulation["Simulation"]
+    analysis["Analysis"]
+    benchmark["Benchmark"]
+    optimization["Optimization"]
+    python["Python"]
+    ai["AI"]
+    automation["Automation"]
+
+    ov --> schematic
+    ov --> layout
+    ov --> simulation
+    schematic --> analysis
+    layout --> analysis
+    simulation --> analysis
+    analysis --> benchmark
+    benchmark --> optimization
+    optimization --> python
+    optimization --> ai
+    python --> automation
+    ai --> automation
 ```
 
 The most important architectural principle is:
