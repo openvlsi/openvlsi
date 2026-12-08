@@ -24,7 +24,6 @@ __pycache__/
 Thumbs.db
 
 # Local secrets
-training_data/.env
 
 # Tooling output
 compile_commands.json
