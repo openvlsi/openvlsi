@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <locale>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -197,8 +198,7 @@ std::vector<Diagnostic> Project::validate() const {
         }
         if (package.find_first_of("/\\") != std::string::npos) {
             result.push_back({Diagnostic::Severity::error, "project.trust.name",
-                              "Trusted package names must not contain path separators: " + package,
-                              std::nullopt});
+                              "Trusted package names must not contain path separators: " + package, std::nullopt});
             continue;
         }
         if (!trustedNames.insert(package).second)
@@ -534,446 +534,507 @@ static const char *pinDirectionName(PinDirection direction);
 static PinDirection parsePinDirection(const std::string &value);
 
 static void put(json &j, const Pin &v) {
-    j = {{"id", v.id},
-         {"name", v.name},
-         {"x", v.x},
-         {"y", v.y},
-         {"direction", pinDirectionName(v.direction)},
-         {"width", v.width},
-         {"width_known", v.widthKnown}};
+    j = {{"id", v.id}, {"name", v.name}, {"x", v.x}, {"y", v.y}};
+    if (v.direction != PinDirection::right)
+        j["direction"] = pinDirectionName(v.direction);
+    if (v.width != 1)
+        j["width"] = v.width;
+    if (!v.widthKnown)
+        j["width_known"] = false;
 }
 static void put(json &j, const Parameter &v) { j = {{"id", v.id}, {"name", v.name}, {"value", v.value}}; }
 static void put(json &j, const Rect &v) { j = {{"x", v.x}, {"y", v.y}, {"width", v.width}, {"height", v.height}}; }
 
-std::string Project::serialize() const {
+namespace {
+
+json parameterArray(const std::vector<Parameter> &parameters) {
+    json result = json::array();
+    for (const auto &parameter : parameters) {
+        json entry;
+        put(entry, parameter);
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
+json projectDocument(const Project &project) {
     json j;
     j["format"] = "openvlsi-project";
-    j["schema_version"] = schemaVersion;
-    j["identity"] = identity;
-    j["name"] = name;
-    j["grid"] = grid;
-    j["units"] = {{"nanometers_per_unit", units.nanometers_per_unit}, {"denominator", units.denominator}};
-    j["package_dependencies"] = packageDependencies;
-    j["trusted_packages"] = trustedPackages;
-    j["schematic_cells"] = json::array();
-    for (const auto &[id, cell] : schematicCells) {
-        json c = {{"id", id},
-                  {"name", cell.name},
-                  {"pdk", cell.pdk},
-                  {"parameters", json::array()},
-                  {"symbols", json::array()},
-                  {"instances", json::array()},
-                  {"nets", json::array()}};
-        if (cell.textSchematic)
-            c["text_schematic"] = true;
-        if (!cell.spiceText.empty())
-            c["spice_text"] = cell.spiceText;
-        if (!cell.spiceSourcePath.empty())
-            c["spice_source_path"] = cell.spiceSourcePath;
-        if (cell.systemVerilogSchematic)
-            c["systemverilog"] = true;
-        if (!cell.systemVerilogText.empty())
-            c["systemverilog_text"] = cell.systemVerilogText;
-        for (const auto &parameter : cell.parameters) {
-            json entry;
-            put(entry, parameter);
-            c["parameters"].push_back(std::move(entry));
+    j["schema_version"] = Project::schemaVersion;
+    j["identity"] = project.identity;
+    j["name"] = project.name;
+    j["grid"] = project.grid;
+    j["units"] = {{"nanometers_per_unit", project.units.nanometers_per_unit},
+                  {"denominator", project.units.denominator}};
+    if (!project.packageDependencies.empty())
+        j["package_dependencies"] = project.packageDependencies;
+    if (!project.trustedPackages.empty())
+        j["trusted_packages"] = project.trustedPackages;
+
+    if (!project.layers.empty()) {
+        j["layers"] = json::array();
+        for (const auto &[id, layer] : project.layers) {
+            json entry = {{"id", id}, {"name", layer.name}, {"number", layer.number}, {"datatype", layer.datatype}};
+            if (!layer.color.empty())
+                entry["color"] = layer.color;
+            if (layer.pattern != -1)
+                entry["pattern"] = layer.pattern;
+            if (!layer.visible)
+                entry["visible"] = false;
+            if (layer.layout != 0)
+                entry["layout"] = layer.layout;
+            if (!layer.pdk.empty())
+                entry["pdk"] = layer.pdk;
+            if (!layer.stack.empty())
+                entry["stack"] = layer.stack;
+            if (layer.minimumWidth != 0)
+                entry["minimum_width"] = layer.minimumWidth;
+            j["layers"].push_back(std::move(entry));
         }
-        for (const auto &[sid, symbol] : cell.symbols) {
-            json s = {{"id", sid}, {"name", symbol.name}, {"artwork", symbol.artwork}, {"pins", json::array()}};
-            if (symbol.sourceCell != 0)
-                s["cell"] = symbol.sourceCell;
-            if (symbol.label)
-                s["label"] = {{"x", symbol.label->x}, {"y", symbol.label->y}};
-            for (const auto &pin : symbol.pins) {
-                json p;
-                put(p, pin);
-                s["pins"].push_back(p);
-            }
-            c["symbols"].push_back(s);
-        }
-        for (const auto &[iid, instance] : cell.instances) {
-            json item = {{"id", iid},
-                         {"symbol", instance.symbol},
-                         {"name", instance.name},
-                         {"x", instance.x},
-                         {"y", instance.y},
-                         {"orientation", orientationName(instance.orientation)},
-                         {"parameters", json::array()}};
-            for (const auto &parameter : instance.parameters) {
-                json entry;
-                put(entry, parameter);
-                item["parameters"].push_back(std::move(entry));
-            }
-            c["instances"].push_back(std::move(item));
-        }
-        for (const auto &[nid, net] : cell.nets) {
-            json item = {{"id", nid}, {"name", net.name}, {"pins", net.pins}, {"x", net.x}, {"y", net.y}};
-            if (net.labelAnchor) {
-                item["label_anchor"] = {{"from_pin", net.labelAnchor->fromPin},
-                                        {"to_pin", net.labelAnchor->toPin},
-                                        {"fraction", net.labelAnchor->fraction},
-                                        {"side_b", net.labelAnchor->sideB}};
-            }
-            c["nets"].push_back(std::move(item));
-        }
-        c["comments"] = json::array();
-        for (const auto &[cid, comment] : cell.comments)
-            c["comments"].push_back({{"id", cid}, {"text", comment.text}, {"x", comment.x}, {"y", comment.y}});
-        j["schematic_cells"].push_back(c);
     }
-    j["layers"] = json::array();
-    for (const auto &[id, layer] : layers) {
-        json entry = {{"id", id},
-                      {"name", layer.name},
-                      {"number", layer.number},
-                      {"datatype", layer.datatype},
-                      {"color", layer.color},
-                      {"pattern", layer.pattern},
-                      {"visible", layer.visible},
-                      {"layout", layer.layout},
-                      {"pdk", layer.pdk},
-                      {"minimum_width", layer.minimumWidth}};
-        if (!layer.stack.empty())
-            entry["stack"] = layer.stack;
-        j["layers"].push_back(std::move(entry));
-    }
-    j["layout_cells"] = json::array();
-    for (const auto &[id, cell] : layoutCells) {
-        json c = {{"id", id},
-                  {"name", cell.name},
-                  {"pdk", cell.pdk},
-                  {"shapes", json::array()},
-                  {"ports", json::array()},
-                  {"instances", json::array()},
-                  {"planned_devices", json::array()},
-                  {"planned_connections", json::array()}};
-        if (!cell.stack.empty())
-            c["stack"] = cell.stack;
-        if (cell.library)
-            c["library"] = true;
-        if (cell.readOnly)
-            c["read_only"] = true;
-        if (cell.reference) {
-            c["reference"] = {{"path", cell.reference->path},
-                              {"format", cell.reference->format},
-                              {"top_cell", cell.reference->topCell}};
-        }
-        if (!cell.device.empty())
-            c["device"] = cell.device;
-        if (cell.generatedBy != 0)
-            c["generated_by"] = cell.generatedBy;
-        if (cell.schematicCell != 0)
-            c["schematic_cell"] = cell.schematicCell;
-        if (!cell.parameters.empty()) {
-            c["parameters"] = json::array();
-            for (const auto &parameter : cell.parameters) {
-                json entry;
-                put(entry, parameter);
-                c["parameters"].push_back(std::move(entry));
-            }
-        }
-        for (const auto &[sid, shape] : cell.shapes) {
-            json s = {{"id", sid}, {"layer", shape.layer}, {"rectangle", json::object()}};
-            if (shape.net)
-                s["net"] = *shape.net;
-            put(s["rectangle"], shape.rectangle);
-            if (!shape.polygon.empty()) {
-                s["polygon"] = json::array();
-                for (const auto &point : shape.polygon)
-                    s["polygon"].push_back({{"x", point.x}, {"y", point.y}});
-            }
-            if (!shape.centerline.empty()) {
-                s["centerline"] = json::array();
-                for (const auto &point : shape.centerline)
-                    s["centerline"].push_back({{"x", point.x}, {"y", point.y}});
-                if (!shape.segmentLayers.empty()) {
-                    s["segment_layers"] = json::array();
-                    for (const auto layer : shape.segmentLayers)
-                        s["segment_layers"].push_back(layer);
-                }
-                if (!shape.pointVias.empty()) {
-                    s["point_vias"] = json::array();
-                    for (const auto &vias : shape.pointVias) {
-                        json entry = json::array();
-                        for (const auto layer : vias)
-                            entry.push_back(layer);
-                        s["point_vias"].push_back(std::move(entry));
+
+    if (!project.schematicCells.empty()) {
+        j["schematic_cells"] = json::array();
+        for (const auto &[id, cell] : project.schematicCells) {
+            json c = {{"id", id}, {"name", cell.name}};
+            if (!cell.pdk.empty() && cell.pdk != genericPdkId)
+                c["pdk"] = cell.pdk;
+            if (cell.textSchematic)
+                c["text_schematic"] = true;
+            if (!cell.spiceText.empty())
+                c["spice_text"] = cell.spiceText;
+            if (!cell.spiceSourcePath.empty())
+                c["spice_source_path"] = cell.spiceSourcePath;
+            if (cell.systemVerilogSchematic)
+                c["systemverilog"] = true;
+            if (!cell.systemVerilogText.empty())
+                c["systemverilog_text"] = cell.systemVerilogText;
+            if (!cell.parameters.empty())
+                c["parameters"] = parameterArray(cell.parameters);
+            if (!cell.symbols.empty()) {
+                c["symbols"] = json::array();
+                for (const auto &[sid, symbol] : cell.symbols) {
+                    json s = {{"id", sid}, {"name", symbol.name}};
+                    if (!symbol.artwork.empty())
+                        s["artwork"] = symbol.artwork;
+                    if (symbol.sourceCell != 0)
+                        s["cell"] = symbol.sourceCell;
+                    if (symbol.label)
+                        s["label"] = {{"x", symbol.label->x}, {"y", symbol.label->y}};
+                    if (!symbol.pins.empty()) {
+                        s["pins"] = json::array();
+                        for (const auto &pin : symbol.pins) {
+                            json p;
+                            put(p, pin);
+                            s["pins"].push_back(std::move(p));
+                        }
                     }
-                }
-                s["path_width"] = shape.width;
-                if (!shape.segmentWidths.empty()) {
-                    s["segment_widths"] = json::array();
-                    for (const auto width : shape.segmentWidths)
-                        s["segment_widths"].push_back(width);
+                    c["symbols"].push_back(std::move(s));
                 }
             }
-            if (!shape.text.empty())
-                s["text"] = shape.text;
-            if (!shape.name.empty())
-                s["name"] = shape.name;
-            if (shape.textPolygon)
-                s["text_polygon"] = true;
-            if (shape.textGroup != 0)
-                s["text_group"] = shape.textGroup;
-            if (!shape.textSource.empty())
-                s["text_source"] = shape.textSource;
-            if (shape.routedConnection != 0)
-                s["routed_connection"] = shape.routedConnection;
-            c["shapes"].push_back(s);
-        }
-        for (const auto &[pid, port] : cell.ports) {
-            json p = {{"id", pid},
-                      {"name", port.name},
-                      {"rectangle", json::object()},
-                      {"direction", portDirectionName(port.direction)},
-                      {"side", portSideName(port.side)},
-                      {"net", port.net == 0 ? json(nullptr) : json(port.net)},
-                      {"label", port.label},
-                      {"visible", port.visible},
-                      {"locked", port.locked},
-                      {"source_instance", port.sourceInstance},
-                      {"source_port", port.sourcePort}};
-            p["layer"] = port.layer;
-            if (port.internal)
-                p["internal"] = true;
-            if (port.schematicInstance != 0)
-                p["schematic_instance"] = port.schematicInstance;
-            put(p["rectangle"], port.rectangle);
-            c["ports"].push_back(p);
-        }
-        c["nets"] = json::array();
-        for (const auto &[netId, net] : cell.nets)
-            c["nets"].push_back({{"id", netId}, {"name", net.name}});
-        for (const auto &[iid, instance] : cell.instances) {
-            json item = {
-                {"id", iid},       {"cell", instance.cell}, {"name", instance.name},
-                {"x", instance.x}, {"y", instance.y},       {"orientation", orientationName(instance.orientation)}};
-            if (instance.schematicInstance != 0)
-                item["schematic_instance"] = instance.schematicInstance;
-            c["instances"].push_back(std::move(item));
-        }
-        for (const auto &[did, device] : cell.plannedDevices) {
-            json d = {{"id", did},     {"name", device.name},   {"x", device.x},
-                      {"y", device.y}, {"width", device.width}, {"height", device.height}};
-            if (device.schematicInstance != 0)
-                d["schematic_instance"] = device.schematicInstance;
-            if (!device.device.empty())
-                d["device"] = device.device;
-            if (!device.model.empty())
-                d["model"] = device.model;
-            if (!device.parameters.empty()) {
-                d["parameters"] = json::array();
-                for (const auto &parameter : device.parameters) {
-                    json entry;
-                    put(entry, parameter);
-                    d["parameters"].push_back(std::move(entry));
+            if (!cell.instances.empty()) {
+                c["instances"] = json::array();
+                for (const auto &[iid, instance] : cell.instances) {
+                    json item = {{"id", iid},
+                                 {"symbol", instance.symbol},
+                                 {"name", instance.name},
+                                 {"x", instance.x},
+                                 {"y", instance.y}};
+                    if (instance.orientation != Orientation::r0)
+                        item["orientation"] = orientationName(instance.orientation);
+                    if (!instance.parameters.empty())
+                        item["parameters"] = parameterArray(instance.parameters);
+                    c["instances"].push_back(std::move(item));
                 }
             }
-            if (!device.terminals.empty()) {
-                d["terminals"] = json::object();
-                for (const auto &[terminal, netId] : device.terminals)
-                    d["terminals"][terminal] = netId;
+            if (!cell.nets.empty()) {
+                c["nets"] = json::array();
+                for (const auto &[nid, net] : cell.nets) {
+                    json item = {{"id", nid}, {"name", net.name}};
+                    if (!net.pins.empty())
+                        item["pins"] = net.pins;
+                    if (net.x != 0)
+                        item["x"] = net.x;
+                    if (net.y != 0)
+                        item["y"] = net.y;
+                    if (net.labelAnchor) {
+                        item["label_anchor"] = {{"from_pin", net.labelAnchor->fromPin},
+                                                {"to_pin", net.labelAnchor->toPin},
+                                                {"fraction", net.labelAnchor->fraction},
+                                                {"side_b", net.labelAnchor->sideB}};
+                    }
+                    c["nets"].push_back(std::move(item));
+                }
             }
-            if (!device.placeholder)
-                d["placeholder"] = false;
-            c["planned_devices"].push_back(std::move(d));
+            if (!cell.comments.empty()) {
+                c["comments"] = json::array();
+                for (const auto &[cid, comment] : cell.comments) {
+                    json item = {{"id", cid}, {"text", comment.text}};
+                    if (comment.x != 0)
+                        item["x"] = comment.x;
+                    if (comment.y != 0)
+                        item["y"] = comment.y;
+                    c["comments"].push_back(std::move(item));
+                }
+            }
+            j["schematic_cells"].push_back(std::move(c));
         }
-        for (const auto &[cid, connection] : cell.plannedConnections) {
-            json item = {{"id", cid}, {"from", connection.from}, {"to", connection.to}, {"net", connection.net}};
-            if (connection.fromPort != 0)
-                item["from_port"] = connection.fromPort;
-            if (connection.toPort != 0)
-                item["to_port"] = connection.toPort;
-            if (!connection.fromPin.empty())
-                item["from_pin"] = connection.fromPin;
-            if (!connection.toPin.empty())
-                item["to_pin"] = connection.toPin;
-            if (connection.fromSide)
-                item["from_side"] = portSideName(*connection.fromSide);
-            if (connection.toSide)
-                item["to_side"] = portSideName(*connection.toSide);
-            if (connection.routed)
-                item["routed"] = true;
-            c["planned_connections"].push_back(std::move(item));
-        }
-        j["layout_cells"].push_back(c);
     }
-    j["procedural_layouts"] = json::array();
-    for (const auto &[id, layout] : proceduralLayouts) {
-        json entry = {{"id", id},
-                      {"name", layout.name},
-                      {"pdk", layout.pdk},
-                      {"script", layout.script},
-                      {"generated_cell", layout.generatedCell}};
-        if (!layout.stack.empty())
-            entry["stack"] = layout.stack;
-        if (!layout.parameters.empty()) {
-            entry["parameters"] = json::array();
-            for (const auto &parameter : layout.parameters) {
-                json item;
-                put(item, parameter);
-                entry["parameters"].push_back(std::move(item));
+
+    if (!project.layoutCells.empty()) {
+        j["layout_cells"] = json::array();
+        for (const auto &[id, cell] : project.layoutCells) {
+            json c = {{"id", id}, {"name", cell.name}};
+            if (!cell.pdk.empty() && cell.pdk != genericPdkId)
+                c["pdk"] = cell.pdk;
+            if (!cell.stack.empty())
+                c["stack"] = cell.stack;
+            if (cell.library)
+                c["library"] = true;
+            if (cell.readOnly)
+                c["read_only"] = true;
+            if (cell.reference) {
+                c["reference"] = {{"path", cell.reference->path},
+                                  {"format", cell.reference->format},
+                                  {"top_cell", cell.reference->topCell}};
             }
-        }
-        if (!layout.generatedScriptHash.empty())
-            entry["generated_script_hash"] = layout.generatedScriptHash;
-        if (!layout.generatedParameterHash.empty())
-            entry["generated_parameter_hash"] = layout.generatedParameterHash;
-        if (!layout.generatedPdkVersion.empty())
-            entry["generated_pdk_version"] = layout.generatedPdkVersion;
-        if (!layout.generatedOutputHash.empty())
-            entry["generated_output_hash"] = layout.generatedOutputHash;
-        if (!layout.generatedLayoutQuality.empty())
-            entry["generated_layout_quality"] = json::parse(layout.generatedLayoutQuality);
-        if (!layout.generatedLayoutPlan.empty())
-            entry["generated_layout_plan"] = json::parse(layout.generatedLayoutPlan);
-        if (!layout.generatedLayoutReview.empty())
-            entry["generated_layout_review"] = json::parse(layout.generatedLayoutReview);
-        j["procedural_layouts"].push_back(std::move(entry));
-    }
-    j["implementation_runs"] = json::array();
-    for (const auto &[_, run] : implementationRuns)
-        j["implementation_runs"].push_back(implementationRunJson(run));
-    j["simulations"] = json::array();
-    for (const auto &[id, sim] : simulations) {
-        json s = {{"id", id},
-                  {"name", sim.name},
-                  {"schematic", sim.schematic},
-                  {"simulator", sim.simulator},
-                  {"analysis", sim.analysis},
-                  {"start", sim.start},
-                  {"stop", sim.stop},
-                  {"step", sim.step},
-                  {"use_initial_conditions", sim.use_initial_conditions},
-                  {"directives", sim.directives},
-                  {"temperature", sim.temperature},
-                  {"signals", sim.captureSignals},
-                  {"graphs", json::array()}};
-        const auto putMap = [](json &target, const char *key, const std::map<std::string, double> &values) {
-            if (values.empty())
-                return;
-            target[key] = values;
-        };
-        if (!sim.modelSection.empty())
-            s["model_section"] = sim.modelSection;
-        putMap(s, "parameters", sim.parameters);
-        putMap(s, "source_overrides", sim.sourceOverrides);
-        if (!sim.dcSource.empty())
-            s["dc_source"] = sim.dcSource;
-        if (sim.dcStart != 0.0 || sim.dcStop != 1.0 || sim.dcStep != 0.01) {
-            s["dc_start"] = sim.dcStart;
-            s["dc_stop"] = sim.dcStop;
-            s["dc_step"] = sim.dcStep;
-        }
-        if (sim.acVariation != "dec" || sim.acPoints != 10 || sim.acStart != 1.0 || sim.acStop != 1e6) {
-            s["ac_variation"] = sim.acVariation;
-            s["ac_points"] = sim.acPoints;
-            s["ac_start"] = sim.acStart;
-            s["ac_stop"] = sim.acStop;
-        }
-        if (!sim.noiseOutput.empty() || !sim.noiseInput.empty() || sim.noiseVariation != "dec" ||
-            sim.noisePoints != 10 || sim.noiseStart != 1.0 || sim.noiseStop != 1e6) {
-            s["noise_output"] = sim.noiseOutput;
-            s["noise_input"] = sim.noiseInput;
-            s["noise_variation"] = sim.noiseVariation;
-            s["noise_points"] = sim.noisePoints;
-            s["noise_start"] = sim.noiseStart;
-            s["noise_stop"] = sim.noiseStop;
-        }
-        if (!sim.tfOutput.empty() || !sim.tfSource.empty()) {
-            s["tf_output"] = sim.tfOutput;
-            s["tf_source"] = sim.tfSource;
-        }
-        if (!sim.corners.empty()) {
-            s["corners"] = json::array();
-            for (const auto &corner : sim.corners) {
-                json entry = {{"name", corner.name}, {"temperature", corner.temperature}};
-                if (!corner.modelSection.empty())
-                    entry["model_section"] = corner.modelSection;
-                putMap(entry, "source_overrides", corner.sourceOverrides);
-                putMap(entry, "parameters", corner.parameters);
-                s["corners"].push_back(std::move(entry));
-            }
-        }
-        if (!sim.sweeps.empty()) {
-            s["sweeps"] = json::array();
-            for (const auto &sweep : sim.sweeps)
-                s["sweeps"].push_back({{"parameter", sweep.parameter}, {"values", sweep.values}});
-        }
-        if (sim.monteCarlo.enabled) {
-            json mc = {{"enabled", true},
-                       {"samples", sim.monteCarlo.samples},
-                       {"temperature_sigma", sim.monteCarlo.temperatureSigma},
-                       {"supply_sigma_percent", sim.monteCarlo.supplySigmaPercent},
-                       {"supply_source", sim.monteCarlo.supplySource},
-                       {"supply_nominal", sim.monteCarlo.supplyNominal},
-                       {"seed", sim.monteCarlo.seed}};
-            putMap(mc, "parameter_sigma_percent", sim.monteCarlo.parameterSigmaPercent);
-            s["monte_carlo"] = std::move(mc);
-        }
-        if (!sim.measurements.empty()) {
-            s["measurements"] = json::array();
-            for (const auto &measurement : sim.measurements) {
-                json entry = {{"name", measurement.name},       {"metric", measurement.metric},
-                              {"signal", measurement.signal},   {"input", measurement.input},
-                              {"voltage", measurement.voltage}, {"tolerance", measurement.tolerance}};
-                if (measurement.threshold)
-                    entry["threshold"] = *measurement.threshold;
-                s["measurements"].push_back(std::move(entry));
-            }
-        }
-        for (const auto &graph : sim.graphs) {
-            json graphJson = {
-                {"id", graph.id}, {"name", graph.name}, {"x_axis", graph.xAxis}, {"y_signals", graph.ySignals}};
-            // Labels and limits are optional so older projects keep the
-            // signal names and auto-scaling.
-            if (!graph.signalLabels.empty())
-                graphJson["signal_labels"] = graph.signalLabels;
-            if (!graph.yAxisLabel.empty())
-                graphJson["y_axis_label"] = graph.yAxisLabel;
-            if (graph.xMin)
-                graphJson["x_min"] = *graph.xMin;
-            if (graph.xMax)
-                graphJson["x_max"] = *graph.xMax;
-            if (graph.yMin)
-                graphJson["y_min"] = *graph.yMin;
-            if (graph.yMax)
-                graphJson["y_max"] = *graph.yMax;
-            if (graph.view != "linear")
-                graphJson["view"] = graph.view;
-            if (graph.fft || graph.fftWindow != "hann" || graph.fftPoints != 0)
-                graphJson["fft"] = {{"enabled", graph.fft}, {"window", graph.fftWindow}, {"points", graph.fftPoints}};
-            if (!graph.showMeasurements)
-                graphJson["show_measurements"] = false;
-            if (!graph.derivedTraces.empty()) {
-                graphJson["derived_traces"] = json::array();
-                for (const auto &trace : graph.derivedTraces)
-                    graphJson["derived_traces"].push_back({{"name", trace.name}, {"expression", trace.expression}});
-            }
-            if (!graph.overlays.empty()) {
-                graphJson["overlays"] = json::array();
-                for (const auto &overlay : graph.overlays)
-                    graphJson["overlays"].push_back({{"run_id", overlay.runId}, {"label", overlay.label}});
-            }
-            if (!graph.markers.empty()) {
-                graphJson["markers"] = json::array();
-                for (const auto &marker : graph.markers) {
-                    json markerJson = {{"label", marker.label}, {"signal", marker.signal}, {"x", marker.x}};
-                    if (marker.hasY)
-                        markerJson["y"] = marker.y;
-                    graphJson["markers"].push_back(std::move(markerJson));
+            if (!cell.device.empty())
+                c["device"] = cell.device;
+            if (cell.generatedBy != 0)
+                c["generated_by"] = cell.generatedBy;
+            if (cell.schematicCell != 0)
+                c["schematic_cell"] = cell.schematicCell;
+            if (!cell.parameters.empty())
+                c["parameters"] = parameterArray(cell.parameters);
+            if (!cell.shapes.empty()) {
+                c["shapes"] = json::array();
+                for (const auto &[sid, shape] : cell.shapes) {
+                    json s = {{"id", sid}, {"layer", shape.layer}};
+                    if (shape.rectangle.valid()) {
+                        s["rectangle"] = json::object();
+                        put(s["rectangle"], shape.rectangle);
+                    }
+                    if (shape.net)
+                        s["net"] = *shape.net;
+                    if (!shape.polygon.empty()) {
+                        s["polygon"] = json::array();
+                        for (const auto &point : shape.polygon)
+                            s["polygon"].push_back({{"x", point.x}, {"y", point.y}});
+                    }
+                    if (!shape.centerline.empty()) {
+                        s["centerline"] = json::array();
+                        for (const auto &point : shape.centerline)
+                            s["centerline"].push_back({{"x", point.x}, {"y", point.y}});
+                        if (!shape.segmentLayers.empty())
+                            s["segment_layers"] = shape.segmentLayers;
+                        if (!shape.pointVias.empty())
+                            s["point_vias"] = shape.pointVias;
+                        if (shape.width != 0)
+                            s["width"] = shape.width;
+                        if (!shape.segmentWidths.empty())
+                            s["segment_widths"] = shape.segmentWidths;
+                    }
+                    if (!shape.text.empty())
+                        s["text"] = shape.text;
+                    if (!shape.name.empty())
+                        s["name"] = shape.name;
+                    if (shape.textPolygon)
+                        s["text_polygon"] = true;
+                    if (shape.textGroup != 0)
+                        s["text_group"] = shape.textGroup;
+                    if (!shape.textSource.empty())
+                        s["text_source"] = shape.textSource;
+                    if (shape.routedConnection != 0)
+                        s["routed_connection"] = shape.routedConnection;
+                    c["shapes"].push_back(std::move(s));
                 }
             }
-            s["graphs"].push_back(std::move(graphJson));
+            if (!cell.ports.empty()) {
+                c["ports"] = json::array();
+                for (const auto &[pid, port] : cell.ports) {
+                    json p = {{"id", pid},
+                              {"name", port.name},
+                              {"layer", port.layer},
+                              {"direction", portDirectionName(port.direction)},
+                              {"side", portSideName(port.side)}};
+                    p["rectangle"] = json::object();
+                    put(p["rectangle"], port.rectangle);
+                    if (port.net != 0)
+                        p["net"] = port.net;
+                    if (!port.label.empty())
+                        p["label"] = port.label;
+                    if (!port.visible)
+                        p["visible"] = false;
+                    if (port.locked)
+                        p["locked"] = true;
+                    if (port.internal)
+                        p["internal"] = true;
+                    if (port.sourceInstance != 0)
+                        p["source_instance"] = port.sourceInstance;
+                    if (port.sourcePort != 0)
+                        p["source_port"] = port.sourcePort;
+                    if (port.schematicInstance != 0)
+                        p["schematic_instance"] = port.schematicInstance;
+                    c["ports"].push_back(std::move(p));
+                }
+            }
+            if (!cell.nets.empty()) {
+                c["nets"] = json::array();
+                for (const auto &[netId, net] : cell.nets)
+                    c["nets"].push_back({{"id", netId}, {"name", net.name}});
+            }
+            if (!cell.instances.empty()) {
+                c["instances"] = json::array();
+                for (const auto &[iid, instance] : cell.instances) {
+                    json item = {{"id", iid},
+                                 {"cell", instance.cell},
+                                 {"name", instance.name},
+                                 {"x", instance.x},
+                                 {"y", instance.y}};
+                    if (instance.orientation != Orientation::r0)
+                        item["orientation"] = orientationName(instance.orientation);
+                    if (instance.schematicInstance != 0)
+                        item["schematic_instance"] = instance.schematicInstance;
+                    c["instances"].push_back(std::move(item));
+                }
+            }
+            if (!cell.plannedDevices.empty()) {
+                c["planned_devices"] = json::array();
+                for (const auto &[did, device] : cell.plannedDevices) {
+                    json d = {{"id", did},     {"name", device.name},   {"x", device.x},
+                              {"y", device.y}, {"width", device.width}, {"height", device.height}};
+                    if (device.schematicInstance != 0)
+                        d["schematic_instance"] = device.schematicInstance;
+                    if (!device.device.empty())
+                        d["device"] = device.device;
+                    if (!device.model.empty())
+                        d["model"] = device.model;
+                    if (!device.parameters.empty())
+                        d["parameters"] = parameterArray(device.parameters);
+                    if (!device.terminals.empty()) {
+                        d["terminals"] = json::object();
+                        for (const auto &[terminal, netId] : device.terminals)
+                            d["terminals"][terminal] = netId;
+                    }
+                    if (!device.placeholder)
+                        d["placeholder"] = false;
+                    c["planned_devices"].push_back(std::move(d));
+                }
+            }
+            if (!cell.plannedConnections.empty()) {
+                c["planned_connections"] = json::array();
+                for (const auto &[cid, connection] : cell.plannedConnections) {
+                    json item = {
+                        {"id", cid}, {"from", connection.from}, {"to", connection.to}, {"net", connection.net}};
+                    if (connection.fromPort != 0)
+                        item["from_port"] = connection.fromPort;
+                    if (connection.toPort != 0)
+                        item["to_port"] = connection.toPort;
+                    if (!connection.fromPin.empty())
+                        item["from_pin"] = connection.fromPin;
+                    if (!connection.toPin.empty())
+                        item["to_pin"] = connection.toPin;
+                    if (connection.fromSide)
+                        item["from_side"] = portSideName(*connection.fromSide);
+                    if (connection.toSide)
+                        item["to_side"] = portSideName(*connection.toSide);
+                    if (connection.routed)
+                        item["routed"] = true;
+                    c["planned_connections"].push_back(std::move(item));
+                }
+            }
+            j["layout_cells"].push_back(std::move(c));
         }
-        j["simulations"].push_back(s);
     }
-    j["simulation_scripts"] = json::array();
-    for (const auto &[id, report] : reports)
-        j["simulation_scripts"].push_back({{"id", id}, {"name", report.name}, {"path", report.path}});
-    return j.dump(2) + "\n";
+
+    if (!project.proceduralLayouts.empty()) {
+        j["procedural_layouts"] = json::array();
+        for (const auto &[id, layout] : project.proceduralLayouts) {
+            json entry = {{"id", id}, {"name", layout.name}, {"script", layout.script}};
+            if (!layout.pdk.empty() && layout.pdk != genericPdkId)
+                entry["pdk"] = layout.pdk;
+            if (!layout.stack.empty())
+                entry["stack"] = layout.stack;
+            if (layout.generatedCell != 0)
+                entry["generated_cell"] = layout.generatedCell;
+            if (!layout.parameters.empty())
+                entry["parameters"] = parameterArray(layout.parameters);
+            if (!layout.generatedScriptHash.empty())
+                entry["generated_script_hash"] = layout.generatedScriptHash;
+            if (!layout.generatedParameterHash.empty())
+                entry["generated_parameter_hash"] = layout.generatedParameterHash;
+            if (!layout.generatedPdkVersion.empty())
+                entry["generated_pdk_version"] = layout.generatedPdkVersion;
+            if (!layout.generatedOutputHash.empty())
+                entry["generated_output_hash"] = layout.generatedOutputHash;
+            if (!layout.generatedLayoutQuality.empty())
+                entry["generated_layout_quality"] = json::parse(layout.generatedLayoutQuality);
+            if (!layout.generatedLayoutPlan.empty())
+                entry["generated_layout_plan"] = json::parse(layout.generatedLayoutPlan);
+            if (!layout.generatedLayoutReview.empty())
+                entry["generated_layout_review"] = json::parse(layout.generatedLayoutReview);
+            j["procedural_layouts"].push_back(std::move(entry));
+        }
+    }
+
+    if (!project.implementationRuns.empty()) {
+        j["implementation_runs"] = json::array();
+        for (const auto &[_, run] : project.implementationRuns)
+            j["implementation_runs"].push_back(implementationRunJson(run));
+    }
+
+    if (!project.simulations.empty()) {
+        j["simulations"] = json::array();
+        for (const auto &[id, sim] : project.simulations) {
+            json s = {{"id", id},           {"name", sim.name}, {"analysis", sim.analysis},
+                      {"start", sim.start}, {"stop", sim.stop}, {"step", sim.step}};
+            if (sim.schematic != 0)
+                s["schematic"] = sim.schematic;
+            if (sim.simulator != "ngspice")
+                s["simulator"] = sim.simulator;
+            if (sim.use_initial_conditions)
+                s["use_initial_conditions"] = true;
+            if (!sim.directives.empty())
+                s["directives"] = sim.directives;
+            if (sim.temperature != 27.0)
+                s["temperature"] = sim.temperature;
+            if (!sim.captureSignals.empty())
+                s["signals"] = sim.captureSignals;
+            const auto putMap = [](json &target, const char *key, const std::map<std::string, double> &values) {
+                if (values.empty())
+                    return;
+                target[key] = values;
+            };
+            if (!sim.modelSection.empty())
+                s["model_section"] = sim.modelSection;
+            putMap(s, "parameters", sim.parameters);
+            putMap(s, "source_overrides", sim.sourceOverrides);
+            if (!sim.dcSource.empty())
+                s["dc_source"] = sim.dcSource;
+            if (sim.dcStart != 0.0 || sim.dcStop != 1.0 || sim.dcStep != 0.01) {
+                s["dc_start"] = sim.dcStart;
+                s["dc_stop"] = sim.dcStop;
+                s["dc_step"] = sim.dcStep;
+            }
+            if (sim.acVariation != "dec" || sim.acPoints != 10 || sim.acStart != 1.0 || sim.acStop != 1e6) {
+                s["ac_variation"] = sim.acVariation;
+                s["ac_points"] = sim.acPoints;
+                s["ac_start"] = sim.acStart;
+                s["ac_stop"] = sim.acStop;
+            }
+            if (!sim.noiseOutput.empty() || !sim.noiseInput.empty() || sim.noiseVariation != "dec" ||
+                sim.noisePoints != 10 || sim.noiseStart != 1.0 || sim.noiseStop != 1e6) {
+                s["noise_output"] = sim.noiseOutput;
+                s["noise_input"] = sim.noiseInput;
+                s["noise_variation"] = sim.noiseVariation;
+                s["noise_points"] = sim.noisePoints;
+                s["noise_start"] = sim.noiseStart;
+                s["noise_stop"] = sim.noiseStop;
+            }
+            if (!sim.tfOutput.empty() || !sim.tfSource.empty()) {
+                s["tf_output"] = sim.tfOutput;
+                s["tf_source"] = sim.tfSource;
+            }
+            if (!sim.corners.empty()) {
+                s["corners"] = json::array();
+                for (const auto &corner : sim.corners) {
+                    json entry = {{"name", corner.name}, {"temperature", corner.temperature}};
+                    if (!corner.modelSection.empty())
+                        entry["model_section"] = corner.modelSection;
+                    putMap(entry, "source_overrides", corner.sourceOverrides);
+                    putMap(entry, "parameters", corner.parameters);
+                    s["corners"].push_back(std::move(entry));
+                }
+            }
+            if (!sim.sweeps.empty()) {
+                s["sweeps"] = json::array();
+                for (const auto &sweep : sim.sweeps)
+                    s["sweeps"].push_back({{"parameter", sweep.parameter}, {"values", sweep.values}});
+            }
+            if (sim.monteCarlo.enabled) {
+                json mc = {{"enabled", true},
+                           {"samples", sim.monteCarlo.samples},
+                           {"temperature_sigma", sim.monteCarlo.temperatureSigma},
+                           {"supply_sigma_percent", sim.monteCarlo.supplySigmaPercent},
+                           {"supply_source", sim.monteCarlo.supplySource},
+                           {"supply_nominal", sim.monteCarlo.supplyNominal},
+                           {"seed", sim.monteCarlo.seed}};
+                putMap(mc, "parameter_sigma_percent", sim.monteCarlo.parameterSigmaPercent);
+                s["monte_carlo"] = std::move(mc);
+            }
+            if (!sim.measurements.empty()) {
+                s["measurements"] = json::array();
+                for (const auto &measurement : sim.measurements) {
+                    json entry = {{"name", measurement.name},       {"metric", measurement.metric},
+                                  {"signal", measurement.signal},   {"input", measurement.input},
+                                  {"voltage", measurement.voltage}, {"tolerance", measurement.tolerance}};
+                    if (measurement.threshold)
+                        entry["threshold"] = *measurement.threshold;
+                    s["measurements"].push_back(std::move(entry));
+                }
+            }
+            if (!sim.graphs.empty()) {
+                s["graphs"] = json::array();
+                for (const auto &graph : sim.graphs) {
+                    json graphJson = {
+                        {"id", graph.id}, {"name", graph.name}, {"x_axis", graph.xAxis}, {"y_signals", graph.ySignals}};
+                    if (!graph.signalLabels.empty())
+                        graphJson["signal_labels"] = graph.signalLabels;
+                    if (!graph.yAxisLabel.empty())
+                        graphJson["y_axis_label"] = graph.yAxisLabel;
+                    if (graph.xMin)
+                        graphJson["x_min"] = *graph.xMin;
+                    if (graph.xMax)
+                        graphJson["x_max"] = *graph.xMax;
+                    if (graph.yMin)
+                        graphJson["y_min"] = *graph.yMin;
+                    if (graph.yMax)
+                        graphJson["y_max"] = *graph.yMax;
+                    if (graph.view != "linear")
+                        graphJson["view"] = graph.view;
+                    if (graph.fft || graph.fftWindow != "hann" || graph.fftPoints != 0)
+                        graphJson["fft"] = {
+                            {"enabled", graph.fft}, {"window", graph.fftWindow}, {"points", graph.fftPoints}};
+                    if (!graph.showMeasurements)
+                        graphJson["show_measurements"] = false;
+                    if (!graph.derivedTraces.empty()) {
+                        graphJson["derived_traces"] = json::array();
+                        for (const auto &trace : graph.derivedTraces)
+                            graphJson["derived_traces"].push_back(
+                                {{"name", trace.name}, {"expression", trace.expression}});
+                    }
+                    if (!graph.overlays.empty()) {
+                        graphJson["overlays"] = json::array();
+                        for (const auto &overlay : graph.overlays)
+                            graphJson["overlays"].push_back({{"run_id", overlay.runId}, {"label", overlay.label}});
+                    }
+                    if (!graph.markers.empty()) {
+                        graphJson["markers"] = json::array();
+                        for (const auto &marker : graph.markers) {
+                            json markerJson = {{"label", marker.label}, {"signal", marker.signal}, {"x", marker.x}};
+                            if (marker.hasY)
+                                markerJson["y"] = marker.y;
+                            graphJson["markers"].push_back(std::move(markerJson));
+                        }
+                    }
+                    s["graphs"].push_back(std::move(graphJson));
+                }
+            }
+            j["simulations"].push_back(std::move(s));
+        }
+    }
+
+    if (!project.reports.empty()) {
+        j["simulation_scripts"] = json::array();
+        for (const auto &[id, report] : project.reports)
+            j["simulation_scripts"].push_back({{"id", id}, {"name", report.name}, {"path", report.path}});
+    }
+    return j;
 }
+
+} // namespace
+
+std::string Project::serialize() const { return projectDocument(*this).dump(2) + "\n"; }
 
 static Orientation parseOrientation(const std::string &value) {
     static const std::map<std::string, Orientation> values = {
@@ -1111,18 +1172,21 @@ template <typename Map, typename Value> void insertUnique(Map &map, ObjectId id,
         throw ProjectError("project.duplicate", std::string("Duplicate ") + kind + " id: " + std::to_string(id));
 }
 
-json inventoryEntry(ObjectId id, const std::string &name, const std::string &file) {
-    return {{"id", id}, {"name", name}, {"file", file}};
+const json &arrayMember(const json &object, const char *key) {
+    static const json empty = json::array();
+    const auto entry = object.find(key);
+    if (entry == object.end())
+        return empty;
+    if (!entry->is_array())
+        throw ProjectError("project.parse", std::string("Expected an array for '") + key + "'");
+    return *entry;
 }
 
-} // namespace
-
-Project Project::deserialize(const std::string &text) {
+Project projectFromJson(const json &j) {
     try {
-        auto j = json::parse(text);
-        if (j.at("format") != "openvlsi-project")
+        if (j.value("format", std::string{}) != "openvlsi-project")
             throw ProjectError("project.format", "Unsupported project format");
-        if (j.at("schema_version") != schemaVersion)
+        if (j.value("schema_version", 0) != Project::schemaVersion)
             throw ProjectError("project.schema", "Unsupported project schema version");
         Project p;
         p.identity = j.at("identity");
@@ -1146,7 +1210,7 @@ Project Project::deserialize(const std::string &text) {
                     p.trustedPackages.push_back(name);
             }
         }
-        for (const auto &c : j.at("schematic_cells")) {
+        for (const auto &c : arrayMember(j, "schematic_cells")) {
             SchematicCell cell{c.at("id"), c.at("name")};
             cell.pdk = c.value("pdk", std::string{genericPdkId});
             if (cell.pdk.empty())
@@ -1160,14 +1224,14 @@ Project Project::deserialize(const std::string &text) {
                 for (const auto &parameter : c.at("parameters"))
                     cell.parameters.push_back({parameter.at("id"), parameter.at("name"), parameter.at("value")});
             }
-            for (const auto &s : c.at("symbols")) {
-                Symbol symbol{s.at("id"), s.at("name"), s.at("artwork")};
+            for (const auto &s : arrayMember(c, "symbols")) {
+                Symbol symbol{s.at("id"), s.at("name"), s.value("artwork", std::string{})};
                 symbol.sourceCell = s.value("cell", ObjectId{0});
                 if (s.contains("label") && s.at("label").is_object()) {
                     const auto &label = s.at("label");
                     symbol.label = SymbolLabel{label.value("x", Coordinate{0}), label.value("y", Coordinate{0})};
                 }
-                for (const auto &pin : s.at("pins")) {
+                for (const auto &pin : arrayMember(s, "pins")) {
                     Pin parsedPin{pin.at("id"), pin.at("name"), pin.at("x"), pin.at("y"),
                                   parsePinDirection(pin.value("direction", "right"))};
                     parsedPin.width = pin.value("width", 1);
@@ -1176,9 +1240,10 @@ Project Project::deserialize(const std::string &text) {
                 }
                 insertUnique(cell.symbols, symbol.id, std::move(symbol), "schematic symbol");
             }
-            for (const auto &i : c.at("instances")) {
-                SchematicInstance instance{i.at("id"), i.at("symbol"), i.at("name"),
-                                           i.at("x"),  i.at("y"),      parseOrientation(i.at("orientation"))};
+            for (const auto &i : arrayMember(c, "instances")) {
+                SchematicInstance instance{i.at("id"),   i.at("symbol"),
+                                           i.at("name"), i.at("x"),
+                                           i.at("y"),    parseOrientation(i.value("orientation", std::string{"r0"}))};
                 if (i.contains("parameters")) {
                     for (const auto &parameter : i.at("parameters"))
                         instance.parameters.push_back(
@@ -1186,8 +1251,8 @@ Project Project::deserialize(const std::string &text) {
                 }
                 insertUnique(cell.instances, instance.id, std::move(instance), "schematic instance");
             }
-            for (const auto &n : c.at("nets")) {
-                Net net{n.at("id"), n.at("name"), n.at("pins").get<std::vector<ObjectId>>(), n.value("x", 0),
+            for (const auto &n : arrayMember(c, "nets")) {
+                Net net{n.at("id"), n.at("name"), n.value("pins", std::vector<ObjectId>{}), n.value("x", 0),
                         n.value("y", 0)};
                 if (n.contains("label_anchor") && n.at("label_anchor").is_object()) {
                     const auto &anchor = n.at("label_anchor");
@@ -1211,7 +1276,7 @@ Project Project::deserialize(const std::string &text) {
             }
             insertUnique(p.schematicCells, cell.id, std::move(cell), "schematic cell");
         }
-        for (const auto &l : j.at("layers")) {
+        for (const auto &l : arrayMember(j, "layers")) {
             const auto name = l.at("name").get<std::string>();
             Layer layer{l.at("id"),
                         name,
@@ -1226,7 +1291,7 @@ Project Project::deserialize(const std::string &text) {
             layer.minimumWidth = l.value("minimum_width", Coordinate{0});
             insertUnique(p.layers, layer.id, std::move(layer), "layer");
         }
-        for (const auto &c : j.at("layout_cells")) {
+        for (const auto &c : arrayMember(j, "layout_cells")) {
             LayoutCell cell{c.at("id"), c.at("name")};
             cell.pdk = c.value("pdk", std::string{genericPdkId});
             if (cell.pdk.empty())
@@ -1247,12 +1312,13 @@ Project Project::deserialize(const std::string &text) {
                 for (const auto &parameter : c.at("parameters"))
                     cell.parameters.push_back({parameter.at("id"), parameter.at("name"), parameter.at("value")});
             }
-            for (const auto &s : c.at("shapes")) {
+            for (const auto &s : arrayMember(c, "shapes")) {
+                const auto rectangle = s.value("rectangle", json::object());
                 Shape shape{s.at("id"),
                             s.at("layer"),
                             s.contains("net") ? std::optional<ObjectId>(s.at("net")) : std::nullopt,
-                            Rect{s.at("rectangle").at("x"), s.at("rectangle").at("y"), s.at("rectangle").at("width"),
-                                 s.at("rectangle").at("height")},
+                            Rect{rectangle.value("x", Coordinate{0}), rectangle.value("y", Coordinate{0}),
+                                 rectangle.value("width", Coordinate{0}), rectangle.value("height", Coordinate{0})},
                             {}};
                 if (s.contains("polygon"))
                     for (const auto &point : s.at("polygon"))
@@ -1270,7 +1336,7 @@ Project Project::deserialize(const std::string &text) {
                             vias.push_back(layer.get<ObjectId>());
                         shape.pointVias.push_back(std::move(vias));
                     }
-                shape.width = s.value("path_width", Coordinate{0});
+                shape.width = s.value("width", Coordinate{0});
                 if (s.contains("segment_widths"))
                     for (const auto &width : s.at("segment_widths"))
                         shape.segmentWidths.push_back(width.get<Coordinate>());
@@ -1284,38 +1350,43 @@ Project Project::deserialize(const std::string &text) {
                 shape.routedConnection = s.value("routed_connection", ObjectId{0});
                 insertUnique(cell.shapes, shape.id, shape, "layout shape");
             }
-            for (const auto &net : c.at("nets")) {
+            for (const auto &net : arrayMember(c, "nets")) {
                 const auto id = net.at("id").get<ObjectId>();
                 insertUnique(cell.nets, id, LayoutNet{id, net.at("name")}, "layout net");
             }
-            for (const auto &port : c.at("ports")) {
+            for (const auto &port : arrayMember(c, "ports")) {
+                const auto rectangle = port.value("rectangle", json::object());
                 Port value{port.at("id"), port.at("name"), port.at("layer"),
-                           Rect{port.at("rectangle").at("x"), port.at("rectangle").at("y"),
-                                port.at("rectangle").at("width"), port.at("rectangle").at("height")}};
+                           Rect{rectangle.value("x", Coordinate{0}), rectangle.value("y", Coordinate{0}),
+                                rectangle.value("width", Coordinate{0}), rectangle.value("height", Coordinate{0})}};
                 const auto direction = parsePortDirection(port.at("direction").get<std::string>());
                 const auto side = parsePortSide(port.at("side").get<std::string>());
                 if (!direction || !side)
                     throw ProjectError("project.port", "Layout port has an unknown direction or side");
                 value.direction = *direction;
                 value.side = *side;
-                value.net = port.at("net").is_null() ? ObjectId{0} : port.at("net").get<ObjectId>();
-                value.label = port.at("label").get<std::string>();
-                value.visible = port.at("visible").get<bool>();
-                value.locked = port.at("locked").get<bool>();
+                value.net = port.value("net", ObjectId{0});
+                value.label = port.value("label", std::string{});
+                value.visible = port.value("visible", true);
+                value.locked = port.value("locked", false);
                 value.internal = port.value("internal", false);
-                value.sourceInstance = port.at("source_instance").get<ObjectId>();
-                value.sourcePort = port.at("source_port").get<ObjectId>();
+                value.sourceInstance = port.value("source_instance", ObjectId{0});
+                value.sourcePort = port.value("source_port", ObjectId{0});
                 value.schematicInstance = port.value("schematic_instance", ObjectId{0});
                 insertUnique(cell.ports, value.id, std::move(value), "layout port");
             }
-            for (const auto &i : c.at("instances")) {
-                LayoutInstance instance{i.at("id"), i.at("cell"), i.at("name"),
-                                        i.at("x"),  i.at("y"),    parseOrientation(i.at("orientation"))};
+            for (const auto &i : arrayMember(c, "instances")) {
+                LayoutInstance instance{i.at("id"),
+                                        i.at("cell"),
+                                        i.at("name"),
+                                        i.value("x", Coordinate{0}),
+                                        i.value("y", Coordinate{0}),
+                                        parseOrientation(i.value("orientation", std::string{"r0"}))};
                 instance.schematicInstance = i.value("schematic_instance", ObjectId{0});
                 insertUnique(cell.instances, instance.id, std::move(instance), "layout instance");
             }
             if (c.contains("planned_devices")) {
-                for (const auto &d : c.at("planned_devices")) {
+                for (const auto &d : arrayMember(c, "planned_devices")) {
                     PlannedDevice device;
                     device.id = d.at("id");
                     device.name = d.value("name", std::string{});
@@ -1345,7 +1416,7 @@ Project Project::deserialize(const std::string &text) {
                 }
             }
             if (c.contains("planned_connections")) {
-                for (const auto &connection : c.at("planned_connections")) {
+                for (const auto &connection : arrayMember(c, "planned_connections")) {
                     PlannedConnection planned;
                     planned.id = connection.at("id");
                     planned.from = connection.at("from").get<ObjectId>();
@@ -1575,7 +1646,7 @@ Project Project::deserialize(const std::string &text) {
                 insertUnique(p.simulations, sim.id, std::move(sim), "simulation");
             }
         }
-        for (const auto &report : j.at("simulation_scripts")) {
+        for (const auto &report : arrayMember(j, "simulation_scripts")) {
             ProjectReport entry;
             entry.id = report.at("id");
             entry.name = report.at("name");
@@ -1590,6 +1661,18 @@ Project Project::deserialize(const std::string &text) {
         throw;
     } catch (const std::exception &e) {
         throw ProjectError("project.parse", e.what());
+    }
+}
+
+} // namespace
+
+Project Project::deserialize(const std::string &text) {
+    try {
+        return projectFromJson(json::parse(text));
+    } catch (const ProjectError &) {
+        throw;
+    } catch (const std::exception &error) {
+        throw ProjectError("project.parse", error.what());
     }
 }
 
@@ -1633,6 +1716,7 @@ std::string projectRevision(const std::filesystem::path &root) {
     };
     files.push_back(root / "project.ovpro");
     addDirectory(root / "sch", ".ovsch");
+    addDirectory(root / "sch" / "artwork", ".svg");
     addDirectory(root / "lay", ".ovlay");
     addDirectory(root / "impl", ".ovimpl");
     addDirectory(root / "sim", ".ovsim");
@@ -1741,6 +1825,60 @@ std::string safeFileStem(const std::string &name) {
     return stem;
 }
 
+std::string hashText16(const std::string &text) {
+    constexpr std::uint64_t offset = 1469598103934665603ULL;
+    constexpr std::uint64_t prime = 1099511628211ULL;
+    std::uint64_t hash = offset;
+    for (const unsigned char character : text) {
+        hash ^= character;
+        hash *= prime;
+    }
+    std::ostringstream output;
+    output << std::hex << std::setfill('0') << std::setw(16) << hash;
+    return output.str();
+}
+
+std::string artworkFileName(const std::string &name, const std::string &artwork) {
+    auto stem = safeFileStem(name);
+    std::replace(stem.begin(), stem.end(), ' ', '-');
+    return stem + "-" + hashText16(artwork) + ".svg";
+}
+
+std::string readTextFile(const std::filesystem::path &path, const char *code, const std::string &what) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream)
+        throw ProjectError(code, what + ": " + path.string());
+    std::ostringstream content;
+    content << stream.rdbuf();
+    if (stream.bad())
+        throw ProjectError(code, what + ": " + path.string());
+    return content.str();
+}
+
+void writeTextFileAtomically(const std::filesystem::path &path, const std::string &content) {
+    auto temporary = path;
+    temporary += ".tmp";
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    if (!stream)
+        throw ProjectError("project.save", "Unable to open file for writing: " + path.string());
+    stream << content;
+    stream.close();
+    if (!stream)
+        throw ProjectError("project.save", "Unable to write file: " + path.string());
+    std::error_code status;
+    std::filesystem::rename(temporary, path, status);
+    if (status) {
+        status.clear();
+        std::filesystem::remove(path, status);
+        status.clear();
+        std::filesystem::rename(temporary, path, status);
+    }
+    if (status) {
+        std::filesystem::remove(temporary, status);
+        throw ProjectError("project.save", "Unable to replace file atomically: " + path.string());
+    }
+}
+
 json readJsonFile(const std::filesystem::path &path) {
     std::ifstream stream(path, std::ios::binary);
     if (!stream)
@@ -1753,30 +1891,88 @@ json readJsonFile(const std::filesystem::path &path) {
 }
 
 void writeJsonFile(const std::filesystem::path &path, const json &value) {
-    // Write to a sibling temporary file and rename it into place. Readers then
-    // see either the previous complete file or the new complete file, never a
-    // truncated one while another process is saving.
-    auto temporary = path;
-    temporary += ".tmp";
-    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-    if (!stream)
-        throw ProjectError("project.save", "Unable to open file for writing: " + path.string());
-    stream << value.dump(2) << "\n";
-    stream.close();
-    if (!stream)
-        throw ProjectError("project.save", "Unable to write file: " + path.string());
-    std::error_code status;
-    std::filesystem::rename(temporary, path, status);
-    if (status) {
-        // Windows does not replace an existing target with std::filesystem::rename.
-        status.clear();
-        std::filesystem::remove(path, status);
-        status.clear();
-        std::filesystem::rename(temporary, path, status);
+    writeTextFileAtomically(path, value.dump(2) + "\n");
+}
+
+std::set<std::string> referencedArtworkNames(const json &document) {
+    std::set<std::string> result;
+    for (const auto &cell : arrayMember(document, "schematic_cells")) {
+        for (const auto &symbol : arrayMember(cell, "symbols")) {
+            const auto artwork = symbol.find("artwork");
+            if (artwork == symbol.end() || !artwork->is_string())
+                continue;
+            const auto svg = artwork->get<std::string>();
+            if (!svg.empty())
+                result.insert(artworkFileName(symbol.value("name", std::string{}), svg));
+        }
     }
-    if (status) {
-        std::filesystem::remove(temporary, status);
-        throw ProjectError("project.save", "Unable to replace file atomically: " + path.string());
+    return result;
+}
+
+void externalizeSchematicArtwork(json &envelope, const std::filesystem::path &root, std::set<std::string> &referenced) {
+    auto symbols = envelope.find("symbols");
+    if (symbols == envelope.end() || !symbols->is_array())
+        return;
+    const auto directory = root / "sch" / "artwork";
+    for (auto &symbol : *symbols) {
+        auto artwork = symbol.find("artwork");
+        if (artwork == symbol.end())
+            continue;
+        if (!artwork->is_string())
+            throw ProjectError("project.save", "Schematic symbol artwork must be an SVG string");
+        const auto svg = artwork->get<std::string>();
+        if (svg.empty()) {
+            symbol.erase(artwork);
+            continue;
+        }
+        const auto filename = artworkFileName(symbol.value("name", std::string{}), svg);
+        std::filesystem::create_directories(directory);
+        const auto path = directory / filename;
+        const auto existing = [&] {
+            std::ifstream stream(path, std::ios::binary);
+            if (!stream)
+                return false;
+            std::ostringstream content;
+            content << stream.rdbuf();
+            return !stream.bad() && content.str() == svg;
+        }();
+        if (!existing)
+            writeTextFileAtomically(path, svg);
+        referenced.insert(filename);
+        *artwork = "artwork/" + filename;
+    }
+}
+
+void resolveSchematicArtwork(json &cell, const std::filesystem::path &cellDirectory,
+                             const std::filesystem::path &root) {
+    auto symbols = cell.find("symbols");
+    if (symbols == cell.end() || !symbols->is_array())
+        return;
+    for (auto &symbol : *symbols) {
+        auto artwork = symbol.find("artwork");
+        if (artwork == symbol.end())
+            continue;
+        if (!artwork->is_string())
+            throw ProjectError("project.parse", "Schematic symbol artwork must be a file path");
+        const auto reference = artwork->get<std::string>();
+        if (reference.empty()) {
+            symbol.erase(artwork);
+            continue;
+        }
+        const auto relative = std::filesystem::path(reference).lexically_normal();
+        bool unsafe = relative.empty() || relative.is_absolute();
+        for (const auto &part : relative)
+            if (part == "..")
+                unsafe = true;
+        if (relative.extension() != ".svg")
+            unsafe = true;
+        if (unsafe)
+            throw ProjectError("project.artwork", "Invalid symbol artwork path: " + reference);
+        const auto path = (cellDirectory / relative).lexically_normal();
+        const auto withinRoot = path.lexically_relative(root);
+        if (withinRoot.empty() || withinRoot.is_absolute() || (!withinRoot.empty() && *withinRoot.begin() == ".."))
+            throw ProjectError("project.artwork", "Symbol artwork must stay inside the project: " + reference);
+        *artwork = readTextFile(path, "project.artwork", "Unable to read symbol artwork");
     }
 }
 
@@ -1821,8 +2017,9 @@ std::string generatedAgentsGuidance() {
     std::ostringstream output;
     output << "<!-- OpenVLSI generated guidance: begin -->\n"
            << "This directory is an OpenVLSI project.\n\n"
-           << "- `project.ovpro` contains project metadata.\n"
+           << "- `project.ovpro` contains project metadata and the sidecar inventory.\n"
            << "- `sch/*.ovsch` contains schematic cells.\n"
+           << "- `sch/artwork/*.svg` contains symbol artwork referenced by schematic cells.\n"
            << "- `lay/*.ovlay` contains layout cells and procedural layouts.\n"
            << "- `impl/*.ovimpl` contains RTL-to-GDS implementation runs.\n"
            << "- `sim/*.ovsim` contains simulations.\n"
@@ -1831,7 +2028,7 @@ std::string generatedAgentsGuidance() {
            << "Never write or edit the split project files (`sch/*.ovsch`, `lay/*.ovlay`, "
               "`impl/*.ovimpl`, `sim/*.ovsim`) by hand. Use the OpenVLSI MCP, CLI, or GUI tools. If a project fails to "
               "load, use `project_repair` or `project_open` with recovery instead of deleting files "
-              "with the shell.\n\n"
+              "with the shell. Symbol artwork in `sch/artwork/` is content-addressed and pruned on save.\n\n"
            << "At the start of a session, call `openvlsi_version` (or `openvlsi-cli --version`) and confirm "
               "that the features you need are present. If `project_repair`, `simulation_measure`, "
               "`simulation_analyses`, `simulation_experiments`, `simulation_measurements`, "
@@ -2047,13 +2244,13 @@ void Project::save(const std::filesystem::path &path) const {
                                "may have saved). Reload the project before saving, or open it again with recovery "
                                "if repair is needed.");
     }
-    const auto full = json::parse(serialize());
+    const auto full = projectDocument(*this);
     json projectJson = full;
-    const auto &schematicCells = full.at("schematic_cells");
-    const auto &layoutCells = full.at("layout_cells");
-    const auto &proceduralLayouts = full.at("procedural_layouts");
-    const auto &implementationRuns = full.at("implementation_runs");
-    const auto &simulations = full.at("simulations");
+    const auto schematicCells = full.value("schematic_cells", json::array());
+    const auto layoutCells = full.value("layout_cells", json::array());
+    const auto proceduralLayouts = full.value("procedural_layouts", json::array());
+    const auto implementationRuns = full.value("implementation_runs", json::array());
+    const auto simulations = full.value("simulations", json::array());
     projectJson.erase("schematic_cells");
     projectJson.erase("layout_cells");
     projectJson.erase("procedural_layouts");
@@ -2072,6 +2269,13 @@ void Project::save(const std::filesystem::path &path) const {
     ensureDirectory(root / "scripts");
     ensureDirectory(root / "build");
 
+    const auto envelopeFor = [](const char *format, const json &object) {
+        json envelope = {{"format", format}, {"schema_version", Project::schemaVersion}};
+        for (auto entry = object.begin(); entry != object.end(); ++entry)
+            envelope[entry.key()] = entry.value();
+        return envelope;
+    };
+
     struct PendingFile {
         std::filesystem::path path;
         json document;
@@ -2081,12 +2285,13 @@ void Project::save(const std::filesystem::path &path) const {
     std::set<std::string> layoutFiles;
     std::set<std::string> implementationFiles;
     std::set<std::string> simulationFiles;
+    std::set<std::string> referencedArtwork = referencedArtworkNames(full);
 
-    auto inventory = json::object();
-    const auto inventoryFor = [&](const char *kind) -> json & {
+    json inventory = json::object();
+    const auto addInventory = [&](const char *kind, const std::string &file, ObjectId id) {
         if (!inventory.contains(kind))
-            inventory[kind] = json::array();
-        return inventory[kind];
+            inventory[kind] = json::object();
+        inventory[kind][file] = id;
     };
 
     std::set<std::string> usedSchematics;
@@ -2095,9 +2300,10 @@ void Project::save(const std::filesystem::path &path) const {
         const auto cellName = cell.value("name", std::string{});
         const auto filename = uniqueStem(cellName, id, usedSchematics) + ".ovsch";
         schematicFiles.insert(filename);
-        inventoryFor("schematics").push_back(inventoryEntry(id, cellName, "sch/" + filename));
-        pending.push_back(
-            {schematicDir / filename, json{{"format", "openvlsi-schematic"}, {"schema_version", 1}, {"cell", cell}}});
+        addInventory("schematics", "sch/" + filename, id);
+        auto envelope = envelopeFor("openvlsi-schematic", cell);
+        externalizeSchematicArtwork(envelope, root, referencedArtwork);
+        pending.push_back({schematicDir / filename, std::move(envelope)});
     }
 
     std::set<std::string> usedLayouts;
@@ -2106,18 +2312,16 @@ void Project::save(const std::filesystem::path &path) const {
         const auto cellName = cell.value("name", std::string{});
         const auto filename = uniqueStem(cellName, id, usedLayouts) + ".ovlay";
         layoutFiles.insert(filename);
-        inventoryFor("layouts").push_back(inventoryEntry(id, cellName, "lay/" + filename));
-        pending.push_back(
-            {layoutDir / filename, json{{"format", "openvlsi-layout"}, {"schema_version", 2}, {"layout", cell}}});
+        addInventory("layouts", "lay/" + filename, id);
+        pending.push_back({layoutDir / filename, envelopeFor("openvlsi-layout", cell)});
     }
     for (const auto &layout : proceduralLayouts) {
         const auto id = layout.at("id").get<ObjectId>();
         const auto layoutName = layout.value("name", std::string{});
         const auto filename = uniqueStem(layoutName, id, usedLayouts) + ".ovlay";
         layoutFiles.insert(filename);
-        inventoryFor("procedural_layouts").push_back(inventoryEntry(id, layoutName, "lay/" + filename));
-        pending.push_back({layoutDir / filename,
-                           json{{"format", "openvlsi-layout"}, {"schema_version", 2}, {"procedural_layout", layout}}});
+        addInventory("procedural_layouts", "lay/" + filename, id);
+        pending.push_back({layoutDir / filename, envelopeFor("openvlsi-procedural-layout", layout)});
     }
 
     for (const auto &run : implementationRuns) {
@@ -2127,9 +2331,8 @@ void Project::save(const std::filesystem::path &path) const {
         summary.name = run.value("name", std::string{});
         const auto filename = implementationRunStem(summary) + ".ovimpl";
         implementationFiles.insert(filename);
-        inventoryFor("implementation_runs").push_back(inventoryEntry(id, summary.name, "impl/" + filename));
-        pending.push_back({implementationDir / filename,
-                           json{{"format", "openvlsi-implementation"}, {"schema_version", 1}, {"run", run}}});
+        addInventory("implementation_runs", "impl/" + filename, id);
+        pending.push_back({implementationDir / filename, envelopeFor("openvlsi-implementation", run)});
     }
 
     std::set<std::string> usedSimulations;
@@ -2138,12 +2341,11 @@ void Project::save(const std::filesystem::path &path) const {
         const auto simulationName = simulation.value("name", std::string{});
         const auto filename = uniqueStem(simulationName, id, usedSimulations) + ".ovsim";
         simulationFiles.insert(filename);
-        inventoryFor("simulation_entries").push_back(inventoryEntry(id, simulationName, "sim/" + filename));
-        pending.push_back({simulationDir / filename,
-                           json{{"format", "openvlsi-simulation"}, {"schema_version", 1}, {"simulation", simulation}}});
+        addInventory("simulations", "sim/" + filename, id);
+        pending.push_back({simulationDir / filename, envelopeFor("openvlsi-simulation", simulation)});
     }
 
-    projectJson["inventory"] = {{"schema_version", 1}, {"entries", std::move(inventory)}};
+    projectJson["inventory"] = std::move(inventory);
     ensureGitignore(root);
     ensureAgentsFile(root, name);
 
@@ -2157,6 +2359,7 @@ void Project::save(const std::filesystem::path &path) const {
     pruneDirectory(layoutDir, ".ovlay", layoutFiles);
     pruneDirectory(implementationDir, ".ovimpl", implementationFiles);
     pruneDirectory(simulationDir, ".ovsim", simulationFiles);
+    pruneDirectory(root / "sch" / "artwork", ".svg", referencedArtwork);
     sourceRoot_ = root;
     sourceRevision_ = projectRevision(root);
     spdlog::info("Saved project {}", (root / "project.ovpro").string());
@@ -2198,15 +2401,7 @@ std::filesystem::path Project::saveCellFile(ObjectId id) const {
     // rename or move from leaving a stale duplicate in the project directory.
     const auto matches = [&](const std::filesystem::path &path) {
         try {
-            const auto document = readJsonFile(path);
-            const json *object = nullptr;
-            if (document.contains("cell"))
-                object = &document.at("cell");
-            else if (document.contains("layout"))
-                object = &document.at("layout");
-            else if (document.contains("procedural_layout"))
-                object = &document.at("procedural_layout");
-            return object && object->value("id", ObjectId{0}) == id;
+            return readJsonFile(path).value("id", ObjectId{0}) == id;
         } catch (...) {
             return false;
         }
@@ -2258,57 +2453,61 @@ std::filesystem::path Project::saveCellFile(ObjectId id) const {
     if (path.empty())
         throw ProjectError("project.save", "Unable to resolve the project file for cell " + std::to_string(id));
 
-    const auto full = json::parse(serialize());
-    json envelope;
+    const auto full = projectDocument(*this);
+    std::optional<json> cell;
+    const auto findCell = [&](const char *key) {
+        const auto entries = full.find(key);
+        if (entries == full.end() || !entries->is_array())
+            return;
+        for (const auto &entry : *entries) {
+            if (entry.value("id", ObjectId{0}) == id) {
+                cell = entry;
+                return;
+            }
+        }
+    };
+    const char *format = nullptr;
     if (schematic) {
-        for (const auto &cell : full.at("schematic_cells")) {
-            if (cell.value("id", ObjectId{0}) != id)
-                continue;
-            envelope = json{{"format", "openvlsi-schematic"}, {"schema_version", 1}, {"cell", cell}};
-            break;
-        }
+        format = "openvlsi-schematic";
+        findCell("schematic_cells");
     } else if (layout) {
-        for (const auto &cell : full.at("layout_cells")) {
-            if (cell.value("id", ObjectId{0}) != id)
-                continue;
-            envelope = json{{"format", "openvlsi-layout"}, {"schema_version", 2}, {"layout", cell}};
-            break;
-        }
+        format = "openvlsi-layout";
+        findCell("layout_cells");
     } else {
-        for (const auto &cell : full.at("procedural_layouts")) {
-            if (cell.value("id", ObjectId{0}) != id)
-                continue;
-            envelope = json{{"format", "openvlsi-layout"}, {"schema_version", 2}, {"procedural_layout", cell}};
-            break;
-        }
+        format = "openvlsi-procedural-layout";
+        findCell("procedural_layouts");
     }
-    if (envelope.is_null())
+    if (!cell)
         throw ProjectError("project.save", "Unable to serialize project cell " + std::to_string(id));
 
+    json envelope = {{"format", format}, {"schema_version", Project::schemaVersion}};
+    for (auto entry = cell->begin(); entry != cell->end(); ++entry)
+        envelope[entry.key()] = entry.value();
+    std::set<std::string> referencedArtwork = referencedArtworkNames(full);
+    if (schematic)
+        externalizeSchematicArtwork(envelope, root, referencedArtwork);
     writeJsonFile(path, envelope);
+
     // Single-cell saves must also publish the sidecar in the project
     // inventory; otherwise the next load would treat it as a stale file.
     const char *kind = schematic ? "schematics" : (layout ? "layouts" : "procedural_layouts");
-    const auto cellName =
-        schematic ? schematicCells.at(id).name : (layout ? layoutCells.at(id).name : proceduralLayouts.at(id).name);
     const auto relative = path.lexically_relative(root).generic_string();
     auto metadata = readJsonFile(root / "project.ovpro");
-    // Legacy projects have no inventory. Leave them in legacy mode until the
-    // next full save; a partial inventory would hide all other cell files.
     if (metadata.contains("inventory") && metadata.at("inventory").is_object()) {
         auto &inventory = metadata["inventory"];
-        if (!inventory.contains("entries") || !inventory.at("entries").is_object())
-            inventory["entries"] = json::object();
-        auto &entries = inventory["entries"];
-        if (!entries.contains(kind) || !entries.at(kind).is_array())
-            entries[kind] = json::array();
-        auto &cells = entries[kind];
-        cells.erase(std::remove_if(cells.begin(), cells.end(),
-                                   [&](const auto &entry) { return entry.value("id", ObjectId{0}) == id; }),
-                    cells.end());
-        cells.push_back(inventoryEntry(id, cellName, relative));
+        if (!inventory.contains(kind) || !inventory.at(kind).is_object())
+            inventory[kind] = json::object();
+        auto &cells = inventory[kind];
+        for (auto entry = cells.begin(); entry != cells.end();) {
+            if (entry.value().is_number_integer() && entry.value().get<ObjectId>() == id)
+                entry = cells.erase(entry);
+            else
+                ++entry;
+        }
+        cells[relative] = id;
         writeJsonFile(root / "project.ovpro", metadata);
     }
+    pruneDirectory(root / "sch" / "artwork", ".svg", referencedArtwork);
     sourceRoot_ = root;
     sourceRevision_ = projectRevision(root);
     return path;
@@ -2330,42 +2529,41 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
     if (full.value("format", std::string{}) != "openvlsi-project")
         throw ProjectError("project.format", "Invalid project metadata '" + metadataPath.string() +
                                                  "': expected format 'openvlsi-project'" + recoveryHint());
+    if (full.value("schema_version", 0) != Project::schemaVersion)
+        throw ProjectError("project.schema",
+                           "Unsupported project schema version in '" + metadataPath.string() + "'" + recoveryHint());
     full["schematic_cells"] = json::array();
     full["layout_cells"] = json::array();
     full["procedural_layouts"] = json::array();
     full["implementation_runs"] = json::array();
     full["simulations"] = json::array();
 
-    // Inventory-aware projects know exactly which sidecars they own. Legacy
-    // projects without an inventory keep loading every file in the expected
-    // directories, preserving the old behavior during migration.
+    // Inventory-aware projects know exactly which sidecars they own. A project
+    // without an inventory falls back to scanning the expected directories.
     struct InventoryEntry {
         ObjectId id = 0;
-        std::string name;
         std::filesystem::path file;
     };
     std::map<std::string, std::vector<InventoryEntry>> inventory;
     bool hasInventory = false;
     if (full.contains("inventory") && full.at("inventory").is_object()) {
-        const auto &envelope = full.at("inventory");
-        if (envelope.contains("entries") && envelope.at("entries").is_object()) {
-            hasInventory = true;
-            for (auto kind = envelope.at("entries").begin(); kind != envelope.at("entries").end(); ++kind) {
-                if (!kind.value().is_array())
-                    continue;
-                for (const auto &entry : kind.value()) {
-                    if (!entry.is_object() || !entry.contains("id"))
-                        continue;
-                    InventoryEntry parsed;
-                    parsed.id = entry.at("id").get<ObjectId>();
-                    parsed.name = entry.value("name", std::string{});
-                    parsed.file = entry.value("file", std::string{});
-                    if (parsed.file.empty() || parsed.file.is_absolute() ||
-                        parsed.file.lexically_normal().string().starts_with(".."))
-                        throw ProjectError("project.inventory", "Project inventory contains an invalid sidecar path: " +
-                                                                    parsed.file.string() + recoveryHint());
-                    inventory[kind.key()].push_back(std::move(parsed));
-                }
+        hasInventory = true;
+        for (auto kind = full.at("inventory").begin(); kind != full.at("inventory").end(); ++kind) {
+            if (!kind.value().is_object())
+                throw ProjectError("project.inventory",
+                                   "Project inventory section '" + kind.key() + "' must be a mapping" + recoveryHint());
+            for (auto entry = kind.value().begin(); entry != kind.value().end(); ++entry) {
+                InventoryEntry parsed;
+                parsed.file = entry.key();
+                if (!entry.value().is_number_integer())
+                    throw ProjectError("project.inventory", "Project inventory entry '" + entry.key() +
+                                                                "' must map to an object id" + recoveryHint());
+                parsed.id = entry.value().get<ObjectId>();
+                if (parsed.file.empty() || parsed.file.is_absolute() ||
+                    parsed.file.lexically_normal().string().starts_with(".."))
+                    throw ProjectError("project.inventory", "Project inventory contains an invalid sidecar path: " +
+                                                                parsed.file.string() + recoveryHint());
+                inventory[kind.key()].push_back(std::move(parsed));
             }
         }
     }
@@ -2419,7 +2617,7 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
         std::sort(files.begin(), files.end());
         for (const auto &file : files) {
             try {
-                consume(readJsonFile(file));
+                consume(readJsonFile(file), file);
             } catch (const std::exception &error) {
                 const auto relative = file.lexically_relative(root).string();
                 const auto message = "Invalid project file '" + relative + "': " + error.what();
@@ -2458,7 +2656,7 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
     const auto implementationExpected =
         hasInventory ? std::optional<std::set<std::string>>(expectedFiles("implementation_runs")) : std::nullopt;
     const auto simulationExpected =
-        hasInventory ? std::optional<std::set<std::string>>(expectedFiles("simulation_entries")) : std::nullopt;
+        hasInventory ? std::optional<std::set<std::string>>(expectedFiles("simulations")) : std::nullopt;
 
     // Layout cells and procedural layouts share lay/ but have separate
     // inventory sections, so merge their expected files for the directory read.
@@ -2469,44 +2667,59 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
         layoutDirectoryExpected->insert(proceduralExpected->begin(), proceduralExpected->end());
     }
 
-    readDirectory(
-        root / "sch", ".ovsch", schematicExpected ? &*schematicExpected : nullptr, [&](const json &document) {
-            if (document.value("format", std::string{}) != "openvlsi-schematic" || !document.contains("cell"))
-                throw ProjectError("project.format",
-                                   "Invalid schematic file: expected an 'openvlsi-schematic' envelope with a 'cell' object");
-            full["schematic_cells"].push_back(document.at("cell"));
-        });
-    readDirectory(root / "lay", ".ovlay", layoutDirectoryExpected ? &*layoutDirectoryExpected : nullptr,
-                  [&](const json &document) {
-                      if (document.value("format", std::string{}) != "openvlsi-layout")
-                          throw ProjectError("project.format", "Invalid layout file: expected format 'openvlsi-layout'");
-                      if (document.value("schema_version", 0) != 2)
-                          throw ProjectError("project.schema", "Unsupported layout schema version");
-                      if (document.contains("layout"))
-                          full["layout_cells"].push_back(document.at("layout"));
-                      else if (document.contains("procedural_layout"))
-                          full["procedural_layouts"].push_back(document.at("procedural_layout"));
-                      else
+    readDirectory(root / "sch", ".ovsch", schematicExpected ? &*schematicExpected : nullptr,
+                  [&](const json &document, const std::filesystem::path &file) {
+                      if (document.value("format", std::string{}) != "openvlsi-schematic")
                           throw ProjectError("project.format",
-                                             "Invalid layout file: expected a 'layout' or 'procedural_layout' object");
+                                             "Invalid schematic file: expected format 'openvlsi-schematic'");
+                      if (document.value("schema_version", 0) != Project::schemaVersion)
+                          throw ProjectError("project.schema", "Unsupported schematic schema version");
+                      auto cell = document;
+                      cell.erase("format");
+                      cell.erase("schema_version");
+                      resolveSchematicArtwork(cell, file.parent_path(), root);
+                      full["schematic_cells"].push_back(std::move(cell));
+                  });
+    readDirectory(root / "lay", ".ovlay", layoutDirectoryExpected ? &*layoutDirectoryExpected : nullptr,
+                  [&](const json &document, const std::filesystem::path &) {
+                      if (document.value("schema_version", 0) != Project::schemaVersion)
+                          throw ProjectError("project.schema", "Unsupported layout schema version");
+                      auto format = document.value("format", std::string{});
+                      auto cell = document;
+                      cell.erase("format");
+                      cell.erase("schema_version");
+                      if (format == "openvlsi-layout")
+                          full["layout_cells"].push_back(std::move(cell));
+                      else if (format == "openvlsi-procedural-layout")
+                          full["procedural_layouts"].push_back(std::move(cell));
+                      else
+                          throw ProjectError("project.format", "Invalid layout file: expected 'openvlsi-layout' or "
+                                                               "'openvlsi-procedural-layout'");
                   });
     readDirectory(root / "impl", ".ovimpl", implementationExpected ? &*implementationExpected : nullptr,
-                  [&](const json &document) {
-                      if (document.value("format", std::string{}) != "openvlsi-implementation" ||
-                          document.value("schema_version", 0) != 1 || !document.contains("run"))
+                  [&](const json &document, const std::filesystem::path &) {
+                      if (document.value("format", std::string{}) != "openvlsi-implementation")
                           throw ProjectError("project.format",
-                                             "Invalid implementation file: expected an 'openvlsi-implementation' "
-                                             "envelope with a 'run' object");
-                      full["implementation_runs"].push_back(document.at("run"));
+                                             "Invalid implementation file: expected format 'openvlsi-implementation'");
+                      if (document.value("schema_version", 0) != Project::schemaVersion)
+                          throw ProjectError("project.schema", "Unsupported implementation schema version");
+                      auto run = document;
+                      run.erase("format");
+                      run.erase("schema_version");
+                      full["implementation_runs"].push_back(std::move(run));
                   });
-    readDirectory(
-        root / "sim", ".ovsim", simulationExpected ? &*simulationExpected : nullptr, [&](const json &document) {
-            if (document.value("format", std::string{}) != "openvlsi-simulation" || !document.contains("simulation"))
-                throw ProjectError("project.format",
-                                   "Invalid simulation file: expected an 'openvlsi-simulation' envelope with a "
-                                   "'simulation' object");
-            full["simulations"].push_back(document.at("simulation"));
-        });
+    readDirectory(root / "sim", ".ovsim", simulationExpected ? &*simulationExpected : nullptr,
+                  [&](const json &document, const std::filesystem::path &) {
+                      if (document.value("format", std::string{}) != "openvlsi-simulation")
+                          throw ProjectError("project.format",
+                                             "Invalid simulation file: expected format 'openvlsi-simulation'");
+                      if (document.value("schema_version", 0) != Project::schemaVersion)
+                          throw ProjectError("project.schema", "Unsupported simulation schema version");
+                      auto simulation = document;
+                      simulation.erase("format");
+                      simulation.erase("schema_version");
+                      full["simulations"].push_back(std::move(simulation));
+                  });
 
     // An inventory that names an id which was not loaded indicates a corrupt
     // or misnamed sidecar. Without this check the project would silently lose
@@ -2534,9 +2747,9 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
     verifyInventory("layouts", full.at("layout_cells"));
     verifyInventory("procedural_layouts", full.at("procedural_layouts"));
     verifyInventory("implementation_runs", full.at("implementation_runs"));
-    verifyInventory("simulation_entries", full.at("simulations"));
+    verifyInventory("simulations", full.at("simulations"));
 
-    auto project = deserialize(full.dump());
+    auto project = projectFromJson(full);
     project.sourceRoot_ = root;
     project.sourceRevision_ = projectRevision(root);
     return project;

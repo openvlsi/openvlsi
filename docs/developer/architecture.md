@@ -1468,16 +1468,18 @@ However, the serialized representation should remain an OpenVLSI-defined format 
 
 ## 33. Project Files
 
-An OpenVLSI project is a directory with one JSON project file and per-document JSON
-files:
+An OpenVLSI project is a directory with one JSON project file and per-document
+JSON sidecars:
 
 ```text
 project/
-├── project.ovpro       # project metadata only
+├── project.ovpro       # project metadata and sidecar inventory
 ├── sch/
-│   └── <cell>.ovsch    # one schematic cell per file
+│   ├── <cell>.ovsch    # one schematic cell per file
+│   └── artwork/
+│       └── <name>-<hash>.svg  # symbol artwork referenced by schematics
 ├── lay/
-│   └── <cell>.ovlay    # one layout cell or procedural layout per file
+│   └── <cell>.ovlay    # one layout or procedural layout per file
 ├── impl/
 │   └── <run>.ovimpl    # one RTL-to-GDS implementation run per file
 ├── sim/
@@ -1489,14 +1491,47 @@ project/
 └── AGENTS.md
 ```
 
+Every project document uses the same `format` and `schema_version` stamps:
+
+```json
+{
+  "format": "openvlsi-schematic",
+  "schema_version": 3,
+  "id": 12,
+  "name": "amplifier",
+  "pdk": "ihp-sg13g2",
+  "symbols": [
+    {
+      "id": 13,
+      "name": "resistor",
+      "artwork": "artwork/resistor-d47c917f131192f3.svg",
+      "pins": [
+        { "id": 14, "name": "1", "x": -16, "y": 0, "direction": "left" }
+      ]
+    }
+  ]
+}
+```
+
 The `.ovpro` file contains identity, name, units, grid, package
 dependencies, layer metadata, project-level simulation script associations, and
-an inventory of the sidecar files that belong to the project. It does not
-contain the sidecar objects themselves. The inventory lets `Project::load`
-detect a missing cell file instead of silently opening a smaller project, and
-detect or quarantine stale files left by an interrupted save. Simulation
-scripts are project source files; generated simulation and implementation
-artifacts go under `build/` and are ignored by Git.
+an inventory of the sidecar files that belong to the project. The inventory is
+a mapping from relative path to object id:
+
+```json
+"inventory": {
+  "schematics": { "sch/amplifier.ovsch": 12 },
+  "layouts": { "lay/amplifier.ovlay": 20 }
+}
+```
+
+The inventory lets `Project::load` detect a missing cell file instead of
+silently opening a smaller project, and detect or quarantine stale files left by
+an interrupted save. Empty collections and default-valued fields are omitted
+from the files. Schematic symbol artwork is written to `sch/artwork/` and
+referenced by path, so `.ovsch` files stay small and the same SVG is stored once.
+Simulation scripts are project source files; generated simulation and
+implementation artifacts go under `build/` and are ignored by Git.
 
 A lockfile should eventually record exact package/PDK versions used by the project.
 

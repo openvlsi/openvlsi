@@ -616,19 +616,20 @@ ImplementationRun implementationRunFromJson(const json &document) {
 }
 
 std::string serializeImplementationRun(const ImplementationRun &run) {
-    return json{{"format", kImplementationFormat}, {"schema_version", 1}, {"run", implementationRunJson(run)}}.dump(2) +
-           "\n";
+    const auto body = implementationRunJson(run);
+    json document = {{"format", kImplementationFormat}, {"schema_version", Project::schemaVersion}};
+    for (auto entry = body.begin(); entry != body.end(); ++entry)
+        document[entry.key()] = entry.value();
+    return document.dump(2) + "\n";
 }
 
 ImplementationRun deserializeImplementationRun(const std::string &text) {
     const auto document = json::parse(text);
     if (document.value("format", std::string{}) != kImplementationFormat)
         throw ProjectError("implementation.format", "Invalid implementation file format");
-    if (document.value("schema_version", 0) != 1)
+    if (document.value("schema_version", 0) != Project::schemaVersion)
         throw ProjectError("implementation.schema", "Unsupported implementation schema version");
-    if (!document.contains("run"))
-        throw ProjectError("implementation.format", "Implementation file has no run object");
-    return implementationRunFromJson(document.at("run"));
+    return implementationRunFromJson(document);
 }
 
 std::string implementationRunStem(const ImplementationRun &run) {

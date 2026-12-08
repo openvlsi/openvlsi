@@ -48,9 +48,10 @@ procedural layout. Use **Ctrl+K** to open the command palette.
 Opening a project validates its schema, package dependencies, and PDK
 availability. Missing packages are reported before the project opens.
 
-Project files are plain JSON sidecars with stable IDs. The GUI, CLI, Python API,
-and MCP server all read and write the same files; there is no import or sync
-step between them.
+Project files are readable JSON sidecars with stable IDs. Symbol artwork lives
+beside the schematics in `sch/artwork/` and is referenced by path. The GUI, CLI,
+Python API, and MCP server all read and write the same files; there is no import
+or sync step between them.
 
 ## Jobs, messages, and reports
 

@@ -1239,8 +1239,10 @@ TEST_CASE("projects save as split directory files") {
     const std::string projectJson((std::istreambuf_iterator<char>(projectStream)), {});
     CHECK(projectJson.find("schematic_cells") == std::string::npos);
     CHECK(projectJson.find("layout_cells") == std::string::npos);
-    CHECK(projectJson.find("simulations") == std::string::npos);
+    CHECK(projectJson.find("\"simulations\": [") == std::string::npos);
     CHECK(projectJson.find("\"simulation_scripts\"") != std::string::npos);
+    CHECK(projectJson.find("\"inventory\"") != std::string::npos);
+    CHECK(projectJson.find("\"format\": \"openvlsi-project\"") != std::string::npos);
     std::ifstream simulationFile(root / "sim" / "tran1.ovsim");
     const std::string simulationJson((std::istreambuf_iterator<char>(simulationFile)), {});
     CHECK(simulationJson.find("reports") == std::string::npos);
@@ -1287,7 +1289,7 @@ TEST_CASE("single-cell saves do not overwrite renamed files") {
     CHECK(replacementPath != oldPath);
     CHECK(std::filesystem::is_regular_file(replacementPath));
     CHECK(read(oldPath).find("renamed") != std::string::npos);
-    CHECK(read(replacementPath).find("\"alpha\"") != std::string::npos);
+    CHECK(read(replacementPath).find("\"name\": \"alpha\"") != std::string::npos);
     std::filesystem::remove_all(root);
 }
 
@@ -1330,7 +1332,7 @@ TEST_CASE("project saves one cell file at a time") {
     project.proceduralLayouts.at(procedural).script = "layout.rectangle(0, 0, 10, 10)\n";
     const auto savedProcedural = project.saveCellFile(procedural);
     CHECK(std::filesystem::is_regular_file(savedProcedural));
-    CHECK(read(savedProcedural).find("procedural_layout") != std::string::npos);
+    CHECK(read(savedProcedural).find("openvlsi-procedural-layout") != std::string::npos);
     CHECK(read(otherPath) == otherBefore);
 
     const auto singleCellLoaded = openvlsi::Project::load(root);
@@ -2414,10 +2416,10 @@ TEST_CASE("layout ports and nets round-trip with required metadata") {
 
     const auto serialized = project.serialize();
     auto oldSchema = serialized;
-    const auto version = oldSchema.find("\"schema_version\": 2");
+    const auto version = oldSchema.find("\"schema_version\": 3");
     CHECK(version != std::string::npos);
     if (version != std::string::npos)
-        oldSchema.replace(version, std::string("\"schema_version\": 2").size(), "\"schema_version\": 1");
+        oldSchema.replace(version, std::string("\"schema_version\": 3").size(), "\"schema_version\": 2");
     CHECK_THROWS_AS(openvlsi::Project::deserialize(oldSchema), openvlsi::ProjectError);
     const auto roundTrip = openvlsi::Project::deserialize(serialized);
     const auto &roundTripPort = roundTrip.layoutCells.at(layout).ports.at(port);
@@ -4706,6 +4708,59 @@ TEST_CASE("netlist length conversion honours the PDK geometry scale") {
     REQUIRE(value.has_value());
     CHECK(*value > 0.499999);
     CHECK(*value < 0.500001);
+}
+
+TEST_CASE("symbol artwork is stored outside schematic files") {
+    const auto root = std::filesystem::temp_directory_path() / "openvlsi-external-artwork-test";
+    std::filesystem::remove_all(root);
+
+    openvlsi::Project project;
+    project.identity = "external-artwork";
+    project.name = "external-artwork";
+    const auto cell = openvlsi::createSchematicCell(project, "amp", "example.pdk");
+    const std::string artwork =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"10\"><path d=\"M0 0L20 10\"/></svg>";
+    const auto symbol = openvlsi::addSymbol(project, cell, "amp block", artwork);
+    project.save(root);
+
+    const auto schematicPath = root / "sch" / "amp.ovsch";
+    std::ifstream input(schematicPath);
+    const std::string schematicText((std::istreambuf_iterator<char>(input)), {});
+    CHECK(schematicText.find("\"format\": \"openvlsi-schematic\"") != std::string::npos);
+    CHECK(schematicText.find("<svg") == std::string::npos);
+    CHECK(schematicText.find("\"artwork\": \"artwork/") != std::string::npos);
+
+    const auto parseDocument = [](const std::filesystem::path &path) {
+        std::ifstream stream(path);
+        nlohmann::json document;
+        stream >> document;
+        return document;
+    };
+    const auto document = parseDocument(schematicPath);
+    REQUIRE(document.at("symbols").is_array());
+    REQUIRE(document.at("symbols").size() == 1);
+    const auto reference = document.at("symbols").at(0).at("artwork").get<std::string>();
+    const auto artworkPath = (root / "sch" / reference).lexically_normal();
+    CHECK(std::filesystem::is_regular_file(artworkPath));
+    CHECK(parseDocument(root / "project.ovpro").at("schema_version").get<int>() == openvlsi::Project::schemaVersion);
+
+    const auto loaded = openvlsi::Project::load(root);
+    CHECK(loaded.schematicCells.at(cell).symbols.at(symbol).artwork == artwork);
+
+    const std::string replacement =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"10\"><path d=\"M0 10L20 0\"/></svg>";
+    project.schematicCells.at(cell).symbols.at(symbol).artwork = replacement;
+    CHECK(project.saveCellFile(cell) == schematicPath);
+    CHECK(!std::filesystem::exists(artworkPath));
+    const auto updated = parseDocument(schematicPath);
+    const auto updatedReference = updated.at("symbols").at(0).at("artwork").get<std::string>();
+    const auto updatedPath = (root / "sch" / updatedReference).lexically_normal();
+    CHECK(std::filesystem::is_regular_file(updatedPath));
+    std::ifstream updatedStream(updatedPath);
+    const std::string updatedArtwork((std::istreambuf_iterator<char>(updatedStream)), {});
+    CHECK(updatedArtwork == replacement);
+
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("project root resolves bare file names to the current directory") {

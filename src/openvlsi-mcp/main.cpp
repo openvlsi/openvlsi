@@ -6324,7 +6324,7 @@ class OpenVLSIMcpServer {
                              "JSON summary of the open project; optional ?offset=&limit= page each collection",
                              "application/json", std::nullopt, std::nullopt});
         resources.push_back({"openvlsi://project/json", "Project JSON", std::nullopt,
-                             "Canonical serialized project file; optional ?offset=&limit= returns a byte-range "
+                             "Canonical serialized project JSON; optional ?offset=&limit= returns a byte-range "
                              "chunk with total_bytes and next_offset",
                              "application/json", std::nullopt, std::nullopt});
         resources.push_back({"openvlsi://project/validation", "Project validation", std::nullopt,

@@ -663,7 +663,9 @@ struct ProjectLoadReport {
 
 class Project {
   public:
-    static constexpr int schemaVersion = 2;
+    // Version 3 uses flat sidecar documents, a path-keyed inventory, external
+    // symbol artwork, and omitted default-valued fields.
+    static constexpr int schemaVersion = 3;
 
     std::string identity;
     std::string name;
@@ -690,6 +692,8 @@ class Project {
     Coordinate snap(Coordinate value) const;
     std::vector<Diagnostic> validate() const;
     bool trustsPackage(const std::string &package) const;
+    // Serializes the complete project as a JSON document. Saving splits that
+    // document into the project file and per-document sidecars.
     std::string serialize() const;
     static Project deserialize(const std::string &text);
     // Saves/loads an OpenVLSI project directory. `path` may be the project root or

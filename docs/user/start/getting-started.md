@@ -51,6 +51,7 @@ See {doc}`/user/start/workspace` for the panels and document tabs.
 ```text
 project.ovpro
 sch/        schematic cells (*.ovsch, text SPICE, SystemVerilog)
+sch/artwork/ symbol artwork referenced by schematic cells
 lay/        layout cells (*.ovlay) and procedural layouts
 impl/       implementation runs (*.ovimpl)
 sim/        simulations (*.ovsim)

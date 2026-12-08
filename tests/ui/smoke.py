@@ -36,22 +36,19 @@ def write_project(root: Path):
         "datatype": 0,
         "color": "#ff002b",
         "pattern": -1,
-        "visible": True,
-        "layout": 0,
-        "pdk": "generic",
-        "minimum_width": 0,
     }
     project = {
         "format": "openvlsi-project",
-        "schema_version": 2,
+        "schema_version": 3,
         "identity": "ui-smoke",
         "name": "ui-smoke",
         "grid": 5,
         "units": {"nanometers_per_unit": 1, "denominator": 1},
-        "package_dependencies": [],
-        "trusted_packages": [],
         "layers": [layer],
-        "simulation_scripts": [],
+        "inventory": {
+            "schematics": {"sch/TestSch.ovsch": 1},
+            "layouts": {"lay/Test.ovlay": 1},
+        },
     }
     shapes = []
     for index in range(6):
@@ -66,69 +63,46 @@ def write_project(root: Path):
         {
             "id": 1,
             "name": "IN",
+            "layer": 1,
             "rectangle": {"x": -500, "y": 200, "width": 600, "height": 200},
             "direction": "input",
             "side": "left",
-            "net": None,
             "label": "IN",
-            "visible": True,
-            "locked": False,
-            "source_instance": 0,
-            "source_port": 0,
-            "layer": 1,
         },
         {
             "id": 2,
             "name": "OUT",
+            "layer": 1,
             "rectangle": {"x": 6500, "y": 200, "width": 600, "height": 200},
             "direction": "output",
             "side": "right",
-            "net": None,
             "label": "OUT",
-            "visible": True,
-            "locked": False,
-            "source_instance": 0,
-            "source_port": 0,
-            "layer": 1,
         },
     ]
     layout = {
         "format": "openvlsi-layout",
-        "schema_version": 2,
-        "layout": {
-            "id": 1,
-            "name": "Test",
-            "pdk": "generic",
-            "shapes": shapes,
-            "ports": ports,
-            "instances": [],
-            "planned_devices": [],
-            "planned_connections": [],
-            "nets": [],
-        },
+        "schema_version": 3,
+        "id": 1,
+        "name": "Test",
+        "pdk": "generic",
+        "shapes": shapes,
+        "ports": ports,
     }
     schematic = {
         "format": "openvlsi-schematic",
-        "schema_version": 1,
-        "cell": {
-            "id": 1,
-            "name": "TestSch",
-            "pdk": "generic",
-            "parameters": [],
-            "symbols": [],
-            "instances": [],
-            "nets": [],
-            "comments": [],
-        },
+        "schema_version": 3,
+        "id": 1,
+        "name": "TestSch",
+        "pdk": "generic",
     }
     (root / "sch").mkdir(parents=True, exist_ok=True)
     (root / "lay").mkdir(parents=True, exist_ok=True)
-    (root / "project.ovpro").write_text(json.dumps(project, indent=2), encoding="utf-8")
+    (root / "project.ovpro").write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8")
     (root / "sch" / "TestSch.ovsch").write_text(
-        json.dumps(schematic, indent=2), encoding="utf-8"
+        json.dumps(schematic, indent=2) + "\n", encoding="utf-8"
     )
     (root / "lay" / "Test.ovlay").write_text(
-        json.dumps(layout, indent=2), encoding="utf-8"
+        json.dumps(layout, indent=2) + "\n", encoding="utf-8"
     )
     return root / "project.ovpro"
 

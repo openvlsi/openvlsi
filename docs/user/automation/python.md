@@ -94,10 +94,10 @@ mutations, so they participate in undo and serialization. `LayoutDeviceBinding`
 reports the layout object, its kind (`planned_device` or `instance`), the
 resolved schematic cell and instance names, and `stale`/`duplicate` status.
 
-`Project.save()` and `Project.load()` use the split project-directory
-format. The root contains `project.ovpro`, `sch/*.ovsch`,
-`lay/*.ovlay`, `sim/*.ovsim`, `scripts/`, `build/`, `.gitignore`, and
-`AGENTS.md`.
+`Project.save()` and `Project.load()` use the split JSON project-directory
+format. The root contains `project.ovpro`, `sch/*.ovsch`, `sch/artwork/*.svg`,
+`lay/*.ovlay`, `impl/*.ovimpl`, `sim/*.ovsim`, `scripts/`, `build/`,
+`.gitignore`, and `AGENTS.md`.
 
 ## Layout versus schematic
 
