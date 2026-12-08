@@ -371,6 +371,13 @@ end
 -- target C headers. Add the sysroot include after the built-in dirs so
 -- <cstdlib>'s #include_next <stdlib.h> still finds it.
 local toolchain_cxxflags = {}
+-- Qt 6.8's qyieldcpu.h calls __yield() on Apple Silicon without including
+-- <arm_acle.h>. Xcode 26 diagnoses the implicit declaration as an error, so
+-- force the header in before any Qt header is parsed.
+if is_macos and is_arch("arm64") then
+    table.insert(toolchain_cxxflags, "-include")
+    table.insert(toolchain_cxxflags, "arm_acle.h")
+end
 local mingw_sysroot = os.getenv("OPENVLSI_MINGW_SYSROOT")
 if is_windows and mingw_sysroot and mingw_sysroot ~= "" then
     -- MSYS2 installs the C headers directly under <prefix>/include; older
