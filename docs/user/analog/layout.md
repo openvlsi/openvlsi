@@ -4,14 +4,16 @@ The **Layout** tab edits physical cells: layers, shapes, ports, planned devices,
 and PDK device instances. A layout cell can be drawn from scratch or generated
 from a schematic.
 
-```{figure} /_static/tutorials/layout-workspace.png
-:alt: Layout workspace with layers and properties
-:width: 100%
-:align: center
-
-The Layout workspace: Hierarchy and Devices on the left, canvas in the center,
-Properties and Layers on the right.
-```
+<figure>
+<video class="openvlsi-video" width="1280" height="800" autoplay loop muted playsinline controls
+       poster="../../_static/tutorials/layout-workspace.png"
+       aria-label="Layout editor navigation and selection">
+  <source src="../../_static/tutorials/layout-demo.mp4" type="video/mp4">
+  Your browser does not support the video tag; <a href="../../_static/tutorials/layout-demo.mp4">download the clip</a>.
+</video>
+<figcaption>The Layout workspace: zoom from the full cell to the planned devices,
+select a resistor, pan to the capacitor, and return to the full view.</figcaption>
+</figure>
 
 ## Create a layout
 

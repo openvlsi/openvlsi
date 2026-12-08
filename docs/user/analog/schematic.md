@@ -4,14 +4,16 @@ The **A/MS Schematic** tab is the analog schematic editor. Schematics are stored
 as cells in the project and can be simulated, wrapped into symbols, or turned
 into a planned layout.
 
-```{figure} /_static/tutorials/first-schematic.png
-:alt: RC low-pass schematic in the editor
-:width: 100%
-:align: center
-
-A drawn schematic. Drag from pin to pin to connect; select a symbol to edit its
-value in Properties.
-```
+<figure>
+<video class="openvlsi-video" width="1280" height="800" autoplay loop muted playsinline controls
+       poster="../../_static/tutorials/first-schematic.png"
+       aria-label="Schematic editor navigation and selection">
+  <source src="../../_static/tutorials/schematic-demo.mp4" type="video/mp4">
+  Your browser does not support the video tag; <a href="../../_static/tutorials/schematic-demo.mp4">download the clip</a>.
+</video>
+<figcaption>A drawn schematic. Zoom in, select symbols to edit their values in
+Properties, then return to the full view.</figcaption>
+</figure>
 
 ## Create a schematic
 

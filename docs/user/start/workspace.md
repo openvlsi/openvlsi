@@ -4,14 +4,16 @@ The `openvlsi` window is one workspace for schematics, layouts, simulation,
 verification, packages, and generated digital flow. Everything is stored in the
 same project files, so the GUI, CLI, Python API, and agents see the same design.
 
-```{figure} /_static/tutorials/workspace.png
-:alt: OpenVLSI desktop workspace with a schematic open
-:width: 100%
-:align: center
-
-The workspace: project hierarchy on the left, active document in the center,
-properties on the right, and the Agent/Messages/Jobs dock at the bottom.
-```
+<figure>
+<video class="openvlsi-video" width="1280" height="800" autoplay loop muted playsinline controls
+       poster="../../_static/tutorials/workspace.png"
+       aria-label="OpenVLSI workspace tour">
+  <source src="../../_static/tutorials/workspace-demo.mp4" type="video/mp4">
+  Your browser does not support the video tag; <a href="../../_static/tutorials/workspace-demo.mp4">download the clip</a>.
+</video>
+<figcaption>The workspace: project hierarchy on the left, active document in the center,
+properties on the right, and the Agent/Messages/Jobs dock at the bottom.</figcaption>
+</figure>
 
 ## The workspace
 

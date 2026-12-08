@@ -158,6 +158,20 @@ schematic, layout, simulation, HDL, synthesis, testbench, and physical-design
 views into the documented states, captures the canvases at 2x scale and the
 workspaces at 1x, and writes the images under `docs/_static/tutorials/`.
 
+## Documentation videos
+
+Short usage clips are generated from the same headless setup:
+
+```sh
+python3 tests/ui/docs_media.py
+```
+
+The script records the workspace tour, layout navigation, and schematic
+navigation, then encodes them as 1280×800 H.264 MP4 files under
+`docs/_static/tutorials/`. H.264 MP4 is used because it plays in every current
+desktop and mobile browser without a fallback stack. It requires `ffmpeg` with
+`libx264` on `PATH`.
+
 ## Smoke test
 
 ```sh

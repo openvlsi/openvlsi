@@ -29,14 +29,17 @@ openvlsi
 When no project is open, the startup view lists recent projects and actions to
 create or open one.
 
-```{figure} /_static/tutorials/workspace.png
-:alt: OpenVLSI workspace
-:width: 100%
-:align: center
+<figure>
+<video class="openvlsi-video" width="1280" height="800" autoplay loop muted playsinline controls
+       poster="../../_static/tutorials/workspace.png"
+       aria-label="OpenVLSI workspace tour">
+  <source src="../../_static/tutorials/workspace-demo.mp4" type="video/mp4">
+  Your browser does not support the video tag; <a href="../../_static/tutorials/workspace-demo.mp4">download the clip</a>.
+</video>
+<figcaption>The desktop workspace with a schematic open.</figcaption>
+</figure>
 
-The desktop workspace with a schematic open. See
-{doc}`/user/start/workspace` for the panels and document tabs.
-```
+See {doc}`/user/start/workspace` for the panels and document tabs.
 
 ## Create a project
 
