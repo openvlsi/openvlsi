@@ -1,0 +1,812 @@
+#include "ui_test_server.hpp"
+
+#include <QAbstractButton>
+#include <QAbstractScrollArea>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+#include <QAction>
+#include <QApplication>
+#include <QBuffer>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QGraphicsView>
+#include <QHash>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMetaProperty>
+#include <QPlainTextEdit>
+#include <QPixmap>
+#include <QStringList>
+#include <QTabWidget>
+#include <QTest>
+#include <QTextEdit>
+#include <QTimer>
+#include <QUrlQuery>
+#include <QWebSocket>
+#include <QWebSocketServer>
+#include <QWidget>
+
+#include <algorithm>
+
+namespace {
+
+constexpr int kMaxText = 8192;
+
+QString className(QWidget *widget) {
+    return widget ? QString::fromLatin1(widget->metaObject()->className()) : QString{};
+}
+
+QString truncated(QString text, int limit = kMaxText) {
+    if (text.size() <= limit)
+        return text;
+    return text.left(limit) + QStringLiteral("...");
+}
+
+QString widgetText(QWidget *widget) {
+    if (!widget)
+        return {};
+    if (auto *button = qobject_cast<QAbstractButton *>(widget))
+        return button->text();
+    if (auto *label = qobject_cast<QLabel *>(widget))
+        return label->text();
+    if (auto *line = qobject_cast<QLineEdit *>(widget))
+        return line->text();
+    if (auto *text = qobject_cast<QTextEdit *>(widget))
+        return text->toPlainText();
+    if (auto *text = qobject_cast<QPlainTextEdit *>(widget))
+        return text->toPlainText();
+    if (auto *combo = qobject_cast<QComboBox *>(widget))
+        return combo->currentText();
+    if (auto *spin = qobject_cast<QAbstractSpinBox *>(widget))
+        return spin->text();
+    if (auto *tabs = qobject_cast<QTabWidget *>(widget))
+        return tabs->tabText(tabs->currentIndex());
+    return widget->property("text").toString();
+}
+
+QJsonObject errorResult(const QString &message, const QString &code = QStringLiteral("ui.error")) {
+    return QJsonObject{{"ok", false}, {"error", QJsonObject{{"code", code}, {"message", message}}}};
+}
+
+QJsonValue jsonValue(const QVariant &value) {
+    if (!value.isValid())
+        return {};
+    switch (value.typeId()) {
+    case QMetaType::QString:
+    case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+    case QMetaType::Double:
+    case QMetaType::Float:
+    case QMetaType::Bool:
+        return QJsonValue::fromVariant(value);
+    default:
+        break;
+    }
+    if (value.canConvert<QString>())
+        return QJsonValue::fromVariant(value.toString());
+    return {};
+}
+
+QJsonObject describeAction(QAction *action) {
+    if (!action)
+        return {};
+    return QJsonObject{{"text", action->text()},         {"objectName", action->objectName()},
+                       {"enabled", action->isEnabled()}, {"checkable", action->isCheckable()},
+                       {"checked", action->isChecked()}, {"visible", action->isVisible()}};
+}
+
+QJsonObject describeWidget(QWidget *widget, int depth, bool includeInvisible) {
+    if (!widget)
+        return {};
+    QJsonObject result;
+    result["objectName"] = widget->objectName();
+    result["class"] = className(widget);
+    result["accessibleName"] = widget->accessibleName();
+    result["text"] = truncated(widgetText(widget));
+    result["visible"] = widget->isVisible();
+    result["enabled"] = widget->isEnabled();
+    result["focused"] = widget->hasFocus();
+    result["tooltip"] = widget->toolTip();
+    if (widget->isWindow())
+        result["windowTitle"] = widget->windowTitle();
+
+    const auto geometry = widget->geometry();
+    result["geometry"] = QJsonObject{
+        {"x", geometry.x()}, {"y", geometry.y()}, {"width", geometry.width()}, {"height", geometry.height()}};
+    const auto global = widget->mapToGlobal(QPoint(0, 0));
+    result["global"] = QJsonObject{{"x", global.x()}, {"y", global.y()}};
+
+    if (auto *button = qobject_cast<QAbstractButton *>(widget)) {
+        result["checkable"] = button->isCheckable();
+        result["checked"] = button->isChecked();
+    }
+    if (auto *line = qobject_cast<QLineEdit *>(widget)) {
+        result["placeholderText"] = line->placeholderText();
+        result["readOnly"] = line->isReadOnly();
+    }
+    if (auto *combo = qobject_cast<QComboBox *>(widget)) {
+        result["currentIndex"] = combo->currentIndex();
+        result["currentText"] = combo->currentText();
+        result["count"] = combo->count();
+    }
+    if (auto *spin = qobject_cast<QAbstractSpinBox *>(widget)) {
+        result["value"] = jsonValue(spin->property("value"));
+    }
+    if (auto *slider = qobject_cast<QAbstractSlider *>(widget)) {
+        result["value"] = slider->value();
+        result["minimum"] = slider->minimum();
+        result["maximum"] = slider->maximum();
+    }
+    if (auto *tabs = qobject_cast<QTabWidget *>(widget)) {
+        result["currentIndex"] = tabs->currentIndex();
+        result["currentText"] = tabs->tabText(tabs->currentIndex());
+        result["count"] = tabs->count();
+        QJsonArray tabList;
+        for (int index = 0; index < tabs->count(); ++index)
+            tabList.append(QJsonObject{{"index", index}, {"text", tabs->tabText(index)}});
+        result["tabs"] = tabList;
+    }
+    if (auto *view = qobject_cast<QGraphicsView *>(widget)) {
+        const auto sceneRect = view->scene() ? view->scene()->sceneRect() : QRectF{};
+        result["sceneRect"] = QJsonObject{
+            {"x", sceneRect.x()}, {"y", sceneRect.y()}, {"width", sceneRect.width()}, {"height", sceneRect.height()}};
+        result["scale"] = view->transform().m11();
+        result["viewportWidth"] = view->viewport()->width();
+        result["viewportHeight"] = view->viewport()->height();
+    }
+
+    QJsonArray actions;
+    for (auto *action : widget->actions())
+        actions.append(describeAction(action));
+    if (!actions.isEmpty())
+        result["actions"] = actions;
+
+    if (depth > 0) {
+        QJsonArray children;
+        const auto childWidgets = widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly);
+        for (auto *child : childWidgets) {
+            if (!includeInvisible && !child->isVisible())
+                continue;
+            children.append(describeWidget(child, depth - 1, includeInvisible));
+        }
+        if (!children.isEmpty())
+            result["children"] = children;
+    }
+    return result;
+}
+
+enum class SelectorKind { root, name, className, accessible, text, path, window };
+
+struct Selector {
+    SelectorKind kind = SelectorKind::root;
+    QString value;
+    QStringList path;
+};
+
+Selector parseSelector(QString text) {
+    text = text.trimmed();
+    if (text.isEmpty() || text == QStringLiteral("root"))
+        return {SelectorKind::root, {}, {}};
+    if (text.startsWith(QLatin1Char('#')))
+        return {SelectorKind::name, text.mid(1), {}};
+    if (text.startsWith(QLatin1Char('.')))
+        return {SelectorKind::className, text.mid(1), {}};
+    if (text.startsWith(QLatin1Char('@')))
+        return {SelectorKind::accessible, text.mid(1), {}};
+    if (text.startsWith(QStringLiteral("text=")))
+        return {SelectorKind::text, text.mid(5), {}};
+    if (text.startsWith(QStringLiteral("path=")))
+        return {SelectorKind::path, {}, text.mid(5).split(QLatin1Char('/'), Qt::SkipEmptyParts)};
+    if (text.startsWith(QStringLiteral("window=")))
+        return {SelectorKind::window, text.mid(7), {}};
+    return {SelectorKind::name, text, {}};
+}
+
+bool classMatches(const QString &actual, const QString &wanted) {
+    if (actual == wanted)
+        return true;
+    if (actual.startsWith(QLatin1Char('Q')) && actual.mid(1) == wanted)
+        return true;
+    if (wanted.startsWith(QLatin1Char('Q')) && wanted.mid(1) == actual)
+        return true;
+    return false;
+}
+
+bool matchesSegment(QWidget *widget, const QString &segment) {
+    if (!widget || segment.isEmpty())
+        return false;
+    if (widget->objectName() == segment || widget->accessibleName() == segment)
+        return true;
+    if (classMatches(className(widget), segment))
+        return true;
+    return widgetText(widget) == segment;
+}
+
+bool matchesPath(QWidget *widget, const QStringList &segments) {
+    if (!widget || segments.isEmpty())
+        return false;
+    if (!matchesSegment(widget, segments.back()))
+        return false;
+    int index = segments.size() - 2;
+    auto *parent = widget->parentWidget();
+    while (index >= 0 && parent) {
+        if (matchesSegment(parent, segments[index]))
+            --index;
+        parent = parent->parentWidget();
+    }
+    return index < 0;
+}
+
+bool matchesWidget(QWidget *widget, const Selector &selector) {
+    if (!widget)
+        return false;
+    switch (selector.kind) {
+    case SelectorKind::root:
+        return true;
+    case SelectorKind::name:
+        return widget->objectName() == selector.value;
+    case SelectorKind::className:
+        return classMatches(className(widget), selector.value);
+    case SelectorKind::accessible:
+        return widget->accessibleName() == selector.value;
+    case SelectorKind::text:
+        return widgetText(widget) == selector.value;
+    case SelectorKind::path:
+        return matchesPath(widget, selector.path);
+    case SelectorKind::window:
+        return widget->isWindow() &&
+               (widget->windowTitle() == selector.value || widget->objectName() == selector.value);
+    }
+    return false;
+}
+
+void collectWidgets(QWidget *widget, const Selector &selector, bool includeInvisible, QList<QWidget *> &result,
+                    QSet<QWidget *> &seen) {
+    if (!widget || seen.contains(widget))
+        return;
+    seen.insert(widget);
+    if (!includeInvisible && !widget->isVisible())
+        return;
+    if (matchesWidget(widget, selector))
+        result.append(widget);
+    const auto children = widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly);
+    for (auto *child : children)
+        collectWidgets(child, selector, includeInvisible, result, seen);
+}
+
+QList<QWidget *> findWidgets(QWidget *root, const Selector &selector, bool includeInvisible) {
+    QList<QWidget *> result;
+    QSet<QWidget *> seen;
+    if (selector.kind == SelectorKind::root) {
+        if (root)
+            result.append(root);
+        return result;
+    }
+    if (selector.kind == SelectorKind::window) {
+        for (auto *widget : QApplication::topLevelWidgets()) {
+            if (matchesWidget(widget, selector))
+                result.append(widget);
+        }
+        return result;
+    }
+    if (root)
+        collectWidgets(root, selector, includeInvisible, result, seen);
+    for (auto *widget : QApplication::topLevelWidgets()) {
+        if (seen.contains(widget))
+            continue;
+        collectWidgets(widget, selector, includeInvisible, result, seen);
+    }
+    return result;
+}
+
+QWidget *findWidget(QWidget *root, const Selector &selector, bool includeInvisible, int index = 0) {
+    const auto widgets = findWidgets(root, selector, includeInvisible);
+    if (index < 0 || index >= widgets.size())
+        return nullptr;
+    return widgets[index];
+}
+
+QWidget *eventWidgetFor(QWidget *target) {
+    if (auto *scroll = qobject_cast<QAbstractScrollArea *>(target))
+        return scroll->viewport();
+    return target;
+}
+
+QPoint targetPosition(QWidget *target, QWidget *eventWidget, const QJsonObject &params) {
+    QPoint local(target->width() / 2, target->height() / 2);
+    if (params.contains(QStringLiteral("x")))
+        local.setX(params.value(QStringLiteral("x")).toInt());
+    if (params.contains(QStringLiteral("y")))
+        local.setY(params.value(QStringLiteral("y")).toInt());
+    if (eventWidget == target)
+        return local;
+    return eventWidget->mapFrom(target, local);
+}
+
+Qt::MouseButton mouseButton(const QString &name) {
+    const auto lower = name.toLower();
+    if (lower == QStringLiteral("right"))
+        return Qt::RightButton;
+    if (lower == QStringLiteral("middle"))
+        return Qt::MiddleButton;
+    return Qt::LeftButton;
+}
+
+Qt::KeyboardModifiers keyboardModifiers(const QJsonObject &params) {
+    Qt::KeyboardModifiers modifiers;
+    const auto value = params.value(QStringLiteral("modifiers"));
+    QStringList names;
+    if (value.isArray()) {
+        for (const auto &entry : value.toArray())
+            names.append(entry.toString().toLower());
+    } else if (value.isString()) {
+        names = value.toString().toLower().split(QLatin1Char('+'), Qt::SkipEmptyParts);
+    }
+    for (const auto &name : names) {
+        if (name == QStringLiteral("ctrl") || name == QStringLiteral("control"))
+            modifiers |= Qt::ControlModifier;
+        else if (name == QStringLiteral("shift"))
+            modifiers |= Qt::ShiftModifier;
+        else if (name == QStringLiteral("alt"))
+            modifiers |= Qt::AltModifier;
+        else if (name == QStringLiteral("meta"))
+            modifiers |= Qt::MetaModifier;
+    }
+    return modifiers;
+}
+
+Qt::Key keyFromString(const QString &value) {
+    QString text = value.trimmed();
+    if (text.isEmpty())
+        return Qt::Key_unknown;
+    bool ok = false;
+    const auto numeric = text.toInt(&ok);
+    if (ok)
+        return static_cast<Qt::Key>(numeric);
+    if (text.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)) {
+        const auto hex = text.mid(2).toInt(&ok, 16);
+        if (ok)
+            return static_cast<Qt::Key>(hex);
+    }
+    static const QHash<QString, Qt::Key> named = {
+        {QStringLiteral("enter"), Qt::Key_Return},
+        {QStringLiteral("return"), Qt::Key_Return},
+        {QStringLiteral("escape"), Qt::Key_Escape},
+        {QStringLiteral("esc"), Qt::Key_Escape},
+        {QStringLiteral("tab"), Qt::Key_Tab},
+        {QStringLiteral("space"), Qt::Key_Space},
+        {QStringLiteral("backspace"), Qt::Key_Backspace},
+        {QStringLiteral("delete"), Qt::Key_Delete},
+        {QStringLiteral("left"), Qt::Key_Left},
+        {QStringLiteral("right"), Qt::Key_Right},
+        {QStringLiteral("up"), Qt::Key_Up},
+        {QStringLiteral("down"), Qt::Key_Down},
+        {QStringLiteral("home"), Qt::Key_Home},
+        {QStringLiteral("end"), Qt::Key_End},
+        {QStringLiteral("pageup"), Qt::Key_PageUp},
+        {QStringLiteral("pagedown"), Qt::Key_PageDown},
+        {QStringLiteral("f1"), Qt::Key_F1},
+        {QStringLiteral("f2"), Qt::Key_F2},
+        {QStringLiteral("f3"), Qt::Key_F3},
+        {QStringLiteral("f4"), Qt::Key_F4},
+        {QStringLiteral("f5"), Qt::Key_F5},
+        {QStringLiteral("f6"), Qt::Key_F6},
+        {QStringLiteral("f7"), Qt::Key_F7},
+        {QStringLiteral("f8"), Qt::Key_F8},
+        {QStringLiteral("f9"), Qt::Key_F9},
+        {QStringLiteral("f10"), Qt::Key_F10},
+        {QStringLiteral("f11"), Qt::Key_F11},
+        {QStringLiteral("f12"), Qt::Key_F12},
+    };
+    if (const auto found = named.find(text.toLower()); found != named.end())
+        return found.value();
+    const auto sequence = QKeySequence::fromString(text, QKeySequence::PortableText);
+    if (!sequence.isEmpty())
+        return static_cast<Qt::Key>(sequence[0].key());
+    return Qt::Key_unknown;
+}
+
+QString conditionText(const QJsonObject &params) {
+    return params.value(QStringLiteral("condition")).toString(QStringLiteral("exists")).toLower();
+}
+
+bool conditionMet(QWidget *widget, const QString &condition, const QString &property, const QJsonValue &value) {
+    if (!widget)
+        return false;
+    if (condition == QStringLiteral("exists"))
+        return true;
+    if (condition == QStringLiteral("visible"))
+        return widget->isVisible();
+    if (condition == QStringLiteral("hidden"))
+        return !widget->isVisible();
+    if (condition == QStringLiteral("enabled"))
+        return widget->isEnabled();
+    if (condition == QStringLiteral("disabled"))
+        return !widget->isEnabled();
+    if (condition == QStringLiteral("text"))
+        return widgetText(widget) == value.toString();
+    if (condition == QStringLiteral("property"))
+        return jsonValue(widget->property(property.toUtf8().constData())) == value;
+    return false;
+}
+
+} // namespace
+
+UiTestServer::UiTestServer(QWidget *root, UiCommandHandler uiHandler, QObject *parent)
+    : QObject(parent), root_(root), uiHandler_(std::move(uiHandler)) {}
+
+UiTestServer::~UiTestServer() { stop(); }
+
+bool UiTestServer::start(quint16 port, const QString &token) {
+    stop();
+    token_ = token;
+    error_.clear();
+    server_ = std::make_unique<QWebSocketServer>(QStringLiteral("OpenVLSI UI Test"), QWebSocketServer::NonSecureMode);
+    connect(server_.get(), &QWebSocketServer::newConnection, this, [this] { acceptConnection(); });
+    if (!server_->listen(QHostAddress::LocalHost, port)) {
+        error_ = server_->errorString();
+        server_.reset();
+        return false;
+    }
+    return true;
+}
+
+void UiTestServer::stop() {
+    // close() can emit disconnected synchronously, which mutates clients_.
+    const auto clients = clients_;
+    clients_.clear();
+    for (auto *socket : clients) {
+        QObject::disconnect(socket, nullptr, this, nullptr);
+        socket->close();
+        socket->deleteLater();
+    }
+    if (server_) {
+        server_->close();
+        server_.reset();
+    }
+}
+
+quint16 UiTestServer::port() const { return server_ ? server_->serverPort() : 0; }
+
+QString UiTestServer::errorString() const { return error_; }
+
+void UiTestServer::acceptConnection() {
+    while (server_ && server_->hasPendingConnections()) {
+        auto *socket = server_->nextPendingConnection();
+        if (!socket)
+            continue;
+        if (!token_.isEmpty()) {
+            const auto query = QUrlQuery(socket->requestUrl());
+            if (query.queryItemValue(QStringLiteral("token")) != token_) {
+                socket->close(QWebSocketProtocol::CloseCodePolicyViolated, QStringLiteral("invalid token"));
+                socket->deleteLater();
+                continue;
+            }
+        }
+        clients_.insert(socket);
+        connect(socket, &QWebSocket::textMessageReceived, this,
+                [this, socket](const QString &message) { handleMessage(socket, message); });
+        connect(socket, &QWebSocket::disconnected, this, [this, socket] {
+            clients_.remove(socket);
+            socket->deleteLater();
+        });
+    }
+}
+
+void UiTestServer::handleMessage(QWebSocket *socket, const QString &message) {
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(message.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        sendResponse(socket, {}, errorResult(QStringLiteral("Invalid JSON message"), QStringLiteral("ui.protocol")));
+        return;
+    }
+    const auto request = document.object();
+    const auto id = request.value(QStringLiteral("id"));
+    const auto command = request.value(QStringLiteral("command")).toString();
+    const auto params = request.value(QStringLiteral("params")).toObject();
+    if (command.isEmpty()) {
+        sendResponse(socket, id, errorResult(QStringLiteral("Missing command"), QStringLiteral("ui.protocol")));
+        return;
+    }
+    sendResponse(socket, id, dispatch(command, params));
+}
+
+QJsonObject UiTestServer::sendResponse(QWebSocket *socket, const QJsonValue &id, const QJsonObject &response) {
+    QJsonObject envelope;
+    if (!id.isNull() && !id.isUndefined())
+        envelope.insert(QStringLiteral("id"), id);
+    const auto ok = response.value(QStringLiteral("ok")).toBool();
+    envelope.insert(QStringLiteral("ok"), ok);
+    if (ok)
+        envelope.insert(QStringLiteral("result"), response.value(QStringLiteral("result")));
+    else
+        envelope.insert(QStringLiteral("error"), response.value(QStringLiteral("error")));
+    if (socket)
+        socket->sendTextMessage(QString::fromUtf8(QJsonDocument(envelope).toJson(QJsonDocument::Compact)));
+    return envelope;
+}
+
+QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &params) {
+    const auto targetSelector =
+        params.value(QStringLiteral("selector")).toString(params.value(QStringLiteral("target")).toString());
+    const auto selector = parseSelector(targetSelector);
+    const auto includeInvisible = params.value(QStringLiteral("include_invisible")).toBool(true);
+    const auto targetIndex = params.value(QStringLiteral("index")).toInt(0);
+
+    if (command == QStringLiteral("ping")) {
+        return QJsonObject{{"ok", true},
+                           {"result", QJsonObject{{"name", QStringLiteral("openvlsi-ui-test")},
+                                                  {"version", QCoreApplication::applicationVersion()}}}};
+    }
+
+    if (command == QStringLiteral("quit")) {
+        QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"quitting", true}}}};
+    }
+
+    if (command == QStringLiteral("tree")) {
+        auto *widget = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!widget)
+            return errorResult(QStringLiteral("Target not found"));
+        const auto depth = params.value(QStringLiteral("depth")).toInt(3);
+        return QJsonObject{{"ok", true},
+                           {"result", QJsonObject{{"widget", describeWidget(widget, depth, includeInvisible)}}}};
+    }
+
+    if (command == QStringLiteral("find")) {
+        if (targetSelector.isEmpty())
+            return errorResult(QStringLiteral("find requires a selector"));
+        const auto widgets = findWidgets(root_, selector, includeInvisible);
+        const auto limit = std::max(1, params.value(QStringLiteral("limit")).toInt(50));
+        const auto depth = params.value(QStringLiteral("depth")).toInt(0);
+        QJsonArray matches;
+        for (int index = 0; index < widgets.size() && index < limit; ++index)
+            matches.append(describeWidget(widgets[index], depth, includeInvisible));
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"count", widgets.size()}, {"widgets", matches}}}};
+    }
+
+    if (command == QStringLiteral("describe")) {
+        auto *widget = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!widget)
+            return errorResult(QStringLiteral("Target not found"));
+        const auto depth = params.value(QStringLiteral("depth")).toInt(0);
+        return QJsonObject{{"ok", true}, {"result", describeWidget(widget, depth, includeInvisible)}};
+    }
+
+    if (command == QStringLiteral("screenshot")) {
+        auto *widget = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!widget)
+            return errorResult(QStringLiteral("Target not found"));
+        const auto pixmap = widget->grab();
+        if (pixmap.isNull())
+            return errorResult(QStringLiteral("Failed to capture widget"));
+        const auto format = params.value(QStringLiteral("format")).toString(QStringLiteral("PNG")).toUpper();
+        const auto path = params.value(QStringLiteral("path")).toString();
+        if (!path.isEmpty()) {
+            if (!pixmap.save(path, format.toUtf8().constData()))
+                return errorResult(QStringLiteral("Failed to save screenshot to %1").arg(path));
+            return QJsonObject{{"ok", true},
+                               {"result", QJsonObject{{"path", path},
+                                                      {"width", pixmap.width()},
+                                                      {"height", pixmap.height()},
+                                                      {"format", format}}}};
+        }
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        pixmap.save(&buffer, format.toUtf8().constData());
+        return QJsonObject{{"ok", true},
+                           {"result", QJsonObject{{"width", pixmap.width()},
+                                                  {"height", pixmap.height()},
+                                                  {"format", format},
+                                                  {"screenshot", QString::fromLatin1(bytes.toBase64())}}}};
+    }
+
+    if (command == QStringLiteral("click") || command == QStringLiteral("double_click") ||
+        command == QStringLiteral("right_click")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        if (!target->isVisible())
+            return errorResult(QStringLiteral("Target is not visible"));
+        auto *eventWidget = eventWidgetFor(target);
+        const auto position = targetPosition(target, eventWidget, params);
+        const auto modifiers = keyboardModifiers(params);
+        if (command == QStringLiteral("double_click")) {
+            QTest::mouseDClick(eventWidget, Qt::LeftButton, modifiers, position);
+        } else if (command == QStringLiteral("right_click")) {
+            QTest::mouseClick(eventWidget, Qt::RightButton, modifiers, position);
+        } else {
+            const auto button = mouseButton(params.value(QStringLiteral("button")).toString(QStringLiteral("left")));
+            const bool center = !params.contains(QStringLiteral("x")) && !params.contains(QStringLiteral("y"));
+            if (button == Qt::LeftButton && center) {
+                if (auto *abstractButton = qobject_cast<QAbstractButton *>(target)) {
+                    abstractButton->click();
+                    return QJsonObject{{"ok", true}, {"result", QJsonObject{{"clicked", true}, {"native", true}}}};
+                }
+            }
+            QTest::mouseClick(eventWidget, button, modifiers, position);
+        }
+        return QJsonObject{{"ok", true},
+                           {"result", QJsonObject{{"clicked", true}, {"x", position.x()}, {"y", position.y()}}}};
+    }
+
+    if (command == QStringLiteral("type")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        if (!target->isVisible())
+            return errorResult(QStringLiteral("Target is not visible"));
+        target->setFocus(Qt::OtherFocusReason);
+        auto *eventWidget = eventWidgetFor(target);
+        if (params.value(QStringLiteral("clear")).toBool(false)) {
+            if (auto *line = qobject_cast<QLineEdit *>(target))
+                line->clear();
+            else if (auto *text = qobject_cast<QTextEdit *>(target))
+                text->clear();
+            else if (auto *text = qobject_cast<QPlainTextEdit *>(target))
+                text->clear();
+        }
+        QTest::keyClicks(eventWidget, params.value(QStringLiteral("text")).toString(), keyboardModifiers(params));
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"typed", true}}}};
+    }
+
+    if (command == QStringLiteral("key")) {
+        auto *target =
+            targetSelector.isEmpty() ? QApplication::focusWidget() : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        auto *eventWidget = eventWidgetFor(target);
+        const auto key = keyFromString(params.value(QStringLiteral("key")).toString());
+        if (key == Qt::Key_unknown)
+            return errorResult(QStringLiteral("Unknown key"));
+        QTest::keyClick(eventWidget, key, keyboardModifiers(params));
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"key", static_cast<int>(key)}}}};
+    }
+
+    if (command == QStringLiteral("property")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        const auto name = params.value(QStringLiteral("name")).toString();
+        if (name == QStringLiteral("text"))
+            return QJsonObject{{"ok", true},
+                               {"result", QJsonObject{{"name", name}, {"value", truncated(widgetText(target))}}}};
+        return QJsonObject{
+            {"ok", true},
+            {"result", QJsonObject{{"name", name}, {"value", jsonValue(target->property(name.toUtf8().constData()))}}}};
+    }
+
+    if (command == QStringLiteral("set_property")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        const auto name = params.value(QStringLiteral("name")).toString();
+        const auto value = params.value(QStringLiteral("value"));
+        bool applied = false;
+        const auto index = target->metaObject()->indexOfProperty(name.toUtf8().constData());
+        if (index >= 0) {
+            const auto property = target->metaObject()->property(index);
+            if (property.isWritable())
+                applied = property.write(target, value.toVariant());
+        }
+        if (!applied) {
+            if (name == QStringLiteral("text")) {
+                if (auto *line = qobject_cast<QLineEdit *>(target)) {
+                    line->setText(value.toString());
+                    applied = true;
+                } else if (auto *text = qobject_cast<QTextEdit *>(target)) {
+                    text->setPlainText(value.toString());
+                    applied = true;
+                } else if (auto *text = qobject_cast<QPlainTextEdit *>(target)) {
+                    text->setPlainText(value.toString());
+                    applied = true;
+                } else if (auto *button = qobject_cast<QAbstractButton *>(target)) {
+                    button->setText(value.toString());
+                    applied = true;
+                } else if (auto *label = qobject_cast<QLabel *>(target)) {
+                    label->setText(value.toString());
+                    applied = true;
+                }
+            } else if (name == QStringLiteral("checked")) {
+                if (auto *button = qobject_cast<QAbstractButton *>(target)) {
+                    button->setChecked(value.toBool());
+                    applied = true;
+                }
+            } else if (name == QStringLiteral("currentIndex")) {
+                if (auto *tabs = qobject_cast<QTabWidget *>(target)) {
+                    tabs->setCurrentIndex(value.toInt());
+                    applied = true;
+                } else if (auto *combo = qobject_cast<QComboBox *>(target)) {
+                    combo->setCurrentIndex(value.toInt());
+                    applied = true;
+                }
+            }
+        }
+        if (!applied)
+            return errorResult(QStringLiteral("Property '%1' is not writable").arg(name));
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"name", name}, {"value", value}}}};
+    }
+
+    if (command == QStringLiteral("wait")) {
+        const auto timeout = std::max(0, params.value(QStringLiteral("timeout_ms")).toInt(5000));
+        const auto condition = conditionText(params);
+        const auto property = params.value(QStringLiteral("property")).toString();
+        const auto value = params.value(QStringLiteral("value"));
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() <= timeout) {
+            auto *widget = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+            if (conditionMet(widget, condition, property, value)) {
+                return QJsonObject{{"ok", true},
+                                   {"result", QJsonObject{{"matched", true}, {"elapsed_ms", timer.elapsed()}}}};
+            }
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            QTest::qWait(20);
+        }
+        return errorResult(QStringLiteral("Timed out waiting for %1").arg(condition), QStringLiteral("ui.timeout"));
+    }
+
+    if (command == QStringLiteral("wait_idle")) {
+        const auto settle = std::clamp(params.value(QStringLiteral("settle_ms")).toInt(50), 0, 5000);
+        QElapsedTimer timer;
+        timer.start();
+        QTest::qWait(settle);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"idle", true}, {"elapsed_ms", timer.elapsed()}}}};
+    }
+
+    if (command == QStringLiteral("actions") || command == QStringLiteral("trigger")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        QList<QAction *> actions = target->actions();
+        for (auto *action : target->findChildren<QAction *>()) {
+            if (!actions.contains(action))
+                actions.append(action);
+        }
+        if (command == QStringLiteral("actions")) {
+            QJsonArray result;
+            for (auto *action : actions)
+                result.append(describeAction(action));
+            return QJsonObject{{"ok", true}, {"result", QJsonObject{{"actions", result}}}};
+        }
+        const auto name = params.value(QStringLiteral("action")).toString();
+        for (auto *action : actions) {
+            const auto text = QString(action->text()).remove(QLatin1Char('&'));
+            if (text == name || action->objectName() == name) {
+                QTimer::singleShot(0, action, [action] {
+                    if (action->isEnabled())
+                        action->trigger();
+                });
+                return QJsonObject{{"ok", true}, {"result", QJsonObject{{"scheduled", true}, {"action", name}}}};
+            }
+        }
+        return errorResult(QStringLiteral("Action not found"));
+    }
+
+    if (command == QStringLiteral("ui")) {
+        if (!uiHandler_)
+            return errorResult(QStringLiteral("No application UI handler registered"));
+        const auto subcommand = params.value(QStringLiteral("command")).toString();
+        if (subcommand.isEmpty())
+            return errorResult(QStringLiteral("Missing ui command"));
+        const auto result = uiHandler_(subcommand, params);
+        if (result.contains(QStringLiteral("error")))
+            return QJsonObject{{"ok", false}, {"error", result.value(QStringLiteral("error"))}};
+        return QJsonObject{{"ok", true}, {"result", result}};
+    }
+
+    return errorResult(QStringLiteral("Unknown command '%1'").arg(command), QStringLiteral("ui.unknown_command"));
+}

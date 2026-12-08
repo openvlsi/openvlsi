@@ -1237,6 +1237,13 @@ class LayoutTextProxyItem : public QGraphicsSimpleTextItem {
 
 class LayoutCanvasImpl : public LayoutCanvas {
   public:
+    ~LayoutCanvasImpl() override {
+        if (auto *currentScene = scene()) {
+            currentScene->disconnect(this);
+            currentScene->clearSelection();
+        }
+    }
+
     explicit LayoutCanvasImpl(QWidget *parent = nullptr) : LayoutCanvas(parent) {
         setScene(new QGraphicsScene(this));
         connect(scene(), &QGraphicsScene::selectionChanged, this, [this] { updateResizeHandleVisibility(nullptr); });

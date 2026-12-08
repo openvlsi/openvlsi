@@ -2,10 +2,16 @@
 
 #include "appearance.hpp"
 #include "openvlsilib/core.hpp"
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+#include "ui_test_server.hpp"
+#endif
 
 #include <QApplication>
+#include <QJsonObject>
 #include <QString>
 
+#include <cstdio>
+#include <memory>
 #include <string>
 
 int main(int argc, char **argv) {
@@ -17,17 +23,62 @@ int main(int argc, char **argv) {
     const auto appearance = openvlsi::loadAppearanceMode();
     openvlsi::applyAppearance(appearance);
 
+    QString projectPath;
+    bool uiTestRequested = false;
+    quint16 uiTestPort = 0;
+    for (int index = 1; index < argc; ++index) {
+        const std::string argument = argv[index];
+        if (argument == "--project" && index + 1 < argc) {
+            projectPath = QString::fromLocal8Bit(argv[++index]);
+        } else if (argument == "--ui-test-port" && index + 1 < argc) {
+            uiTestRequested = true;
+            bool ok = false;
+            const auto port = QString::fromLatin1(argv[++index]).toUShort(&ok);
+            if (ok)
+                uiTestPort = port;
+        }
+    }
+    if (!uiTestRequested) {
+        bool ok = false;
+        const auto port = qEnvironmentVariableIntValue("OPENVLSI_UI_TEST_PORT", &ok);
+        if (ok) {
+            uiTestRequested = true;
+            if (port > 0 && port <= 65535)
+                uiTestPort = static_cast<quint16>(port);
+        }
+    }
+
     auto window = createAppWindow(appearance);
-    if (argc == 3 && std::string(argv[1]) == "--project") {
+    if (!projectPath.isEmpty()) {
         try {
-            if (!window->setProject(openvlsi::Project::load(argv[2])))
+            if (!window->setProject(openvlsi::Project::load(projectPath.toStdString())))
                 return 0;
-            window->setProjectPath(QString::fromStdString(argv[2]));
+            window->setProjectPath(projectPath);
         } catch (const openvlsi::ProjectError &) {
             window->showMessage(QStringLiteral("Unable to load project"));
         }
     }
     window->resize(1440, 900);
     window->show();
+
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+    std::unique_ptr<UiTestServer> uiTestServer;
+    if (uiTestRequested) {
+        uiTestServer = std::make_unique<UiTestServer>(
+            window->widget(), [&window](const QString &command, const QJsonObject &params) {
+                return window->handleUiCommand(command, params);
+            });
+        if (!uiTestServer->start(uiTestPort, qEnvironmentVariable("OPENVLSI_UI_TEST_TOKEN"))) {
+            std::fprintf(stderr, "UI test server failed: %s\n", qPrintable(uiTestServer->errorString()));
+            return 1;
+        }
+        std::printf("OPENVLSI_UI_TEST_READY %u\n", uiTestServer->port());
+        std::fflush(stdout);
+    }
+#else
+    if (uiTestRequested)
+        std::fprintf(stderr, "UI test server is not available in this build\n");
+#endif
+
     return app.exec();
 }

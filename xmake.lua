@@ -301,10 +301,15 @@ local qt_framework_dir
 local qt_framework_includes = {}
 local qt_framework_names = {}
 local has_qt = pkg_available("Qt6Widgets") and pkg_available("Qt6Svg") and pkg_available("Qt6SvgWidgets")
+local has_ui_test = build_gui and has_qt and pkg_available("Qt6WebSockets") and pkg_available("Qt6Test")
 if build_gui and has_qt then
     append_package(qt_packages, find_pkg({"Qt6Widgets"}))
     append_package(qt_packages, find_pkg({"Qt6Svg"}))
     append_package(qt_packages, find_pkg({"Qt6SvgWidgets"}))
+    if has_ui_test then
+        append_package(qt_packages, find_pkg({"Qt6WebSockets"}))
+        append_package(qt_packages, find_pkg({"Qt6Test"}))
+    end
 elseif build_gui then
     -- The official Qt macOS packages are framework builds without .pc
     -- files. Accept an explicit SDK prefix and link the frameworks directly.
@@ -312,6 +317,13 @@ elseif build_gui then
     if prefix and os.isdir(prefix) then
         local framework_dir = path.join(prefix, "lib")
         local modules = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets"}
+        local ui_test_frameworks =
+            os.isdir(path.join(framework_dir, "QtWebSockets.framework", "Headers")) and
+                os.isdir(path.join(framework_dir, "QtTest.framework", "Headers"))
+        if ui_test_frameworks then
+            table.insert(modules, "QtWebSockets")
+            table.insert(modules, "QtTest")
+        end
         local complete = true
         local includes = {}
         for _, module in ipairs(modules) do
@@ -327,6 +339,7 @@ elseif build_gui then
             qt_framework_dir = framework_dir
             qt_framework_includes = includes
             qt_framework_names = modules
+            has_ui_test = ui_test_frameworks
         end
     end
 end
@@ -459,6 +472,11 @@ if build_gui then
     target("openvlsi")
         set_kind("binary")
         add_files("src/openvlsi/*.cpp")
+        if has_ui_test then
+            add_defines("OPENVLSI_HAVE_UI_TEST_SERVER=1")
+        else
+            remove_files("src/openvlsi/ui_test_server.cpp")
+        end
         if is_windows then
             add_files("assets/openvlsi.rc")
         end

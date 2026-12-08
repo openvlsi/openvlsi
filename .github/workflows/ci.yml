@@ -16,7 +16,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git \
-            qt6-base-dev qt6-svg-dev libngspice0-dev \
+            qt6-base-dev qt6-svg-dev qt6-websockets-dev libngspice0-dev \
             libtomlplusplus-dev libspdlog-dev nlohmann-json3-dev libsimdjson-dev \
             libssl-dev zlib1g-dev libcurl4-openssl-dev \
             ngspice iverilog
@@ -25,6 +25,9 @@ jobs:
           OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
       - run: xmake run doctest
+      - run: python3 -m venv /tmp/openvlsi-ui-venv
+      - run: /tmp/openvlsi-ui-venv/bin/pip install -r tests/ui/requirements.txt
+      - run: /tmp/openvlsi-ui-venv/bin/python tests/ui/smoke.py
       - run: python3 tests/mcp_tools_smoke.py
       - name: Package smoke test
         env:

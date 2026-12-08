@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git \
-            qt6-base-dev qt6-svg-dev libngspice0-dev \
+            qt6-base-dev qt6-svg-dev qt6-websockets-dev libngspice0-dev \
             libtomlplusplus-dev libspdlog-dev nlohmann-json3-dev libsimdjson-dev \
             libssl-dev zlib1g-dev libcurl4-openssl-dev
       - name: Build
@@ -72,7 +72,7 @@ jobs:
           brew install libngspice tomlplusplus spdlog nlohmann-json openssl@3 curl zlib simdjson pkgconf dylibbundler
           python3 -m venv "$RUNNER_TEMP/aqt"
           "$RUNNER_TEMP/aqt/bin/pip" install --quiet aqtinstall
-          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop 6.8.3 clang_64 -O "$HOME/Qt" --archives qtbase qtsvg
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop 6.8.3 clang_64 -O "$HOME/Qt" --archives qtbase qtsvg qtwebsockets
           qt_prefix="$HOME/Qt/6.8.3/macos"
           pkg_config_path="$(brew --prefix)/lib/pkgconfig"
           pkg_config_path="$pkg_config_path:$(brew --prefix openssl@3)/lib/pkgconfig"
@@ -133,6 +133,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qt6-websockets
             mingw-w64-ucrt-x86_64-ngspice
             mingw-w64-ucrt-x86_64-tomlplusplus
             mingw-w64-ucrt-x86_64-spdlog

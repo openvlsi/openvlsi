@@ -84,6 +84,9 @@
 #include <QHeaderView>
 #include <QImage>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -114,6 +117,9 @@
 #include <QStyleHints>
 #include <QSvgRenderer>
 #include <QTabWidget>
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+#include <QTest>
+#endif
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
@@ -1317,6 +1323,13 @@ class DocumentWindow : public QMainWindow {
     }
 
     ~DocumentWindow() override {
+        // A selected scene item emits selectionChanged while the scene is
+        // being torn down; the properties refresh must not run against a
+        // half-destroyed canvas.
+        if (layoutCanvas_ && layoutCanvas_->scene())
+            layoutCanvas_->scene()->disconnect(this);
+        if (schematicCanvas_ && schematicCanvas_->scene())
+            schematicCanvas_->scene()->disconnect(this);
         if (implementationController_) {
             if (implementationController_->busy())
                 implementationController_->cancel();
@@ -1563,6 +1576,436 @@ class DocumentWindow : public QMainWindow {
         configureProjectWatcher();
         if (implementationController_)
             implementationController_->setProject(project_ ? &project_->project() : nullptr, projectPath_);
+    }
+
+    // Application-specific commands for the optional UI test server. Generic
+    // widget discovery and input are handled by UiTestServer; this method
+    // exposes the model and canvas state that a QWidget tree cannot describe.
+    QJsonObject handleUiCommand(const QString &command, const QJsonObject &params) {
+        const auto error = [](const QString &message) {
+            return QJsonObject{{"error", QJsonObject{{"code", QStringLiteral("ui.command")},
+                                                    {"message", message}}}};
+        };
+        const auto toolName = [](LayoutCanvas::Tool tool) -> QString {
+            switch (tool) {
+            case LayoutCanvas::Tool::select:
+                return QStringLiteral("select");
+            case LayoutCanvas::Tool::move:
+                return QStringLiteral("move");
+            case LayoutCanvas::Tool::path:
+                return QStringLiteral("path");
+            case LayoutCanvas::Tool::rectangle:
+                return QStringLiteral("rectangle");
+            case LayoutCanvas::Tool::polygon:
+                return QStringLiteral("polygon");
+            case LayoutCanvas::Tool::port:
+                return QStringLiteral("port");
+            case LayoutCanvas::Tool::placeDevice:
+                return QStringLiteral("placeDevice");
+            case LayoutCanvas::Tool::ruler:
+                return QStringLiteral("ruler");
+            case LayoutCanvas::Tool::text:
+                return QStringLiteral("text");
+            case LayoutCanvas::Tool::textPolygon:
+                return QStringLiteral("textPolygon");
+            }
+            return QStringLiteral("unknown");
+        };
+        const auto projectInfo = [&]() -> QJsonObject {
+            if (!project_)
+                return error(QStringLiteral("No project loaded"));
+            const auto &project = project_->project();
+            return QJsonObject{{"name", QString::fromStdString(project.name)},
+                               {"path", projectPath_},
+                               {"schematicCells", static_cast<int>(project.schematicCells.size())},
+                               {"layoutCells", static_cast<int>(project.layoutCells.size())},
+                               {"proceduralLayouts", static_cast<int>(project.proceduralLayouts.size())},
+                               {"activeSchematic", static_cast<qint64>(activeSchematicId_)},
+                               {"activeLayout", static_cast<qint64>(activeLayoutId_)}};
+        };
+        const auto layoutState = [&]() -> QJsonObject {
+            if (!project_)
+                return error(QStringLiteral("No project loaded"));
+            const auto cell = project_->project().layoutCells.find(activeLayoutId_);
+            if (cell == project_->project().layoutCells.end())
+                return error(QStringLiteral("No active layout"));
+            QJsonArray selection;
+            const auto state = layoutCanvas_ ? layoutCanvas_->selectionState() : LayoutSelectionState{};
+            for (const auto id : state.figureIds)
+                selection.append(static_cast<qint64>(id));
+            return QJsonObject{{"id", static_cast<qint64>(activeLayoutId_)},
+                               {"name", QString::fromStdString(cell->second.name)},
+                               {"shapes", static_cast<int>(cell->second.shapes.size())},
+                               {"ports", static_cast<int>(cell->second.ports.size())},
+                               {"instances", static_cast<int>(cell->second.instances.size())},
+                               {"plannedDevices", static_cast<int>(cell->second.plannedDevices.size())},
+                               {"plannedConnections", static_cast<int>(cell->second.plannedConnections.size())},
+                               {"selection", selection},
+                               {"selectedInstance",
+                                static_cast<qint64>(layoutCanvas_ ? layoutCanvas_->selectedLayoutInstance() : 0)},
+                               {"zoom", state.zoom},
+                               {"centerX", state.center.x()},
+                               {"centerY", state.center.y()},
+                               {"tool", layoutCanvas_ ? toolName(layoutCanvas_->currentTool()) : QString{}},
+                               {"onlyPorts", layoutOnlyPorts_}};
+        };
+        const auto schematicState = [&]() -> QJsonObject {
+            if (!project_)
+                return error(QStringLiteral("No project loaded"));
+            const auto cell = project_->project().schematicCells.find(activeSchematicId_);
+            if (cell == project_->project().schematicCells.end())
+                return error(QStringLiteral("No active schematic"));
+            QJsonArray selected;
+            if (schematicCanvas_) {
+                for (const auto id : schematicCanvas_->selectedInstanceIds())
+                    selected.append(static_cast<qint64>(id));
+            }
+            return QJsonObject{{"id", static_cast<qint64>(activeSchematicId_)},
+                               {"name", QString::fromStdString(cell->second.name)},
+                               {"instances", static_cast<int>(cell->second.instances.size())},
+                               {"nets", static_cast<int>(cell->second.nets.size())},
+                               {"symbols", static_cast<int>(cell->second.symbols.size())},
+                               {"selectedInstances", selected}};
+        };
+        const auto rectJson = [](const openvlsi::Rect &rect) {
+            return QJsonObject{{"x", static_cast<qint64>(rect.x)},
+                               {"y", static_cast<qint64>(rect.y)},
+                               {"width", static_cast<qint64>(rect.width)},
+                               {"height", static_cast<qint64>(rect.height)}};
+        };
+        const auto pointsJson = [](const std::vector<openvlsi::LayoutPoint> &points) {
+            QJsonArray result;
+            for (const auto &point : points)
+                result.append(QJsonObject{{"x", static_cast<qint64>(point.x)},
+                                          {"y", static_cast<qint64>(point.y)}});
+            return result;
+        };
+        const auto numbersJson = [](const std::vector<openvlsi::Coordinate> &values) {
+            QJsonArray result;
+            for (const auto value : values)
+                result.append(static_cast<qint64>(value));
+            return result;
+        };
+        const auto shapeJson = [&](openvlsi::ObjectId id, const openvlsi::Shape &shape) {
+            QJsonObject result{{"id", static_cast<qint64>(id)},
+                               {"layer", static_cast<qint64>(shape.layer)},
+                               {"rectangle", rectJson(shape.rectangle)},
+                               {"name", QString::fromStdString(shape.name)},
+                               {"text", QString::fromStdString(shape.text)},
+                               {"textGroup", static_cast<qint64>(shape.textGroup)},
+                               {"routedConnection", static_cast<qint64>(shape.routedConnection)}};
+            if (shape.net)
+                result["net"] = static_cast<qint64>(*shape.net);
+            if (!shape.polygon.empty()) {
+                result["kind"] = QStringLiteral("polygon");
+                result["polygon"] = pointsJson(shape.polygon);
+            } else if (!shape.centerline.empty()) {
+                result["kind"] = QStringLiteral("path");
+                result["centerline"] = pointsJson(shape.centerline);
+                result["width"] = static_cast<qint64>(shape.width);
+                result["segmentWidths"] = numbersJson(shape.segmentWidths);
+            } else if (!shape.text.empty()) {
+                result["kind"] = QStringLiteral("text");
+            } else {
+                result["kind"] = QStringLiteral("rectangle");
+            }
+            return result;
+        };
+        const auto portJson = [&](openvlsi::ObjectId id, const openvlsi::Port &port) {
+            return QJsonObject{{"id", static_cast<qint64>(id)},
+                               {"name", QString::fromStdString(port.name)},
+                               {"layer", static_cast<qint64>(port.layer)},
+                               {"net", port.net == 0 ? QJsonValue{} : QJsonValue(static_cast<qint64>(port.net))},
+                               {"direction", QString::fromStdString(openvlsi::portDirectionName(port.direction))},
+                               {"side", QString::fromStdString(openvlsi::portSideName(port.side))},
+                               {"rectangle", rectJson(port.rectangle)},
+                               {"label", QString::fromStdString(port.label)},
+                               {"visible", port.visible},
+                               {"locked", port.locked}};
+        };
+        const auto deviceJson = [&](openvlsi::ObjectId id, const openvlsi::PlannedDevice &device) {
+            QJsonObject result{{"id", static_cast<qint64>(id)},
+                               {"name", QString::fromStdString(device.name)},
+                               {"device", QString::fromStdString(device.device)},
+                               {"model", QString::fromStdString(device.model)},
+                               {"x", static_cast<qint64>(device.x)},
+                               {"y", static_cast<qint64>(device.y)},
+                               {"width", static_cast<qint64>(device.width)},
+                               {"height", static_cast<qint64>(device.height)}};
+            QJsonArray terminals;
+            for (const auto &[pin, net] : device.terminals)
+                terminals.append(QJsonObject{{"pin", QString::fromStdString(pin)}, {"net", static_cast<qint64>(net)}});
+            result["terminals"] = terminals;
+            return result;
+        };
+        const auto connectionJson = [&](openvlsi::ObjectId id, const openvlsi::PlannedConnection &connection) {
+            return QJsonObject{{"id", static_cast<qint64>(id)},
+                               {"from", static_cast<qint64>(connection.from)},
+                               {"to", static_cast<qint64>(connection.to)},
+                               {"fromPort", static_cast<qint64>(connection.fromPort)},
+                               {"toPort", static_cast<qint64>(connection.toPort)},
+                               {"fromPin", QString::fromStdString(connection.fromPin)},
+                               {"toPin", QString::fromStdString(connection.toPin)},
+                               {"net", static_cast<qint64>(connection.net)},
+                               {"routed", connection.routed}};
+        };
+        const auto instanceJson = [&](openvlsi::ObjectId id, const openvlsi::LayoutInstance &instance) {
+            return QJsonObject{{"id", static_cast<qint64>(id)},
+                               {"cell", static_cast<qint64>(instance.cell)},
+                               {"name", QString::fromStdString(instance.name)},
+                               {"x", static_cast<qint64>(instance.x)},
+                               {"y", static_cast<qint64>(instance.y)},
+                               {"orientation",
+                                QString::fromStdString(openvlsi::orientationName(instance.orientation))}};
+        };
+
+        if (command == QStringLiteral("project.info"))
+            return projectInfo();
+
+        if (command == QStringLiteral("project.open")) {
+            const auto path = params.value(QStringLiteral("path")).toString();
+            if (path.isEmpty())
+                return error(QStringLiteral("Missing project path"));
+            try {
+                if (!setProject(openvlsi::Project::load(path.toStdString())))
+                    return error(QStringLiteral("Unable to open project"));
+                setProjectPath(path);
+                return projectInfo();
+            } catch (const std::exception &exception) {
+                return error(QString::fromUtf8(exception.what()));
+            }
+        }
+
+        if (command == QStringLiteral("project.save")) {
+            if (!project_ || projectPath_.isEmpty())
+                return error(QStringLiteral("No project path"));
+            saveProject();
+            return QJsonObject{{"path", projectPath_}};
+        }
+
+        if (command == QStringLiteral("documents.list")) {
+            QJsonArray tabs;
+            for (int index = 0; index < documents_->count(); ++index) {
+                tabs.append(QJsonObject{{"index", index},
+                                        {"text", documents_->tabText(index)},
+                                        {"current", index == documents_->currentIndex()}});
+            }
+            return QJsonObject{{"tabs", tabs}, {"current", documents_->currentIndex()}};
+        }
+
+        if (command == QStringLiteral("documents.activate")) {
+            int index = params.value(QStringLiteral("index")).toInt(-1);
+            const auto text = params.value(QStringLiteral("text")).toString();
+            if (index < 0 && !text.isEmpty()) {
+                for (int candidate = 0; candidate < documents_->count(); ++candidate) {
+                    if (documents_->tabText(candidate).contains(text, Qt::CaseInsensitive)) {
+                        index = candidate;
+                        break;
+                    }
+                }
+            }
+            if (index < 0 || index >= documents_->count())
+                return error(QStringLiteral("Document tab not found"));
+            documents_->setCurrentIndex(index);
+            return QJsonObject{{"index", index}, {"text", documents_->tabText(index)}};
+        }
+
+        if (command == QStringLiteral("layout.state"))
+            return layoutState();
+
+        if (command == QStringLiteral("layout.select_shape")) {
+            if (!layoutCanvas_)
+                return error(QStringLiteral("Layout canvas is not available"));
+            const auto id =
+                static_cast<openvlsi::ObjectId>(params.value(QStringLiteral("id")).toVariant().toULongLong());
+            if (id == 0)
+                return error(QStringLiteral("Missing shape id"));
+            if (layoutCanvas_->currentTool() != LayoutCanvas::Tool::select &&
+                layoutCanvas_->currentTool() != LayoutCanvas::Tool::move)
+                layoutCanvas_->setTool(LayoutCanvas::Tool::select);
+            selectLayoutShapeItem(id);
+            return layoutState();
+        }
+
+        if (command == QStringLiteral("layout.click_at")) {
+            if (!layoutCanvas_)
+                return error(QStringLiteral("Layout canvas is not available"));
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+            const auto x = params.value(QStringLiteral("x")).toDouble();
+            const auto y = params.value(QStringLiteral("y")).toDouble();
+            const auto point = layoutCanvas_->mapFromScene(QPointF(x, -y));
+            QTest::mouseClick(layoutCanvas_->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+            return QJsonObject{{"x", x}, {"y", y}, {"viewportX", point.x()}, {"viewportY", point.y()}};
+#else
+            return error(QStringLiteral("UI test server is not built"));
+#endif
+        }
+
+        if (command == QStringLiteral("layout.tool")) {
+            if (!layoutCanvas_)
+                return error(QStringLiteral("Layout canvas is not available"));
+            const auto name = params.value(QStringLiteral("name")).toString().toLower();
+            LayoutCanvas::Tool tool = LayoutCanvas::Tool::select;
+            if (name == QStringLiteral("select"))
+                tool = LayoutCanvas::Tool::select;
+            else if (name == QStringLiteral("move"))
+                tool = LayoutCanvas::Tool::move;
+            else if (name == QStringLiteral("path"))
+                tool = LayoutCanvas::Tool::path;
+            else if (name == QStringLiteral("rectangle"))
+                tool = LayoutCanvas::Tool::rectangle;
+            else if (name == QStringLiteral("polygon"))
+                tool = LayoutCanvas::Tool::polygon;
+            else if (name == QStringLiteral("port"))
+                tool = LayoutCanvas::Tool::port;
+            else if (name == QStringLiteral("placeDevice") || name == QStringLiteral("place_device"))
+                tool = LayoutCanvas::Tool::placeDevice;
+            else if (name == QStringLiteral("ruler"))
+                tool = LayoutCanvas::Tool::ruler;
+            else if (name == QStringLiteral("text"))
+                tool = LayoutCanvas::Tool::text;
+            else if (name == QStringLiteral("textPolygon") || name == QStringLiteral("text_polygon"))
+                tool = LayoutCanvas::Tool::textPolygon;
+            else
+                return error(QStringLiteral("Unknown layout tool '%1'").arg(name));
+            layoutCanvas_->setTool(tool);
+            refreshLayoutToolChecks();
+            return QJsonObject{{"tool", toolName(tool)}};
+        }
+
+        if (command == QStringLiteral("layout.fit")) {
+            if (!layoutCanvas_)
+                return error(QStringLiteral("Layout canvas is not available"));
+            layoutCanvas_->fitToContent();
+            return QJsonObject{{"fitted", true}};
+        }
+
+        if (command == QStringLiteral("schematic.state"))
+            return schematicState();
+
+        if (command == QStringLiteral("schematic.select_instance")) {
+            if (!schematicCanvas_)
+                return error(QStringLiteral("Schematic canvas is not available"));
+            const auto id =
+                static_cast<openvlsi::ObjectId>(params.value(QStringLiteral("id")).toVariant().toULongLong());
+            if (id == 0)
+                return error(QStringLiteral("Missing instance id"));
+            schematicCanvas_->selectInstance(id);
+            return schematicState();
+        }
+
+        if (command == QStringLiteral("schematic.clear_selection")) {
+            if (schematicCanvas_)
+                schematicCanvas_->clearSelection();
+            return schematicState();
+        }
+
+        if (command == QStringLiteral("schematic.fit")) {
+            if (!schematicCanvas_)
+                return error(QStringLiteral("Schematic canvas is not available"));
+            schematicCanvas_->fitToContent();
+            return QJsonObject{{"fitted", true}};
+        }
+
+        if (command == QStringLiteral("schematic.click_at")) {
+            if (!schematicCanvas_)
+                return error(QStringLiteral("Schematic canvas is not available"));
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+            const auto x = params.value(QStringLiteral("x")).toDouble();
+            const auto y = params.value(QStringLiteral("y")).toDouble();
+            const auto point = schematicCanvas_->mapFromScene(QPointF(x, -y));
+            QTest::mouseClick(schematicCanvas_->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+            return QJsonObject{{"x", x}, {"y", y}, {"viewportX", point.x()}, {"viewportY", point.y()}};
+#else
+            return error(QStringLiteral("UI test server is not built"));
+#endif
+        }
+
+        if (command == QStringLiteral("layout.ports") || command == QStringLiteral("layout.planned_devices") ||
+            command == QStringLiteral("layout.planned_connections") || command == QStringLiteral("layout.instances") ||
+            command == QStringLiteral("properties.state") || command == QStringLiteral("layout.only_ports")) {
+            if (!project_)
+                return error(QStringLiteral("No project loaded"));
+            const auto cell = project_->project().layoutCells.find(activeLayoutId_);
+            if (cell == project_->project().layoutCells.end())
+                return error(QStringLiteral("No active layout"));
+            if (command == QStringLiteral("layout.ports")) {
+                QJsonArray ports;
+                for (const auto &[id, port] : cell->second.ports)
+                    ports.append(portJson(id, port));
+                return QJsonObject{{"ports", ports}};
+            }
+            if (command == QStringLiteral("layout.planned_devices")) {
+                QJsonArray devices;
+                for (const auto &[id, device] : cell->second.plannedDevices)
+                    devices.append(deviceJson(id, device));
+                return QJsonObject{{"plannedDevices", devices}};
+            }
+            if (command == QStringLiteral("layout.planned_connections")) {
+                QJsonArray connections;
+                for (const auto &[id, connection] : cell->second.plannedConnections)
+                    connections.append(connectionJson(id, connection));
+                return QJsonObject{{"plannedConnections", connections}};
+            }
+            if (command == QStringLiteral("layout.instances")) {
+                QJsonArray instances;
+                for (const auto &[id, instance] : cell->second.instances)
+                    instances.append(instanceJson(id, instance));
+                return QJsonObject{{"instances", instances}};
+            }
+            if (command == QStringLiteral("layout.only_ports")) {
+                layoutOnlyPorts_ = params.value(QStringLiteral("enabled")).toBool();
+                refreshLayout();
+                return layoutState();
+            }
+            // properties.state mirrors the current canvas selection in model
+            // terms, which is more stable than reading panel widget text.
+            QJsonArray selectionDetails;
+            const auto state = layoutCanvas_ ? layoutCanvas_->selectionState() : LayoutSelectionState{};
+            for (const auto id : state.figureIds) {
+                if (const auto shape = cell->second.shapes.find(id); shape != cell->second.shapes.end()) {
+                    selectionDetails.append(shapeJson(id, shape->second));
+                } else if (const auto port = cell->second.ports.find(id); port != cell->second.ports.end()) {
+                    selectionDetails.append(portJson(id, port->second));
+                } else if (const auto device = cell->second.plannedDevices.find(id);
+                           device != cell->second.plannedDevices.end()) {
+                    selectionDetails.append(deviceJson(id, device->second));
+                } else if (const auto instance = cell->second.instances.find(id);
+                           instance != cell->second.instances.end()) {
+                    selectionDetails.append(instanceJson(id, instance->second));
+                }
+            }
+            return QJsonObject{{"selection", selectionDetails}};
+        }
+
+        if (command == QStringLiteral("drc.state")) {
+            return QJsonObject{{"drcLayout", static_cast<qint64>(drcLayoutId_)},
+                               {"activeReport", static_cast<qint64>(activeReportId_)}};
+        }
+
+        if (command == QStringLiteral("simulation.state")) {
+            return QJsonObject{{"activeSimulation", static_cast<qint64>(activeSimulationId_)},
+                               {"graphTabs", graphTabs_ ? graphTabs_->count() : 0}};
+        }
+
+        if (command == QStringLiteral("action.trigger")) {
+            const auto name = params.value(QStringLiteral("action")).toString();
+            if (name.isEmpty())
+                return error(QStringLiteral("Missing action name"));
+            for (auto *action : findChildren<QAction *>()) {
+                const auto text = QString(action->text()).remove(QLatin1Char('&'));
+                if (text != name && action->objectName() != name)
+                    continue;
+                QTimer::singleShot(0, action, [action] {
+                    if (action->isEnabled())
+                        action->trigger();
+                });
+                return QJsonObject{{"scheduled", true}, {"action", name}};
+            }
+            return error(QStringLiteral("Action not found"));
+        }
+
+        return error(QStringLiteral("Unknown ui command '%1'").arg(command));
     }
 
   private:
@@ -17160,6 +17603,10 @@ class AppWindowAdapter final : public AppWindow {
     void show() override { window_->show(); }
     void resize(int width, int height) override { window_->resize(width, height); }
     void showMessage(const QString &message) override { window_->statusBar()->showMessage(message); }
+    QWidget *widget() override { return window_.get(); }
+    QJsonObject handleUiCommand(const QString &command, const QJsonObject &params) override {
+        return window_->handleUiCommand(command, params);
+    }
 
   private:
     std::unique_ptr<DocumentWindow> window_;

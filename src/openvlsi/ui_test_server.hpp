@@ -1,0 +1,45 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+#include <QSet>
+#include <QString>
+
+#include <functional>
+#include <memory>
+
+class QWebSocket;
+class QWebSocketServer;
+class QWidget;
+
+// In-process JSON/WebSocket automation server used by the headless UI tests.
+//
+// The server is intentionally self-contained: it exposes a generic widget
+// tree, selector-based input/property commands and an application hook for
+// canvas/project-specific commands. It is disabled unless the application is
+// started with --ui-test-port (or OPENVLSI_UI_TEST_PORT).
+class UiTestServer : public QObject {
+  public:
+    using UiCommandHandler = std::function<QJsonObject(const QString &, const QJsonObject &)>;
+
+    UiTestServer(QWidget *root, UiCommandHandler uiHandler, QObject *parent = nullptr);
+    ~UiTestServer() override;
+
+    bool start(quint16 port, const QString &token = {});
+    void stop();
+    quint16 port() const;
+    QString errorString() const;
+
+  private:
+    void acceptConnection();
+    void handleMessage(QWebSocket *socket, const QString &message);
+    QJsonObject dispatch(const QString &command, const QJsonObject &params);
+    QJsonObject sendResponse(QWebSocket *socket, const QJsonValue &id, const QJsonObject &response);
+
+    QWidget *root_ = nullptr;
+    UiCommandHandler uiHandler_;
+    std::unique_ptr<QWebSocketServer> server_;
+    QSet<QWebSocket *> clients_;
+    QString token_;
+    QString error_;
+};
