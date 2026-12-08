@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <set>
 #include <utility>
@@ -101,6 +102,40 @@ QPolygonF pathPolygon(QPointF start, QPointF end, qreal width) {
     return polygon;
 }
 
+QPolygonF portSideMarkerPolygon(const QRectF &rectangle, openvlsi::PortSide side) {
+    const qreal marker = std::max<qreal>(1.0, std::min(rectangle.width(), rectangle.height()) * 0.45);
+    const qreal halfBase = marker * 0.6;
+    const qreal height = marker * 0.42;
+    const qreal gap = std::max<qreal>(
+        1.0, std::min((rectangle.width() + rectangle.height()) * 0.04,
+                      std::min(rectangle.width(), rectangle.height()) * 0.35));
+    const auto center = rectangle.center();
+    QPolygonF polygon;
+    switch (side) {
+    case openvlsi::PortSide::left:
+        polygon << QPointF(rectangle.left() - gap - height, center.y())
+                << QPointF(rectangle.left() - gap, center.y() - halfBase)
+                << QPointF(rectangle.left() - gap, center.y() + halfBase);
+        break;
+    case openvlsi::PortSide::right:
+        polygon << QPointF(rectangle.right() + gap + height, center.y())
+                << QPointF(rectangle.right() + gap, center.y() - halfBase)
+                << QPointF(rectangle.right() + gap, center.y() + halfBase);
+        break;
+    case openvlsi::PortSide::top:
+        polygon << QPointF(center.x(), rectangle.top() - gap - height)
+                << QPointF(center.x() - halfBase, rectangle.top() - gap)
+                << QPointF(center.x() + halfBase, rectangle.top() - gap);
+        break;
+    case openvlsi::PortSide::bottom:
+        polygon << QPointF(center.x(), rectangle.bottom() + gap + height)
+                << QPointF(center.x() - halfBase, rectangle.bottom() + gap)
+                << QPointF(center.x() + halfBase, rectangle.bottom() + gap);
+        break;
+    }
+    return polygon;
+}
+
 QBrush brushFor(const LayerStyle &style, qreal alpha, bool patterns) {
     if (style.pattern == Qt::NoBrush)
         return QBrush(Qt::NoBrush);
@@ -153,7 +188,8 @@ void paintText(QPainter &painter, const QRectF &rectangle, const QString &text, 
 
 void paintModel(QPainter &painter, const LayoutPreviewModel &model, const LayoutRenderer::LayerStyleMap &styles,
                 const LayoutRenderer::DeviceStyleMap &deviceStyles, const DisplayTransform &transform,
-                const LayoutRenderer::PaintOptions &options) {
+                const LayoutRenderer::PaintOptions &options, const QRectF *clip = nullptr,
+                const std::vector<int> *shapeIndices = nullptr) {
     const auto accent = uiColor(UiColor::Accent4);
     std::map<int, QString> netTypes;
     for (const auto &net : model.nets)
@@ -169,15 +205,57 @@ void paintModel(QPainter &painter, const LayoutPreviewModel &model, const Layout
             return true;
         return options.hiddenNetTypes.find(type->second) == options.hiddenNetTypes.end();
     };
-
-    for (const auto &connection : model.plannedConnections) {
-        QPen pen(accent);
-        pen.setCosmetic(true);
-        pen.setWidthF(1.5);
-        painter.setPen(pen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawLine(transform.map(connection.line.p1()), transform.map(connection.line.p2()));
-    }
+    // Scene-space bounds of one preview primitive. Kept next to the painter so
+    // the tiled renderer can reject everything outside a tile before issuing
+    // any QPainter call.
+    const auto shapeBounds = [&](const LayoutPreviewShape &shape) -> QRectF {
+        if (shape.kind == LayoutPreviewShape::Kind::text)
+            return transform.map(shape.textRectangle);
+        if (shape.kind == LayoutPreviewShape::Kind::path) {
+            if (shape.centerline.empty())
+                return {};
+            qreal minX = std::numeric_limits<qreal>::max();
+            qreal minY = std::numeric_limits<qreal>::max();
+            qreal maxX = std::numeric_limits<qreal>::lowest();
+            qreal maxY = std::numeric_limits<qreal>::lowest();
+            for (const auto &point : shape.centerline) {
+                const auto mapped = transform.map(point);
+                minX = std::min(minX, mapped.x());
+                minY = std::min(minY, mapped.y());
+                maxX = std::max(maxX, mapped.x());
+                maxY = std::max(maxY, mapped.y());
+            }
+            qreal maxWidth = shape.width;
+            for (const auto width : shape.segmentWidths)
+                maxWidth = std::max(maxWidth, width);
+            const qreal half = std::max<qreal>(0.0, maxWidth * transform.scale * 0.5);
+            return QRectF(QPointF(minX - half, minY - half), QPointF(maxX + half, maxY + half));
+        }
+        if (shape.polygon.empty())
+            return {};
+        qreal minX = std::numeric_limits<qreal>::max();
+        qreal minY = std::numeric_limits<qreal>::max();
+        qreal maxX = std::numeric_limits<qreal>::lowest();
+        qreal maxY = std::numeric_limits<qreal>::lowest();
+        for (const auto &point : shape.polygon) {
+            const auto mapped = transform.map(point);
+            minX = std::min(minX, mapped.x());
+            minY = std::min(minY, mapped.y());
+            maxX = std::max(maxX, mapped.x());
+            maxY = std::max(maxY, mapped.y());
+        }
+        return QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
+    };
+    const auto visibleRect = [&](const QRectF &rectangle) {
+        return !clip || (rectangle.isValid() && clip->intersects(rectangle));
+    };
+    const auto shapeCount = shapeIndices ? shapeIndices->size() : model.shapes.size();
+    const auto shapeAt = [&](std::size_t position) -> const LayoutPreviewShape * {
+        const auto index = shapeIndices ? (*shapeIndices)[position] : static_cast<int>(position);
+        if (index < 0 || index >= static_cast<int>(model.shapes.size()))
+            return nullptr;
+        return &model.shapes[static_cast<std::size_t>(index)];
+    };
 
     if (options.showRows) {
         QPen pen(QColor(120, 120, 120, 150), 0.8);
@@ -185,30 +263,45 @@ void paintModel(QPainter &painter, const LayoutPreviewModel &model, const Layout
         pen.setStyle(Qt::DotLine);
         painter.setPen(pen);
         painter.setBrush(Qt::NoBrush);
-        for (const auto &row : model.rows)
-            painter.drawRect(transform.map(row.rectangle));
+        for (const auto &row : model.rows) {
+            const auto rectangle = transform.map(row.rectangle);
+            if (visibleRect(rectangle))
+                painter.drawRect(rectangle);
+        }
     }
     if (options.showBlockages) {
         QPen pen(QColor(180, 60, 60, 190), 0.8);
         pen.setCosmetic(true);
         painter.setPen(pen);
         painter.setBrush(QColor(180, 60, 60, 45));
-        for (const auto &blockage : model.blockages)
-            painter.drawRect(transform.map(blockage.rectangle));
+        for (const auto &blockage : model.blockages) {
+            const auto rectangle = transform.map(blockage.rectangle);
+            if (visibleRect(rectangle))
+                painter.drawRect(rectangle);
+        }
     }
     if (options.showGuides) {
         for (const auto &guide : model.guides) {
             QPen pen(guide.congested ? QColor(220, 38, 38, 220) : QColor(14, 165, 233, 220), 1.0);
             pen.setCosmetic(true);
             pen.setStyle(Qt::DashLine);
+            const auto rectangle = transform.map(guide.rectangle);
+            if (!visibleRect(rectangle))
+                continue;
             painter.setPen(pen);
             painter.setBrush(Qt::NoBrush);
-            painter.drawRect(transform.map(guide.rectangle));
+            painter.drawRect(rectangle);
         }
     }
 
-    for (const auto &shape : model.shapes) {
+    for (std::size_t shapePosition = 0; shapePosition < shapeCount; ++shapePosition) {
+        const auto *shapePtr = shapeAt(shapePosition);
+        if (!shapePtr)
+            continue;
+        const auto &shape = *shapePtr;
         if (!layerVisible(shape.layer) || !netVisible(shape.netId, shape.special))
+            continue;
+        if (!visibleRect(shapeBounds(shape)))
             continue;
         const auto style = styleFor(shape.layer, styles, deviceStyles);
         if (shape.kind == LayoutPreviewShape::Kind::text)
@@ -257,29 +350,77 @@ void paintModel(QPainter &painter, const LayoutPreviewModel &model, const Layout
                 options.hiddenInstanceCategories.find(device.category) != options.hiddenInstanceCategories.end())
                 continue;
             const auto rectangle = transform.map(device.rectangle);
-            QColor fill = accent;
-            fill.setAlphaF(std::clamp(options.shapeAlpha / 255.0, 0.0, 1.0) * 0.5);
-            painter.setPen(penFor(LayerStyle{accent, Qt::SolidPattern}, options.outlineWidth));
-            painter.setBrush(fill);
-            painter.drawRoundedRect(rectangle, 2.0, 2.0);
-            if (options.showLabels && rectangle.height() > 10.0) {
-                QFont font = painter.font();
-                font.setPixelSize(std::max(6, static_cast<int>(rectangle.height() * 0.2)));
-                painter.setFont(font);
-                painter.setPen(accent);
-                painter.drawText(rectangle.adjusted(3, 2, -3, -2), Qt::AlignCenter, device.name);
+            if (!visibleRect(rectangle))
+                continue;
+            if (!device.pins.isEmpty()) {
+                const auto diameter = std::max<qreal>(0.0, std::min(rectangle.width(), rectangle.height()));
+                if (diameter <= 0.0)
+                    continue;
+                const QRectF circle(rectangle.center().x() - diameter * 0.5,
+                                    rectangle.center().y() - diameter * 0.5, diameter, diameter);
+                QColor fill = device.portLike ? accent : uiColor(UiColor::Border1);
+                fill.setAlpha(255);
+                painter.setPen(penFor(LayerStyle{uiColor(UiColor::Text2), Qt::SolidPattern}, options.outlineWidth));
+                painter.setBrush(fill);
+                painter.drawEllipse(circle);
+                const auto pinRadius = std::max<qreal>(1.0, diameter * 0.075);
+                const auto radius = diameter * 0.5 - pinRadius;
+                constexpr qreal kPi = 3.14159265358979323846;
+                painter.setPen(penFor(LayerStyle{uiColor(UiColor::Text2), Qt::SolidPattern}, 1.0));
+                painter.setBrush(uiColor(UiColor::Background2));
+                for (int index = 0; index < device.pins.size(); ++index) {
+                    const qreal angle = -kPi * 0.5 + (2.0 * kPi * index) / static_cast<qreal>(device.pins.size());
+                    painter.drawEllipse(QPointF(circle.center().x() + radius * std::cos(angle),
+                                                circle.center().y() + radius * std::sin(angle)),
+                                        pinRadius, pinRadius);
+                }
+                if (options.showLabels && !device.name.isEmpty()) {
+                    QFont font = painter.font();
+                    qreal pixelSize = std::max<qreal>(1.0, diameter * 0.22);
+                    font.setPixelSize(std::max(1, static_cast<int>(std::lround(pixelSize))));
+                    QFontMetricsF metrics(font);
+                    const auto available = circle.width() * 0.74;
+                    const auto textWidth = metrics.horizontalAdvance(device.name);
+                    if (textWidth > available && textWidth > 0.0) {
+                        pixelSize *= available / textWidth;
+                        font.setPixelSize(std::max(1, static_cast<int>(std::lround(pixelSize))));
+                    }
+                    painter.setFont(font);
+                    painter.setPen(uiColor(UiColor::Text1));
+                    painter.drawText(circle, Qt::AlignCenter | Qt::TextSingleLine, device.name);
+                }
+            } else {
+                QColor fill = accent;
+                fill.setAlphaF(std::clamp(options.shapeAlpha / 255.0, 0.0, 1.0) * 0.5);
+                painter.setPen(penFor(LayerStyle{accent, Qt::SolidPattern}, options.outlineWidth));
+                painter.setBrush(fill);
+                painter.drawRoundedRect(rectangle, 2.0, 2.0);
+                if (options.showLabels && rectangle.height() > 10.0) {
+                    QFont font = painter.font();
+                    font.setPixelSize(std::max(6, static_cast<int>(rectangle.height() * 0.2)));
+                    painter.setFont(font);
+                    painter.setPen(accent);
+                    painter.drawText(rectangle.adjusted(3, 2, -3, -2), Qt::AlignCenter, device.name);
+                }
             }
         }
     }
 
     // Text labels stay above geometry and below port overlays, matching the
     // canvas z-order.
-    for (const auto &shape : model.shapes) {
+    for (std::size_t shapePosition = 0; shapePosition < shapeCount; ++shapePosition) {
+        const auto *shapePtr = shapeAt(shapePosition);
+        if (!shapePtr)
+            continue;
+        const auto &shape = *shapePtr;
         if (shape.kind != LayoutPreviewShape::Kind::text || !layerVisible(shape.layer) ||
             !netVisible(shape.netId, shape.special))
             continue;
+        const auto rectangle = transform.map(shape.textRectangle);
+        if (!visibleRect(rectangle))
+            continue;
         const auto style = styleFor(shape.layer, styles, deviceStyles);
-        paintText(painter, transform.map(shape.textRectangle), shape.text, style, options);
+        paintText(painter, rectangle, shape.text, style, options);
     }
 
     if (options.showPorts) {
@@ -289,6 +430,8 @@ void paintModel(QPainter &painter, const LayoutPreviewModel &model, const Layout
             const auto style =
                 port.intrinsic ? LayerStyle{accent, Qt::SolidPattern} : styleFor(port.layer, styles, deviceStyles);
             const auto rectangle = transform.map(port.rectangle);
+            if (!visibleRect(rectangle))
+                continue;
             QPen pen = penFor(style, options.outlineWidth);
             pen.setStyle(Qt::DashLine);
             painter.setPen(pen);
@@ -296,6 +439,9 @@ void paintModel(QPainter &painter, const LayoutPreviewModel &model, const Layout
             fill.setAlphaF(std::clamp(options.portAlpha / 255.0, 0.0, 1.0));
             painter.setBrush(fill);
             painter.drawRect(rectangle);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(style.color);
+            painter.drawPolygon(portSideMarkerPolygon(rectangle, port.side));
             if (options.showLabels && rectangle.height() > 8.0 && !port.label.isEmpty()) {
                 QFont font = painter.font();
                 font.setPixelSize(std::max(5, static_cast<int>(rectangle.height() * 0.35)));
@@ -303,6 +449,21 @@ void paintModel(QPainter &painter, const LayoutPreviewModel &model, const Layout
                 drawHaloText(painter, rectangle.adjusted(2, 1, -2, -1), Qt::AlignCenter, port.label, style.color);
             }
         }
+    }
+
+    // Planned connections stay above devices and ports, matching the canvas
+    // stacking order.
+    for (const auto &connection : model.plannedConnections) {
+        const auto p1 = transform.map(connection.line.p1());
+        const auto p2 = transform.map(connection.line.p2());
+        if (!visibleRect(QRectF(p1, p2).normalized()))
+            continue;
+        QPen pen(accent);
+        pen.setCosmetic(true);
+        pen.setWidthF(1.5);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(p1, p2);
     }
 }
 
@@ -504,6 +665,7 @@ LayoutPreviewModel buildLayoutDevicePreviewModel(const LayoutDeviceCell &device)
         preview.layer.number = port.layer;
         preview.layer.datatype = port.datatype;
         preview.rectangle = QRectF(port.rectangle.x, port.rectangle.y, port.rectangle.width, port.rectangle.height);
+        preview.side = port.side;
         preview.label = QString::fromStdString(port.label.empty() ? port.name : port.label);
         model.ports.push_back(std::move(preview));
     }
@@ -628,6 +790,7 @@ LayoutPreviewModel buildLayoutCellPreviewModel(const Project &project, const Lay
                 preview.layer = layer;
                 preview.kind = LayoutPreviewShape::Kind::text;
                 preview.text = QString::fromStdString(shape.text);
+                preview.textGroup = shape.textGroup;
                 const auto first = applyTransformChain({shape.rectangle.x, shape.rectangle.y}, chain);
                 const auto second = applyTransformChain(
                     {shape.rectangle.x + shape.rectangle.width, shape.rectangle.y + shape.rectangle.height}, chain);
@@ -646,6 +809,7 @@ LayoutPreviewModel buildLayoutCellPreviewModel(const Project &project, const Lay
                 preview.layer = layer;
                 preview.kind = LayoutPreviewShape::Kind::path;
                 preview.width = shape.width;
+                preview.textGroup = shape.textGroup;
                 preview.segmentWidths.reserve(shape.segmentWidths.size());
                 for (const auto width : shape.segmentWidths)
                     preview.segmentWidths.push_back(static_cast<qreal>(width));
@@ -679,6 +843,7 @@ LayoutPreviewModel buildLayoutCellPreviewModel(const Project &project, const Lay
             LayoutPreviewShape preview;
             preview.layer = layer;
             preview.kind = LayoutPreviewShape::Kind::polygon;
+            preview.textGroup = shape.textGroup;
             if (shape.polygon.size() >= 3) {
                 for (const auto &point : shape.polygon) {
                     const auto mapped = applyTransformChain({point.x, point.y}, chain);
@@ -721,6 +886,7 @@ LayoutPreviewModel buildLayoutCellPreviewModel(const Project &project, const Lay
                     polygon << QPointF(mapped.x, mapped.y);
                 }
                 preview.rectangle = polygon.boundingRect();
+                preview.side = port.side;
                 preview.label = QString::fromStdString(port.label.empty() ? port.name : port.label);
                 includeRect(bounds, valid, preview.rectangle);
                 model.ports.push_back(std::move(preview));
@@ -937,7 +1103,7 @@ void LayoutRenderer::paintFitted(QPainter &painter, const LayoutPreviewModel &mo
     painter.save();
     painter.setClipRect(target);
     painter.setRenderHint(QPainter::Antialiasing);
-    paintModel(painter, model, styles, deviceStyles, transform, options);
+    paintModel(painter, model, styles, deviceStyles, transform, options, nullptr, nullptr);
     painter.restore();
 }
 
@@ -948,7 +1114,7 @@ void LayoutRenderer::paintAt(QPainter &painter, const LayoutPreviewModel &model,
     const auto transform = centeredTransform(model.bounds, center);
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    paintModel(painter, model, styles, deviceStyles, transform, options);
+    paintModel(painter, model, styles, deviceStyles, transform, options, nullptr, nullptr);
     painter.restore();
 }
 
@@ -960,7 +1126,20 @@ void LayoutRenderer::paintAtOrigin(QPainter &painter, const LayoutPreviewModel &
     transform.offset = origin;
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    paintModel(painter, model, styles, deviceStyles, transform, options);
+    paintModel(painter, model, styles, deviceStyles, transform, options, nullptr, nullptr);
+    painter.restore();
+}
+
+void LayoutRenderer::paintClipped(QPainter &painter, const LayoutPreviewModel &model, const LayerStyleMap &styles,
+                                  const DeviceStyleMap &deviceStyles, QPointF origin, const QRectF &clip,
+                                  const std::vector<int> &shapeIndices, const PaintOptions &options) {
+    if (model.empty() || !clip.isValid())
+        return;
+    DisplayTransform transform;
+    transform.offset = origin;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    paintModel(painter, model, styles, deviceStyles, transform, options, &clip, &shapeIndices);
     painter.restore();
 }
 

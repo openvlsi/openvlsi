@@ -48,11 +48,15 @@ struct LayoutPreviewShape {
     QString net;
     int netId = 0;
     bool special = false;
+    // Non-zero for polygons that belong to a text group; the canvas keeps
+    // those as a single interactive item and does not tile them separately.
+    ObjectId textGroup = 0;
 };
 
 struct LayoutPreviewPort {
     LayoutPreviewLayer layer;
     QRectF rectangle;
+    PortSide side = PortSide::left;
     QString label;
     QString net;
     int netId = 0;
@@ -68,6 +72,9 @@ struct LayoutPreviewPlannedDevice {
     QString category;
     QString module;
     QString orientation;
+    // Terminal circles drawn on the device. Empty falls back to a plain box.
+    QStringList pins;
+    bool portLike = false;
 };
 
 struct LayoutPreviewNet {
@@ -208,6 +215,12 @@ class LayoutRenderer {
     static void paintAtOrigin(QPainter &painter, const LayoutPreviewModel &model, const LayerStyleMap &styles,
                               const DeviceStyleMap &deviceStyles, QPointF origin,
                               const PaintOptions &options = LayoutPaintOptions{});
+    // Paints only the primitives that intersect \a clip (scene coordinates,
+    // positive Y downwards) and, when \a shapeIndices is non-empty, only the
+    // listed entries of model.shapes. Used by the tiled canvas renderer.
+    static void paintClipped(QPainter &painter, const LayoutPreviewModel &model, const LayerStyleMap &styles,
+                             const DeviceStyleMap &deviceStyles, QPointF origin, const QRectF &clip,
+                             const std::vector<int> &shapeIndices, const PaintOptions &options = LayoutPaintOptions{});
 };
 
 } // namespace openvlsi

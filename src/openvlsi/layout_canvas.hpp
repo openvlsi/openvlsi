@@ -139,6 +139,14 @@ class LayoutCanvas : public QGraphicsView {
                               std::function<void(std::vector<openvlsi::ObjectId>)> deleted,
                               std::function<void()> changed) = 0;
     virtual void setLayerStyles(const std::map<openvlsi::ObjectId, LayerStyle> &styles) = 0;
+    // Static layout geometry painted by the tiled renderer below the
+    // interaction items. Only filled primitives are expected here; text and
+    // routed paths stay as items until they are migrated.
+    virtual void setTileModel(const openvlsi::LayoutPreviewModel &model,
+                              const openvlsi::LayoutRenderer::LayerStyleMap &styles,
+                              const openvlsi::LayoutRenderer::DeviceStyleMap &deviceStyles,
+                              const openvlsi::LayoutRenderer::PaintOptions &options) = 0;
+    virtual void clearTileModel() = 0;
     virtual void setRectangleStyle(const LayerStyle &style) = 0;
     virtual void fitToContent() = 0;
     // Centers the view on a layout-space rectangle and marks it with a
@@ -236,6 +244,17 @@ QGraphicsItem *createLayoutPlannedConnectionLabelItem(const QString &text);
 QPointF layoutResizeHandlePosition(const QRectF &rect, int handle);
 QGraphicsItem *createLayoutResizeHandleItem(openvlsi::ObjectId shapeId, int handle);
 QGraphicsItem *createLayoutPolygonHandleItem(openvlsi::ObjectId shapeId, int index);
+
+// Interaction proxies for filled primitives painted by the tile renderer. The
+// item owns the hit shape and selection halo; the base fill comes from the
+// renderer. While a drag is in progress the canvas forces the live geometry to
+// paint so the stale tile is hidden.
+QGraphicsItem *createLayoutShapeRectProxy(openvlsi::ObjectId id, const QRectF &rect, const LayerStyle &style,
+                                          bool readOnly);
+QGraphicsItem *createLayoutShapePolygonProxy(openvlsi::ObjectId id, const QPolygonF &polygon, const LayerStyle &style,
+                                             bool readOnly);
+QGraphicsItem *createLayoutTextProxy(openvlsi::ObjectId id, const QString &text, const QRectF &rectangle,
+                                     const LayerStyle &style, bool readOnly);
 
 // Paints a prepared preview model as a non-interactive child item. Used for
 // instance contents so the canvas and the Properties preview share one

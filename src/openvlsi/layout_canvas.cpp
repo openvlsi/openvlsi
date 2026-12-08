@@ -1,6 +1,7 @@
 #include "layout_canvas.hpp"
 
 #include "layout_render.hpp"
+#include "layout_tile_renderer.hpp"
 
 #include "ui_colors.hpp"
 #include "ui_helpers.hpp"
@@ -39,6 +40,15 @@
 #include <set>
 
 namespace {
+
+// Marker interface so the canvas can force interaction proxies to paint their
+// live geometry while a drag or resize is in progress.
+class LayoutShapeProxy {
+  public:
+    virtual ~LayoutShapeProxy() = default;
+    virtual void setForcePaint(bool force) = 0;
+};
+
 class LayoutPreviewGraphicsItem : public QGraphicsItem {
   public:
     LayoutPreviewGraphicsItem(const openvlsi::LayoutPreviewModel &model, openvlsi::LayoutRenderer::LayerStyleMap styles,
@@ -59,10 +69,17 @@ class LayoutPreviewGraphicsItem : public QGraphicsItem {
 
     QRectF boundingRect() const override { return bounds_; }
 
-    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override {
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *) override {
         if (!model_)
             return;
-        openvlsi::LayoutRenderer::paintAtOrigin(*painter, *model_, styles_, deviceStyles_, QPointF(0.0, 0.0), options_);
+        // Rasterize through the tiled renderer: the whole flattened model is no
+        // longer repainted on every exposure, and panning reuses tiles.
+        const auto exposed = option && option->exposedRect.isValid() ? option->exposedRect : bounds_;
+        if (tiled_)
+            renderer_.paint(*painter, painter->deviceTransform(), exposed);
+        else
+            openvlsi::LayoutRenderer::paintAtOrigin(*painter, *model_, styles_, deviceStyles_, QPointF(0.0, 0.0),
+                                                   options_);
     }
 
   private:
@@ -75,8 +92,15 @@ class LayoutPreviewGraphicsItem : public QGraphicsItem {
                              model_->bounds.width(), model_->bounds.height());
         }
         setAcceptedMouseButtons(Qt::NoButton);
+        // Tiling pays off for large flattened cells; small standard-cell
+        // previews are cheaper to paint directly.
+        tiled_ = model_ && model_->shapes.size() > 512;
+        if (tiled_)
+            renderer_.setModel(model_, styles_, deviceStyles_, options_);
     }
 
+    bool tiled_ = false;
+    LayoutTileRenderer renderer_;
     std::optional<openvlsi::LayoutPreviewModel> ownedModel_;
     const openvlsi::LayoutPreviewModel *model_ = nullptr;
     openvlsi::LayoutRenderer::LayerStyleMap styles_;
@@ -1102,6 +1126,115 @@ QGraphicsItem *createLayoutPolygonHandleItem(openvlsi::ObjectId shapeId, int ind
 
 namespace {
 
+template <typename Base, typename Geometry>
+class LayoutShapeProxyItem : public Base, public LayoutShapeProxy {
+  public:
+    LayoutShapeProxyItem(openvlsi::ObjectId id, const Geometry &geometry, const LayerStyle &style, bool readOnly)
+        : Base(geometry), fill_(style.color), pattern_(style.pattern) {
+        this->setData(0, QVariant::fromValue<qulonglong>(id));
+        // The tiled renderer paints the fill; the item must not paint over it.
+        Base::setPen(Qt::NoPen);
+        Base::setBrush(Qt::NoBrush);
+        if (!readOnly) {
+            this->setFlag(QGraphicsItem::ItemIsSelectable);
+            this->setFlag(QGraphicsItem::ItemIsMovable);
+        }
+    }
+
+    void setForcePaint(bool force) override {
+        force_ = force;
+        this->update();
+    }
+
+    QRectF boundingRect() const override { return Base::boundingRect().adjusted(-8.0, -8.0, 8.0, 8.0); }
+
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override {
+        if (!force_ && !this->isSelected())
+            return;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (force_) {
+            QColor fill = fill_;
+            fill.setAlpha(110);
+            QPen outline(fill_);
+            outline.setWidthF(1.0);
+            painter->setPen(outline);
+            painter->setBrush(pattern_ == Qt::NoBrush ? QBrush(Qt::NoBrush) : QBrush(fill, pattern_));
+            drawGeometry(painter);
+        }
+        const auto accent = openvlsi::uiColor(openvlsi::UiColor::Accent5);
+        QColor halo = accent;
+        halo.setAlpha(80);
+        QPen haloPen(halo);
+        haloPen.setCosmetic(true);
+        haloPen.setWidthF(6.0);
+        painter->setPen(haloPen);
+        painter->setBrush(Qt::NoBrush);
+        drawGeometry(painter);
+        QPen pen(accent);
+        pen.setCosmetic(true);
+        pen.setWidthF(2.0);
+        painter->setPen(pen);
+        drawGeometry(painter);
+        painter->restore();
+    }
+
+  private:
+    void drawGeometry(QPainter *painter) {
+        if constexpr (std::is_same_v<Base, QGraphicsRectItem>)
+            painter->drawRect(this->rect());
+        else
+            painter->drawPolygon(this->polygon());
+    }
+
+    QColor fill_;
+    Qt::BrushStyle pattern_ = Qt::SolidPattern;
+    bool force_ = false;
+};
+
+using LayoutShapeRectProxy = LayoutShapeProxyItem<QGraphicsRectItem, QRectF>;
+using LayoutShapePolygonProxy = LayoutShapeProxyItem<QGraphicsPolygonItem, QPolygonF>;
+
+// Text follows the same pattern: the tile renderer paints the glyphs, the item
+// provides the hit area and, when selected or dragged, the live text/selection
+// box.
+class LayoutTextProxyItem : public QGraphicsSimpleTextItem {
+  public:
+    LayoutTextProxyItem(openvlsi::ObjectId id, const QString &text, const QRectF &rectangle, const LayerStyle &style,
+                        bool readOnly)
+        : QGraphicsSimpleTextItem(text) {
+        setData(0, QVariant::fromValue<qulonglong>(id));
+        QFont font = this->font();
+        font.setPixelSize(std::max(1, static_cast<int>(rectangle.height())));
+        setFont(font);
+        setBrush(QBrush(style.color));
+        auto halo = openvlsi::uiColor(openvlsi::UiColor::Background2);
+        halo.setAlpha(225);
+        QPen haloPen(halo, 2.0);
+        haloPen.setCosmetic(true);
+        setPen(haloPen);
+        setPos(rectangle.topLeft());
+        if (!readOnly) {
+            setFlag(QGraphicsItem::ItemIsSelectable);
+            setFlag(QGraphicsItem::ItemIsMovable);
+        }
+    }
+
+    QRectF boundingRect() const override { return QGraphicsSimpleTextItem::boundingRect().adjusted(-6, -6, 6, 6); }
+
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override {
+        QGraphicsSimpleTextItem::paint(painter, option, widget);
+        const auto accent = openvlsi::uiColor(openvlsi::UiColor::Accent5);
+        QPen pen(accent);
+        pen.setCosmetic(true);
+        pen.setWidthF(1.5);
+        pen.setStyle(Qt::DashLine);
+        painter->setPen(pen);
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRect(QGraphicsSimpleTextItem::boundingRect());
+    }
+};
+
 class LayoutCanvasImpl : public LayoutCanvas {
   public:
     explicit LayoutCanvasImpl(QWidget *parent = nullptr) : LayoutCanvas(parent) {
@@ -1126,6 +1259,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
     }
 
     void setTool(Tool tool) override {
+        endInteractivePaint();
         clearLayoutNetHighlight();
         // A mode switch starts a fresh click cycle.
         hasLastFigureClick_ = false;
@@ -1454,6 +1588,8 @@ class LayoutCanvasImpl : public LayoutCanvas {
         cyclingFigureId_ = 0;
         hasLastFigureClick_ = false;
         suppressFigureContextMenu_ = false;
+        interactivePaint_ = false;
+        clearTileModel();
         if (scene())
             scene()->clear();
     }
@@ -1550,6 +1686,23 @@ class LayoutCanvasImpl : public LayoutCanvas {
     }
 
     void setLayerStyles(const std::map<openvlsi::ObjectId, LayerStyle> &styles) override { layerStyles_ = styles; }
+
+    void setTileModel(const openvlsi::LayoutPreviewModel &model,
+                      const openvlsi::LayoutRenderer::LayerStyleMap &styles,
+                      const openvlsi::LayoutRenderer::DeviceStyleMap &deviceStyles,
+                      const openvlsi::LayoutRenderer::PaintOptions &options) override {
+        tileModel_ = model;
+        tileRenderer_.setModel(&tileModel_, styles, deviceStyles, options);
+        tileModelActive_ = !tileModel_.empty();
+        viewport()->update();
+    }
+
+    void clearTileModel() override {
+        tileRenderer_.clear();
+        tileModel_ = {};
+        tileModelActive_ = false;
+        viewport()->update();
+    }
 
     void setRectangleStyle(const LayerStyle &style) override { rectangleStyle_ = style; }
 
@@ -1718,6 +1871,11 @@ class LayoutCanvasImpl : public LayoutCanvas {
         if (gridVisible_)
             drawGrid(*painter, rect, transform().m11());
         drawCanvasAxes(*painter, rect);
+        // Static filled geometry comes from the tile cache. While a shape is
+        // being dragged or resized the proxies paint the live geometry instead,
+        // so the stale cached copy is hidden for that interaction.
+        if (!interactivePaint_ && tileModelActive_)
+            tileRenderer_.paint(*painter, painter->deviceTransform(), rect);
     }
 
     void drawForeground(QPainter *painter, const QRectF &rect) override {
@@ -2325,6 +2483,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
                         polygonItem->setSelected(true);
                     }
                     polygonDragItem_ = polygonItem;
+                    beginInteractivePaint();
                     polygonDragShapeId_ = clicked->data(4).toULongLong();
                     polygonDragIndex_ = clicked->data(5).toInt();
                     const auto polygon = polygonItem->polygon();
@@ -2355,6 +2514,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
                         shapeItem->setSelected(true);
                     }
                     resizingItem_ = shapeItem;
+                    beginInteractivePaint();
                     resizeShapeId_ = clicked->data(4).toULongLong();
                     resizeCorner_ = clicked->data(5).toInt();
                     resizeStartRect_ = dynamic_cast<QGraphicsRectItem *>(shapeItem)->rect();
@@ -2433,8 +2593,11 @@ class LayoutCanvasImpl : public LayoutCanvas {
             // Move the owning figure even when the press lands on a child item
             // such as a port caption, which itself is not movable.
             movingItem_ = clickedFigure ? clickedFigure : clicked;
-            if (movingItem_)
+            if (movingItem_) {
                 movingStartPosition_ = movingItem_->pos();
+                if (tool_ == Tool::move && dynamic_cast<LayoutShapeProxy *>(movingItem_))
+                    beginInteractivePaint();
+            }
         }
         QGraphicsView::mousePressEvent(event);
     }
@@ -2701,6 +2864,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
                 if (currentLocal != startLocal && polygonPointMoved_)
                     polygonPointMoved_(shapeId, index, item->mapToScene(currentLocal));
             }
+            endInteractivePaint();
             event->accept();
             return;
         }
@@ -2711,6 +2875,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
             if (rect != resizeStartRect_ && shapeResized_)
                 shapeResized_(resizeShapeId_, rect);
             resizeShapeId_ = 0;
+            endInteractivePaint();
             event->accept();
             return;
         }
@@ -2752,6 +2917,8 @@ class LayoutCanvasImpl : public LayoutCanvas {
             }
             movingItem_ = nullptr;
         }
+        if (event->button() == Qt::LeftButton)
+            endInteractivePaint();
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override {
@@ -3130,6 +3297,28 @@ class LayoutCanvasImpl : public LayoutCanvas {
             if (index >= 0 && index < polygon.size())
                 item->setPos(polygon[index]);
         }
+    }
+
+    void beginInteractivePaint() {
+        if (interactivePaint_)
+            return;
+        interactivePaint_ = true;
+        for (auto *item : scene()->items()) {
+            if (auto *proxy = dynamic_cast<LayoutShapeProxy *>(item))
+                proxy->setForcePaint(true);
+        }
+        viewport()->update();
+    }
+
+    void endInteractivePaint() {
+        if (!interactivePaint_)
+            return;
+        interactivePaint_ = false;
+        for (auto *item : scene()->items()) {
+            if (auto *proxy = dynamic_cast<LayoutShapeProxy *>(item))
+                proxy->setForcePaint(false);
+        }
+        viewport()->update();
     }
 
     void updateResizeHandleVisibility(QGraphicsItem *hovered) {
@@ -3806,6 +3995,10 @@ class LayoutCanvasImpl : public LayoutCanvas {
     QPointF cursorScenePosition_;
     QLineEdit *scaleEditor_ = nullptr;
     std::map<openvlsi::ObjectId, LayerStyle> layerStyles_;
+    LayoutTileRenderer tileRenderer_;
+    openvlsi::LayoutPreviewModel tileModel_;
+    bool tileModelActive_ = false;
+    bool interactivePaint_ = false;
     LayerStyle rectangleStyle_{openvlsi::uiColor(openvlsi::UiColor::Accent3), Qt::SolidPattern};
     LayoutRulerItem *rulerItem_ = nullptr;
     QPointF rulerStart_;
@@ -3928,6 +4121,21 @@ QGraphicsItem *createLayoutPathItem(openvlsi::ObjectId id, const std::vector<QPo
     return new LayoutPathItem(id, points, width, segmentWidths, segmentVisible, segmentColors, pointViaColors, readOnly,
                               pointEditable, endpointHandlesOnly, std::move(pointsMoved), std::move(pointInserted),
                               std::move(pointsDeleted));
+}
+
+QGraphicsItem *createLayoutShapeRectProxy(openvlsi::ObjectId id, const QRectF &rect, const LayerStyle &style,
+                                          bool readOnly) {
+    return new LayoutShapeRectProxy(id, rect, style, readOnly);
+}
+
+QGraphicsItem *createLayoutShapePolygonProxy(openvlsi::ObjectId id, const QPolygonF &polygon, const LayerStyle &style,
+                                             bool readOnly) {
+    return new LayoutShapePolygonProxy(id, polygon, style, readOnly);
+}
+
+QGraphicsItem *createLayoutTextProxy(openvlsi::ObjectId id, const QString &text, const QRectF &rectangle,
+                                     const LayerStyle &style, bool readOnly) {
+    return new LayoutTextProxyItem(id, text, rectangle, style, readOnly);
 }
 
 LayoutCanvas *createLayoutCanvas(QWidget *parent) { return new LayoutCanvasImpl(parent); }

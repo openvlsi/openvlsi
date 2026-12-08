@@ -6733,6 +6733,30 @@ class DocumentWindow : public QMainWindow {
             layoutDevicesPanel_ ? openvlsi::LayoutRenderer::deviceStylesFor(project, layoutDevicesPanel_->library(), styles)
                                 : openvlsi::LayoutRenderer::DeviceStyleMap{};
         layoutCanvas_->setDeviceLayerStyles(deviceStyles);
+        // Filled primitives go through the tile renderer. Text and routed paths
+        // stay as interactive items until their editing overlays are migrated.
+        if (!layoutOnlyPorts_) {
+            auto tiledModel =
+                openvlsi::buildLayoutCellPreviewModel(project, cellIt->second, false, false, false);
+            std::erase_if(tiledModel.shapes, [](const openvlsi::LayoutPreviewShape &shape) {
+                return shape.kind != openvlsi::LayoutPreviewShape::Kind::polygon || shape.textGroup != 0;
+            });
+            openvlsi::LayoutRenderer::PaintOptions tiledOptions;
+            tiledOptions.outlineWidth = 1.0;
+            for (const auto &[layerId, layer] : project.layers) {
+                if (layer.visible)
+                    continue;
+                openvlsi::LayoutPreviewLayer previewLayer;
+                previewLayer.id = layerId;
+                previewLayer.number = layer.number;
+                previewLayer.datatype = layer.datatype;
+                previewLayer.name = QString::fromStdString(layer.name);
+                tiledOptions.hiddenLayers.insert(openvlsi::layoutPreviewLayerKey(previewLayer));
+            }
+            layoutCanvas_->setTileModel(tiledModel, styles, deviceStyles, tiledOptions);
+        } else {
+            layoutCanvas_->clearTileModel();
+        }
         if (layoutPropertiesPanel_)
             layoutPropertiesPanel_->setLayoutPreviewStyles(styles, deviceStyles);
         if (availableLayers.size() == 1)
@@ -6854,15 +6878,12 @@ class DocumentWindow : public QMainWindow {
             }
             QGraphicsItem *item = nullptr;
             if (shape.isText()) {
-                auto *textItem = new QGraphicsSimpleTextItem(QString::fromStdString(shape.text));
-                QFont font = textItem->font();
-                font.setPixelSize(std::max(1, static_cast<int>(shape.rectangle.height)));
-                textItem->setFont(font);
-                textItem->setBrush(QBrush(style.color));
-                textItem->setPos(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height);
-                textItem->setPen(layoutLabelHaloPen());
-                textItem->setZValue(2.0);
-                item = textItem;
+                item = createLayoutTextProxy(
+                    id, QString::fromStdString(shape.text),
+                    QRectF(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height, shape.rectangle.width,
+                           shape.rectangle.height),
+                    style, readOnly);
+                item->setZValue(2.0);
                 layoutCanvas_->scene()->addItem(item);
             } else if (shape.isPath()) {
                 std::vector<QPointF> points;
@@ -6925,12 +6946,15 @@ class DocumentWindow : public QMainWindow {
                 QPolygonF polygon;
                 for (const auto &point : shape.polygon)
                     polygon << QPointF(point.x, -point.y);
-                item = layoutCanvas_->scene()->addPolygon(polygon, pen, brush);
+                item = createLayoutShapePolygonProxy(id, polygon, style, readOnly);
+                layoutCanvas_->scene()->addItem(item);
             } else {
-                item = layoutCanvas_->scene()->addRect(QRectF(shape.rectangle.x,
-                                                              -shape.rectangle.y - shape.rectangle.height,
-                                                              shape.rectangle.width, shape.rectangle.height),
-                                                       pen, brush);
+                item = createLayoutShapeRectProxy(
+                    id,
+                    QRectF(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height, shape.rectangle.width,
+                           shape.rectangle.height),
+                    style, readOnly);
+                layoutCanvas_->scene()->addItem(item);
             }
             item->setData(0, QVariant::fromValue<qulonglong>(id));
             if (!readOnly) {
@@ -7122,18 +7146,6 @@ class DocumentWindow : public QMainWindow {
             return QRectF(static_cast<qreal>(device.x),
                           -static_cast<qreal>(device.y) - static_cast<qreal>(device.height),
                           static_cast<qreal>(device.width), static_cast<qreal>(device.height));
-        };
-        // Stop a connection at the box edge instead of drawing through the box.
-        const auto plannedEdge = [](const QRectF &rect, const QPointF &toward) {
-            const auto center = rect.center();
-            const auto delta = toward - center;
-            if (delta.isNull())
-                return center;
-            const auto scaleX =
-                delta.x() != 0.0 ? rect.width() * 0.5 / std::abs(delta.x()) : std::numeric_limits<qreal>::max();
-            const auto scaleY =
-                delta.y() != 0.0 ? rect.height() * 0.5 / std::abs(delta.y()) : std::numeric_limits<qreal>::max();
-            return center + delta * std::min(scaleX, scaleY);
         };
         const auto plannedPins = layoutPlannedDevicePinNames(cellIt->second);
         for (const auto &[connectionId, connection] : cellIt->second.plannedConnections) {
