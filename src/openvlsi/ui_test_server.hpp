@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QObject>
+#include <QPoint>
 #include <QSet>
 #include <QString>
 
@@ -31,10 +32,17 @@ class UiTestServer : public QObject {
     QString errorString() const;
 
   private:
+    struct RecordingState;
+
     void acceptConnection();
     void handleMessage(QWebSocket *socket, const QString &message);
     QJsonObject dispatch(const QString &command, const QJsonObject &params);
     QJsonObject sendResponse(QWebSocket *socket, const QJsonValue &id, const QJsonObject &response);
+
+    void recordPointerClick(QWidget *widget, const QPoint &position);
+    void captureRecordingFrame();
+    void finishRecording(bool capture_final_frame = true);
+    QJsonObject recordingResult() const;
 
     QWidget *root_ = nullptr;
     UiCommandHandler uiHandler_;
@@ -42,4 +50,5 @@ class UiTestServer : public QObject {
     QSet<QWebSocket *> clients_;
     QString token_;
     QString error_;
+    std::unique_ptr<RecordingState> recording_;
 };

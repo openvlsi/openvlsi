@@ -17,8 +17,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ui_client import UiClient, UiTestError, wait_for_server  # noqa: E402
+from ui_client import (  # noqa: E402
+    UiClient,
+    UiTestError,
+    frames_to_gif,
+    wait_for_server,
+)
 
 
 def write_project(root: Path):
@@ -200,6 +207,29 @@ def main():
             screenshot = root / "state.png"
             client.command("screenshot", target="root", path=str(screenshot))
             assert screenshot.is_file() and screenshot.stat().st_size > 1000
+
+            recording = client.start_recording(
+                target="root",
+                path=root / "recording",
+                fps=8,
+                max_duration_ms=3000,
+            )
+            assert recording["directory"] and recording["fps"] == 8, recording
+            assert client.recording_status()["active"] is True
+            client.pointer(target="@accessible:Layout canvas", x=120, y=80)
+            client.command("click", target="@accessible:Layout canvas", x=120, y=80)
+            client.ui("layout.select_shape", id=1)
+            client.wait_idle(250)
+            recording = client.stop_recording()
+            assert recording["frames"] >= 2, recording
+            assert recording["width"] > 0 and recording["height"] > 0, recording
+            frame_paths = [Path(path) for path in recording["frame_paths"]]
+            assert frame_paths and all(path.is_file() for path in frame_paths)
+            gif = root / "recording.gif"
+            frames_to_gif(frame_paths, gif, fps=recording["fps"], max_width=320)
+            assert gif.is_file() and gif.stat().st_size > 500
+            with Image.open(gif) as image:
+                assert image.width <= 320, image.size
 
             client.ui("layout.tool", name="rectangle")
             assert client.ui("layout.state")["tool"] == "rectangle"

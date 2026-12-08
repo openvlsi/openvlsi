@@ -7,24 +7,34 @@
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFileInfo>
 #include <QGraphicsView>
 #include <QHash>
 #include <QHostAddress>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMenu>
 #include <QMetaProperty>
-#include <QPlainTextEdit>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
 #include <QPixmap>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QSize>
 #include <QStringList>
 #include <QTabWidget>
 #include <QTest>
@@ -40,6 +50,16 @@
 namespace {
 
 constexpr int kMaxText = 8192;
+constexpr int kDefaultRecordingFps = 10;
+constexpr int kMaxRecordingFps = 30;
+constexpr int kDefaultRecordingMs = 30000;
+constexpr int kMaxRecordingMs = 300000;
+constexpr int kClickOverlayMs = 500;
+
+struct ClickMarker {
+    QPoint global;
+    qint64 elapsed = 0;
+};
 
 QString className(QWidget *widget) {
     return widget ? QString::fromLatin1(widget->metaObject()->className()) : QString{};
@@ -453,10 +473,141 @@ bool conditionMet(QWidget *widget, const QString &condition, const QString &prop
 
 } // namespace
 
+struct UiTestServer::RecordingState {
+    QPointer<QWidget> target;
+    QString directory;
+    int fps = kDefaultRecordingFps;
+    int frameCount = 0;
+    int maxFrames = 0;
+    QSize frameSize;
+    QElapsedTimer clock;
+    QTimer timer;
+    QList<ClickMarker> clicks;
+    QPoint pointerGlobal;
+    bool pointerVisible = false;
+    bool overlay = true;
+    bool active = false;
+    qint64 durationMs = 0;
+};
+
 UiTestServer::UiTestServer(QWidget *root, UiCommandHandler uiHandler, QObject *parent)
     : QObject(parent), root_(root), uiHandler_(std::move(uiHandler)) {}
 
 UiTestServer::~UiTestServer() { stop(); }
+
+void UiTestServer::recordPointerClick(QWidget *widget, const QPoint &position) {
+    if (!recording_ || !widget)
+        return;
+    recording_->pointerGlobal = widget->mapToGlobal(position);
+    recording_->pointerVisible = true;
+    recording_->clicks.append({recording_->pointerGlobal, recording_->clock.elapsed()});
+    while (recording_->clicks.size() > 64)
+        recording_->clicks.removeFirst();
+}
+
+void UiTestServer::captureRecordingFrame() {
+    if (!recording_ || !recording_->active)
+        return;
+    if (recording_->target.isNull()) {
+        finishRecording(false);
+        return;
+    }
+
+    auto *target = recording_->target.data();
+    const auto pixmap = target->grab();
+    if (pixmap.isNull())
+        return;
+    QImage image = pixmap.toImage();
+    if (image.isNull())
+        return;
+
+    const auto now = recording_->clock.elapsed();
+    while (!recording_->clicks.isEmpty() && now - recording_->clicks.first().elapsed > kClickOverlayMs)
+        recording_->clicks.removeFirst();
+
+    if (recording_->overlay) {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.scale(pixmap.devicePixelRatio(), pixmap.devicePixelRatio());
+
+        const auto targetRect = target->rect();
+        for (const auto &click : recording_->clicks) {
+            const auto local = target->mapFromGlobal(click.global);
+            if (!targetRect.contains(local))
+                continue;
+            const auto age = std::clamp<qint64>(now - click.elapsed, 0, kClickOverlayMs);
+            const auto progress = qreal(age) / qreal(kClickOverlayMs);
+            const auto radius = 10.0 + 14.0 * progress;
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(255, 0, 43, int(230.0 * (1.0 - progress) + 20.0)), 3.0));
+            painter.drawEllipse(QPointF(local), radius, radius);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(255, 0, 43, int(180.0 * (1.0 - progress) + 30.0)));
+            painter.drawEllipse(QPointF(local), 4.0, 4.0);
+        }
+
+        if (recording_->pointerVisible) {
+            const auto local = target->mapFromGlobal(recording_->pointerGlobal);
+            if (targetRect.contains(local)) {
+                const QPointF point(local);
+                QPainterPath cursor;
+                cursor.moveTo(point);
+                cursor.lineTo(point + QPointF(0, 19));
+                cursor.lineTo(point + QPointF(5, 14));
+                cursor.lineTo(point + QPointF(11, 21));
+                cursor.lineTo(point + QPointF(14, 19));
+                cursor.lineTo(point + QPointF(8, 12));
+                cursor.lineTo(point + QPointF(17, 12));
+                cursor.closeSubpath();
+                painter.setBrush(QColor(255, 255, 255, 235));
+                painter.setPen(QPen(QColor(0, 0, 0, 220), 1.5));
+                painter.drawPath(cursor);
+            }
+        }
+        painter.end();
+    }
+
+    const auto path =
+        QDir(recording_->directory)
+            .filePath(QStringLiteral("frame-%1.png").arg(recording_->frameCount, 5, 10, QLatin1Char('0')));
+    if (!image.save(path, "PNG"))
+        return;
+
+    if (recording_->frameCount == 0)
+        recording_->frameSize = image.size();
+    ++recording_->frameCount;
+    if (recording_->maxFrames > 0 && recording_->frameCount >= recording_->maxFrames)
+        finishRecording(false);
+}
+
+void UiTestServer::finishRecording(bool capture_final_frame) {
+    if (!recording_ || !recording_->active)
+        return;
+    if (capture_final_frame)
+        captureRecordingFrame();
+    recording_->timer.stop();
+    recording_->durationMs = recording_->clock.elapsed();
+    recording_->active = false;
+}
+
+QJsonObject UiTestServer::recordingResult() const {
+    if (!recording_)
+        return {};
+    QJsonArray framePaths;
+    const auto entries =
+        QDir(recording_->directory).entryInfoList({QStringLiteral("frame-*.png")}, QDir::Files, QDir::Name);
+    for (const auto &entry : entries)
+        framePaths.append(entry.absoluteFilePath());
+    return QJsonObject{{"directory", recording_->directory},
+                       {"frames", int(framePaths.size())},
+                       {"frame_paths", framePaths},
+                       {"pattern", QStringLiteral("frame-*.png")},
+                       {"fps", recording_->fps},
+                       {"duration_ms", recording_->durationMs},
+                       {"width", recording_->frameSize.width()},
+                       {"height", recording_->frameSize.height()},
+                       {"overlay", recording_->overlay}};
+}
 
 bool UiTestServer::start(quint16 port, const QString &token) {
     stop();
@@ -473,6 +624,10 @@ bool UiTestServer::start(quint16 port, const QString &token) {
 }
 
 void UiTestServer::stop() {
+    if (recording_) {
+        recording_->timer.stop();
+        recording_.reset();
+    }
     // close() can emit disconnected synchronously, which mutates clients_.
     const auto clients = clients_;
     clients_.clear();
@@ -623,6 +778,91 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
                                                   {"screenshot", QString::fromLatin1(bytes.toBase64())}}}};
     }
 
+    if (command == QStringLiteral("record.start")) {
+        if (recording_)
+            return errorResult(QStringLiteral("A recording is already active or finished; call record.stop first"),
+                               QStringLiteral("ui.recording"));
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        const auto fps =
+            std::clamp(params.value(QStringLiteral("fps")).toInt(kDefaultRecordingFps), 1, kMaxRecordingFps);
+        const auto maxDuration = std::clamp(params.value(QStringLiteral("max_duration_ms")).toInt(kDefaultRecordingMs),
+                                            200, kMaxRecordingMs);
+        auto directory = params.value(QStringLiteral("path")).toString();
+        if (directory.isEmpty()) {
+            directory = QDir::tempPath() + QStringLiteral("/openvlsi-record-") +
+                        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
+        }
+        QDir output(directory);
+        if (!output.exists() && !QDir().mkpath(output.absolutePath()))
+            return errorResult(QStringLiteral("Cannot create recording directory %1").arg(directory),
+                               QStringLiteral("ui.recording"));
+        for (const auto &entry : output.entryList({QStringLiteral("frame-*.png")}, QDir::Files))
+            output.remove(entry);
+
+        auto state = std::make_unique<RecordingState>();
+        state->target = target;
+        state->directory = output.absolutePath();
+        state->fps = fps;
+        state->maxFrames = std::max(2, fps * maxDuration / 1000);
+        state->overlay = params.value(QStringLiteral("overlay")).toBool(true);
+        state->active = true;
+        state->timer.setTimerType(Qt::PreciseTimer);
+        state->timer.setInterval(std::max(20, 1000 / fps));
+        state->clock.start();
+        recording_ = std::move(state);
+        connect(&recording_->timer, &QTimer::timeout, this, [this] { captureRecordingFrame(); });
+        captureRecordingFrame();
+        if (recording_ && recording_->active)
+            recording_->timer.start();
+        return QJsonObject{
+            {"ok", true},
+            {"result", QJsonObject{{"directory", recording_ ? recording_->directory : output.absolutePath()},
+                                   {"fps", fps},
+                                   {"max_frames", recording_ ? recording_->maxFrames : 0},
+                                   {"width", target->width()},
+                                   {"height", target->height()},
+                                   {"overlay", recording_ ? recording_->overlay : true}}}};
+    }
+
+    if (command == QStringLiteral("record.stop")) {
+        if (!recording_)
+            return errorResult(QStringLiteral("No recording is active or finished"), QStringLiteral("ui.recording"));
+        if (recording_->active)
+            finishRecording(true);
+        auto result = recordingResult();
+        recording_.reset();
+        result.insert(QStringLiteral("active"), false);
+        return QJsonObject{{"ok", true}, {"result", result}};
+    }
+
+    if (command == QStringLiteral("record.status")) {
+        if (!recording_)
+            return QJsonObject{{"ok", true},
+                               {"result", QJsonObject{{"active", false}, {"frames", 0}, {"elapsed_ms", 0}}}};
+        auto result = recordingResult();
+        result.insert(QStringLiteral("active"), recording_->active);
+        result.insert(QStringLiteral("elapsed_ms"), recording_->clock.elapsed());
+        return QJsonObject{{"ok", true}, {"result", result}};
+    }
+
+    if (command == QStringLiteral("pointer")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        auto *eventWidget = eventWidgetFor(target);
+        const auto position = targetPosition(target, eventWidget, params);
+        const auto global = eventWidget->mapToGlobal(position);
+        const auto visible = params.value(QStringLiteral("visible")).toBool(true);
+        if (recording_) {
+            recording_->pointerGlobal = global;
+            recording_->pointerVisible = visible;
+        }
+        return QJsonObject{{"ok", true},
+                           {"result", QJsonObject{{"x", position.x()}, {"y", position.y()}, {"visible", visible}}}};
+    }
+
     if (command == QStringLiteral("click") || command == QStringLiteral("double_click") ||
         command == QStringLiteral("right_click")) {
         auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
@@ -642,12 +882,14 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
             const bool center = !params.contains(QStringLiteral("x")) && !params.contains(QStringLiteral("y"));
             if (button == Qt::LeftButton && center) {
                 if (auto *abstractButton = qobject_cast<QAbstractButton *>(target)) {
+                    recordPointerClick(eventWidget, position);
                     abstractButton->click();
                     return QJsonObject{{"ok", true}, {"result", QJsonObject{{"clicked", true}, {"native", true}}}};
                 }
             }
             QTest::mouseClick(eventWidget, button, modifiers, position);
         }
+        recordPointerClick(eventWidget, position);
         return QJsonObject{{"ok", true},
                            {"result", QJsonObject{{"clicked", true}, {"x", position.x()}, {"y", position.y()}}}};
     }
@@ -673,8 +915,8 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
     }
 
     if (command == QStringLiteral("key")) {
-        auto *target =
-            targetSelector.isEmpty() ? QApplication::focusWidget() : findWidget(root_, selector, includeInvisible, targetIndex);
+        auto *target = targetSelector.isEmpty() ? QApplication::focusWidget()
+                                                : findWidget(root_, selector, includeInvisible, targetIndex);
         if (!target)
             return errorResult(QStringLiteral("Target not found"));
         auto *eventWidget = eventWidgetFor(target);
@@ -757,7 +999,8 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
         QElapsedTimer timer;
         timer.start();
         while (timer.elapsed() <= timeout) {
-            auto *widget = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+            auto *widget =
+                targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
             if (conditionMet(widget, condition, property, value)) {
                 return QJsonObject{{"ok", true},
                                    {"result", QJsonObject{{"matched", true}, {"elapsed_ms", timer.elapsed()}}}};

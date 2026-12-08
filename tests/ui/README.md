@@ -73,6 +73,8 @@ Errors use `{"ok": false, "error": {"code": "...", "message": "..."}}`.
 | `wait` | Wait for `exists`, `visible`, `hidden`, `enabled`, `disabled`, `text`, `property` |
 | `wait_idle` | Settle pending events |
 | `screenshot` | `QWidget::grab()` to a path or base64 PNG |
+| `pointer` | Move the recording overlay pointer (`target`, `x`, `y`, `visible`) |
+| `record.start` / `record.stop` / `record.status` | Record widget frames as PNGs for GIF assembly |
 | `actions` / `trigger` | List or trigger `QAction`s |
 | `ui` | Application-specific command (below) |
 | `quit` | Close the application |
@@ -109,6 +111,39 @@ for duplicate matches.
 | `drc.state` / `simulation.state` | Active DRC/report and simulation view state |
 | `action.trigger` | Trigger an action by text or object name |
 
+## Recorded GIFs
+
+`record.start` captures a target widget at a configurable frame rate and writes
+`frame-*.png` files under a temporary directory or an explicit `path`.
+`record.stop` returns the frame list and timing metadata. The Python client can
+assemble them with Pillow:
+
+```python
+client.start_recording(target="root", path="build/demo-frames", fps=10)
+client.pointer(target="text=Select", x=20, y=10)
+client.command("click", target="text=Select")
+client.wait_idle(250)
+recording = client.stop_recording()
+client.save_gif(recording, "build/demo.gif", fps=10)
+```
+
+| `record.start` parameter | Default | Meaning |
+| --- | --- | --- |
+| `target` | `root` | Widget selector to capture, using the same syntax as `screenshot`. |
+| `path` | temporary directory | Output directory for `frame-*.png`. |
+| `fps` | `10` | Capture rate, clamped to 1–30. |
+| `max_duration_ms` | `30000` | Safety limit; recording stops automatically but remains available to `record.stop`. |
+| `overlay` | `true` | Draw the pointer arrow and click rings. |
+
+Each click adds a short ring marker, and the last pointer position is drawn as
+an arrow. Use `pointer` to move the arrow without clicking. Set `overlay=False`
+to record clean frames.
+
+The server keeps the PNG frames; call `record.stop` before quitting. The
+`record_gif(output, action)` client helper wraps start/stop and GIF assembly
+around a callback. Pass `max_width` to downscale wide recordings before GIF
+assembly.
+
 ## Tutorial screenshots
 
 The User Guide tutorial images are captured through this server, so they stay
@@ -130,5 +165,5 @@ python3 tests/ui/smoke.py
 ```
 
 The test creates a temporary project, starts the app offscreen, drives the
-widgets and canvas, checks the project/canvas state, captures a screenshot and
-verifies a clean shutdown.
+widgets and canvas, checks the project/canvas state, captures a screenshot,
+records a short GIF with pointer/click overlays, and verifies a clean shutdown.
