@@ -1256,6 +1256,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setBackgroundBrush(openvlsi::uiColor(openvlsi::UiColor::Background2));
         setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        viewport()->setAccessibleName(QStringLiteral("Layout canvas"));
         applyNavigationTransform();
         // Typing a size while drawing commits once the user stops typing, so
         // "281,2875" produces the rectangle without an explicit Enter.
@@ -1831,7 +1832,18 @@ class LayoutCanvasImpl : public LayoutCanvas {
         applyNavigationTransform();
     }
 
+    void setView(qreal zoom, const QPointF &center) override {
+        // Documentation captures want the content centered even when the
+        // scene is smaller than the viewport.
+        setAlignment(Qt::AlignCenter);
+        zoom_ = std::clamp(zoom, qreal(1.0e-6), qreal(1.0e6));
+        centerScene_ = center;
+        applyNavigationTransform();
+        viewport()->update();
+    }
+
     void fitToContent() override {
+        setAlignment(Qt::AlignLeft | Qt::AlignTop);
         const auto bounds = scene()->itemsBoundingRect();
         if (!bounds.isValid() || bounds.isNull()) {
             zoom_ = 1.0;

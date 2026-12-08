@@ -55,6 +55,9 @@ class SchematicCanvas : public QGraphicsView {
     virtual void rotateSelectedSymbols() = 0;
     virtual void flipSelectedSymbols() = 0;
     virtual void fitToContent() = 0;
+    // Sets an explicit zoom and scene center. Used by the UI test server and
+    // documentation captures.
+    virtual void setView(qreal zoom, const QPointF &center) = 0;
 };
 
 SchematicCanvas *createSchematicCanvas(QWidget *parent = nullptr);

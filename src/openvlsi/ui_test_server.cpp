@@ -202,8 +202,18 @@ Selector parseSelector(QString text) {
         return {SelectorKind::name, text.mid(1), {}};
     if (text.startsWith(QLatin1Char('.')))
         return {SelectorKind::className, text.mid(1), {}};
-    if (text.startsWith(QLatin1Char('@')))
-        return {SelectorKind::accessible, text.mid(1), {}};
+    if (text.startsWith(QLatin1Char('@'))) {
+        const auto rest = text.mid(1);
+        if (rest.startsWith(QStringLiteral("accessible:")))
+            return {SelectorKind::accessible, rest.mid(11), {}};
+        if (rest.startsWith(QStringLiteral("name:")))
+            return {SelectorKind::name, rest.mid(5), {}};
+        if (rest.startsWith(QStringLiteral("class:")))
+            return {SelectorKind::className, rest.mid(6), {}};
+        if (rest.startsWith(QStringLiteral("text:")))
+            return {SelectorKind::text, rest.mid(5), {}};
+        return {SelectorKind::accessible, rest, {}};
+    }
     if (text.startsWith(QStringLiteral("text=")))
         return {SelectorKind::text, text.mid(5), {}};
     if (text.startsWith(QStringLiteral("path=")))

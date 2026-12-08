@@ -149,6 +149,9 @@ class LayoutCanvas : public QGraphicsView {
     virtual void clearTileModel() = 0;
     virtual void setRectangleStyle(const LayerStyle &style) = 0;
     virtual void fitToContent() = 0;
+    // Sets an explicit zoom and scene center. Used by the UI test server and
+    // documentation captures; the editors keep their own navigation state.
+    virtual void setView(qreal zoom, const QPointF &center) = 0;
     // Centers the view on a layout-space rectangle and marks it with a
     // temporary DRC highlight. Zero-size rectangles mark a single point.
     virtual void focusOnLayoutRect(const openvlsi::Rect &rect) = 0;

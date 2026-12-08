@@ -1880,6 +1880,49 @@ class DocumentWindow : public QMainWindow {
             return QJsonObject{{"fitted", true}};
         }
 
+        if (command == QStringLiteral("layout.frame") || command == QStringLiteral("schematic.frame")) {
+            const bool layout = command.startsWith(QStringLiteral("layout."));
+            if ((layout && !layoutCanvas_) || (!layout && !schematicCanvas_))
+                return error(QStringLiteral("Canvas is not available"));
+            auto *view = layout ? static_cast<QGraphicsView *>(layoutCanvas_)
+                                : static_cast<QGraphicsView *>(schematicCanvas_);
+            const auto bounds = view->scene()->itemsBoundingRect();
+            if (!bounds.isValid() || bounds.width() <= 0.0 || bounds.height() <= 0.0)
+                return error(QStringLiteral("Canvas has no content"));
+            const auto available = view->viewport()->size();
+            const auto zoom = std::clamp(
+                std::min(available.width() / bounds.width(), available.height() / bounds.height()) * 0.9,
+                qreal(1.0e-6), qreal(1.0e6));
+            if (layout)
+                layoutCanvas_->setView(zoom, bounds.center());
+            else
+                schematicCanvas_->setView(zoom, bounds.center());
+            return QJsonObject{{"zoom", zoom},
+                               {"centerX", bounds.center().x()},
+                               {"centerY", bounds.center().y()}};
+        }
+
+        if (command == QStringLiteral("layout.zoom") || command == QStringLiteral("schematic.zoom")) {
+            const bool layout = command.startsWith(QStringLiteral("layout."));
+            if ((layout && !layoutCanvas_) || (!layout && !schematicCanvas_))
+                return error(QStringLiteral("Canvas is not available"));
+            const auto zoom = params.value(QStringLiteral("zoom")).toDouble(1.0);
+            QPointF center;
+            if (params.contains(QStringLiteral("x")) && params.contains(QStringLiteral("y"))) {
+                center = QPointF(params.value(QStringLiteral("x")).toDouble(),
+                                 -params.value(QStringLiteral("y")).toDouble());
+            } else if (layout) {
+                center = layoutCanvas_->scene()->itemsBoundingRect().center();
+            } else {
+                center = schematicCanvas_->scene()->itemsBoundingRect().center();
+            }
+            if (layout)
+                layoutCanvas_->setView(zoom, center);
+            else
+                schematicCanvas_->setView(zoom, center);
+            return QJsonObject{{"zoom", zoom}, {"centerX", center.x()}, {"centerY", center.y()}};
+        }
+
         if (command == QStringLiteral("schematic.state"))
             return schematicState();
 
@@ -1986,6 +2029,26 @@ class DocumentWindow : public QMainWindow {
         if (command == QStringLiteral("simulation.state")) {
             return QJsonObject{{"activeSimulation", static_cast<qint64>(activeSimulationId_)},
                                {"graphTabs", graphTabs_ ? graphTabs_->count() : 0}};
+        }
+
+        if (command == QStringLiteral("simulation.select")) {
+            if (!project_ || !simulationPanel_)
+                return error(QStringLiteral("Simulation panel is not available"));
+            openvlsi::ObjectId id =
+                static_cast<openvlsi::ObjectId>(params.value(QStringLiteral("id")).toVariant().toULongLong());
+            if (id == 0) {
+                const auto name = params.value(QStringLiteral("name")).toString().toStdString();
+                for (const auto &[candidate, simulation] : project_->project().simulations) {
+                    if (simulation.name == name) {
+                        id = candidate;
+                        break;
+                    }
+                }
+            }
+            if (id == 0)
+                return error(QStringLiteral("Simulation not found"));
+            simulationPanel_->selectSimulation(id);
+            return QJsonObject{{"id", static_cast<qint64>(id)}};
         }
 
         if (command == QStringLiteral("action.trigger")) {

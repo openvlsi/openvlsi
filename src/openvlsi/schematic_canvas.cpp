@@ -139,6 +139,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setBackgroundBrush(openvlsi::uiColor(openvlsi::UiColor::Background2));
         setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        viewport()->setAccessibleName(QStringLiteral("Schematic canvas"));
         applyNavigationTransform();
     }
 
@@ -341,7 +342,18 @@ class SchematicCanvasImpl : public SchematicCanvas {
             flipped_(id);
     }
 
+    void setView(qreal zoom, const QPointF &center) override {
+        // Documentation captures want the content centered even when the
+        // scene is smaller than the viewport.
+        setAlignment(Qt::AlignCenter);
+        zoom_ = std::clamp(zoom, qreal(1.0e-6), qreal(1.0e6));
+        centerScene_ = center;
+        applyNavigationTransform();
+        viewport()->update();
+    }
+
     void fitToContent() override {
+        setAlignment(Qt::AlignLeft | Qt::AlignTop);
         QRectF bounds;
         for (auto *item : scene()->items()) {
             if (!item->parentItem())

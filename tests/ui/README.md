@@ -77,10 +77,10 @@ Errors use `{"ok": false, "error": {"code": "...", "message": "..."}}`.
 | `ui` | Application-specific command (below) |
 | `quit` | Close the application |
 
-Selectors: `#objectName`, `.ClassName`, `@accessibleName`, `text=Value`,
-`window=Title`, `path=a/b/c`. The default selector is an object name. All
-commands accept `include_invisible` and an optional `index` for duplicate
-matches.
+Selectors: `#objectName`, `.ClassName`, `@accessible:Name` (or the shorthand
+`@Name`), `text=Value`, `window=Title`, `path=a/b/c`. The default selector is an
+object name. All commands accept `include_invisible` and an optional `index`
+for duplicate matches.
 
 ### Application commands
 
@@ -103,9 +103,25 @@ matches.
 | `schematic.state` | Active schematic counts and selected instances |
 | `schematic.select_instance` / `schematic.clear_selection` | Change schematic selection |
 | `schematic.click_at` | Click a schematic coordinate (`x`, `y`) |
+| `schematic.frame` / `layout.frame` | Fit the whole scene, centered, with a small margin |
+| `schematic.zoom` / `layout.zoom` | Set zoom and center (`zoom`, optional `x`, `y`) |
 | `schematic.fit` | Fit the schematic to its content |
 | `drc.state` / `simulation.state` | Active DRC/report and simulation view state |
 | `action.trigger` | Trigger an action by text or object name |
+
+## Tutorial screenshots
+
+The User Guide tutorial images are captured through this server, so they stay
+in sync with the real UI:
+
+```sh
+python3 tests/ui/docs_screenshots.py
+```
+
+The script builds temporary analog and digital tutorial projects, drives the
+schematic, layout, simulation, HDL, synthesis, testbench, and physical-design
+views into the documented states, captures the canvases at 2x scale and the
+workspaces at 1x, and writes the images under `docs/_static/tutorials/`.
 
 ## Smoke test
 
