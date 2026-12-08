@@ -216,8 +216,8 @@ def main():
             )
             assert recording["directory"] and recording["fps"] == 8, recording
             assert client.recording_status()["active"] is True
-            client.pointer(target="@accessible:Layout canvas", x=120, y=80)
-            client.command("click", target="@accessible:Layout canvas", x=120, y=80)
+            client.pointer(target="@accessible:Layout canvas", x=120, y=80, move_ms=0)
+            client.command("click", target="@accessible:Layout canvas", x=120, y=80, move_ms=200)
             client.ui("layout.select_shape", id=1)
             client.wait_idle(250)
             recording = client.stop_recording()

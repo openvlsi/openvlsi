@@ -39,6 +39,8 @@ class UiTestServer : public QObject {
     QJsonObject dispatch(const QString &command, const QJsonObject &params);
     QJsonObject sendResponse(QWebSocket *socket, const QJsonValue &id, const QJsonObject &response);
 
+    void moveRecordingPointer(const QPoint &global, int move_ms);
+    QPoint recordingPointerPosition(qint64 now) const;
     void recordPointerClick(QWidget *widget, const QPoint &position);
     void captureRecordingFrame();
     void finishRecording(bool capture_final_frame = true);

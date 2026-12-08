@@ -106,13 +106,14 @@ def document_tab_bar_index(client):
     raise RuntimeError("document tab bar not found")
 
 
-def click_document_tab(client, x):
+def click_document_tab(client, x, move_ms=450):
     client.command(
         "click",
         target=".QTabBar",
         index=document_tab_bar_index(client),
         x=x,
         y=16,
+        move_ms=move_ms,
         include_invisible=False,
     )
     client.wait_idle(100)
@@ -125,16 +126,17 @@ def workspace_prepare(client):
 
 
 def workspace_action(client):
-    wait(0.6)
-    click_document_tab(client, 531)
+    client.pointer(target="root", x=71, y=36, move_ms=0)
+    wait(0.4)
+    click_document_tab(client, 531, move_ms=450)
     wait(0.8)
     client.ui("layout.frame")
     wait(0.8)
-    click_document_tab(client, 643)
+    click_document_tab(client, 643, move_ms=450)
     wait(0.8)
     client.ui("simulation.select", name="rc_tran")
     wait(0.8)
-    click_document_tab(client, 71)
+    click_document_tab(client, 71, move_ms=450)
     wait(0.7)
 
 

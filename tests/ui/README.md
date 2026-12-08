@@ -66,14 +66,14 @@ Errors use `{"ok": false, "error": {"code": "...", "message": "..."}}`.
 | `tree` | Widget tree (`depth`, `include_invisible`) |
 | `find` | Matching widgets (`selector`, `limit`, `depth`) |
 | `describe` | One widget (`target`, `depth`) |
-| `click` / `double_click` / `right_click` | Mouse input (`target`, `x`, `y`, `button`, `modifiers`) |
+| `click` / `double_click` / `right_click` | Mouse input (`target`, `x`, `y`, `button`, `modifiers`, `move_ms`) |
 | `type` | Type text (`target`, `text`, `clear`) |
 | `key` | Press a key (`target`, `key`, `modifiers`) |
 | `property` / `set_property` | Read/write a widget property |
 | `wait` | Wait for `exists`, `visible`, `hidden`, `enabled`, `disabled`, `text`, `property` |
 | `wait_idle` | Settle pending events |
 | `screenshot` | `QWidget::grab()` to a path or base64 PNG |
-| `pointer` | Move the recording overlay pointer (`target`, `x`, `y`, `visible`) |
+| `pointer` | Move the recording overlay pointer (`target`, `x`, `y`, `visible`, `move_ms`) |
 | `record.start` / `record.stop` / `record.status` | Record widget frames as PNGs for GIF assembly |
 | `actions` / `trigger` | List or trigger `QAction`s |
 | `ui` | Application-specific command (below) |
@@ -136,8 +136,10 @@ client.save_gif(recording, "build/demo.gif", fps=10)
 | `overlay` | `true` | Draw the pointer arrow and click rings. |
 
 Each click adds a short ring marker, and the last pointer position is drawn as
-an arrow. Use `pointer` to move the arrow without clicking. Set `overlay=False`
-to record clean frames.
+an arrow. Recorded clicks glide the pointer to the target over `move_ms`
+(250 ms by default) before clicking; pass `move_ms=0` to jump immediately. Use
+`pointer` to move the arrow without clicking. Set `overlay=False` to record
+clean frames.
 
 The server keeps the PNG frames; call `record.stop` before quitting. The
 `record_gif(output, action)` client helper wraps start/stop and GIF assembly

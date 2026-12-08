@@ -73,12 +73,14 @@ class UiClient:
     def wait_idle(self, settle_ms=50):
         return self.command("wait_idle", settle_ms=settle_ms)
 
-    def pointer(self, target="root", x=None, y=None, visible=True):
+    def pointer(self, target="root", x=None, y=None, visible=True, move_ms=None):
         params = {"target": target, "visible": visible}
         if x is not None:
             params["x"] = x
         if y is not None:
             params["y"] = y
+        if move_ms is not None:
+            params["move_ms"] = move_ms
         return self.command("pointer", **params)
 
     def start_recording(

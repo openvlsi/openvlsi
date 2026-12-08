@@ -483,7 +483,10 @@ struct UiTestServer::RecordingState {
     QElapsedTimer clock;
     QTimer timer;
     QList<ClickMarker> clicks;
-    QPoint pointerGlobal;
+    QPoint pointerFrom;
+    QPoint pointerTo;
+    qint64 pointerMoveStart = 0;
+    int pointerMoveDuration = 0;
     bool pointerVisible = false;
     bool overlay = true;
     bool active = false;
@@ -495,12 +498,41 @@ UiTestServer::UiTestServer(QWidget *root, UiCommandHandler uiHandler, QObject *p
 
 UiTestServer::~UiTestServer() { stop(); }
 
+QPoint UiTestServer::recordingPointerPosition(qint64 now) const {
+    if (!recording_)
+        return {};
+    if (!recording_->pointerVisible || recording_->pointerMoveDuration <= 0)
+        return recording_->pointerTo;
+    const auto progress =
+        std::clamp<qreal>(qreal(now - recording_->pointerMoveStart) / recording_->pointerMoveDuration, 0.0, 1.0);
+    const auto eased = 1.0 - std::pow(1.0 - progress, 3.0);
+    const QPointF from(recording_->pointerFrom);
+    const QPointF to(recording_->pointerTo);
+    return (from + (to - from) * eased).toPoint();
+}
+
+void UiTestServer::moveRecordingPointer(const QPoint &global, int move_ms) {
+    if (!recording_)
+        return;
+    if (!recording_->pointerVisible) {
+        recording_->pointerFrom = global;
+        recording_->pointerTo = global;
+        recording_->pointerMoveDuration = 0;
+        recording_->pointerVisible = true;
+        return;
+    }
+    const auto now = recording_->clock.elapsed();
+    recording_->pointerFrom = recordingPointerPosition(now);
+    recording_->pointerTo = global;
+    recording_->pointerMoveStart = now;
+    recording_->pointerMoveDuration = std::clamp(move_ms, 0, 2000);
+}
+
 void UiTestServer::recordPointerClick(QWidget *widget, const QPoint &position) {
     if (!recording_ || !widget)
         return;
-    recording_->pointerGlobal = widget->mapToGlobal(position);
-    recording_->pointerVisible = true;
-    recording_->clicks.append({recording_->pointerGlobal, recording_->clock.elapsed()});
+    moveRecordingPointer(widget->mapToGlobal(position), 0);
+    recording_->clicks.append({recording_->pointerTo, recording_->clock.elapsed()});
     while (recording_->clicks.size() > 64)
         recording_->clicks.removeFirst();
 }
@@ -547,7 +579,7 @@ void UiTestServer::captureRecordingFrame() {
         }
 
         if (recording_->pointerVisible) {
-            const auto local = target->mapFromGlobal(recording_->pointerGlobal);
+            const auto local = target->mapFromGlobal(recordingPointerPosition(now));
             if (targetRect.contains(local)) {
                 const QPointF point(local);
                 QPainterPath cursor;
@@ -856,8 +888,15 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
         const auto global = eventWidget->mapToGlobal(position);
         const auto visible = params.value(QStringLiteral("visible")).toBool(true);
         if (recording_) {
-            recording_->pointerGlobal = global;
-            recording_->pointerVisible = visible;
+            if (!visible) {
+                recording_->pointerVisible = false;
+            } else {
+                const auto wasVisible = recording_->pointerVisible;
+                const auto moveMs = params.value(QStringLiteral("move_ms")).toInt(recording_->active ? 250 : 0);
+                moveRecordingPointer(global, moveMs);
+                if (recording_->active && wasVisible && moveMs > 0)
+                    QTest::qWait(moveMs);
+            }
         }
         return QJsonObject{{"ok", true},
                            {"result", QJsonObject{{"x", position.x()}, {"y", position.y()}, {"visible", visible}}}};
@@ -873,6 +912,13 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
         auto *eventWidget = eventWidgetFor(target);
         const auto position = targetPosition(target, eventWidget, params);
         const auto modifiers = keyboardModifiers(params);
+        if (recording_ && recording_->active) {
+            const auto wasVisible = recording_->pointerVisible;
+            const auto moveMs = params.value(QStringLiteral("move_ms")).toInt(250);
+            moveRecordingPointer(eventWidget->mapToGlobal(position), moveMs);
+            if (wasVisible && moveMs > 0)
+                QTest::qWait(moveMs);
+        }
         if (command == QStringLiteral("double_click")) {
             QTest::mouseDClick(eventWidget, Qt::LeftButton, modifiers, position);
         } else if (command == QStringLiteral("right_click")) {
