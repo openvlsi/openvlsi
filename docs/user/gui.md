@@ -242,11 +242,13 @@ The Placement, CTS, Routing, and Final stage panes use the same pattern:
   the mapped netlist or RTL sources with an `Auto`/`Left`/`Right`/`Top`/`Bottom`
   selector per pin, **Move up**/**Move down** buttons for per-side ordering,
   and **Reset** to restore the saved run pin placements before applying.
-  Configured pins missing from the current pin list are marked with a warning.
-  If no top-level pin list is available, the section stays read-only and
-  existing pin placements are preserved. Applying pins writes them grouped by
-  side in `left`, `right`, `top`, `bottom` order with visible row order within
-  each side;
+  Rows keep die-edge order: bottom-to-top on `left`/`right` edges and
+  left-to-right on `top`/`bottom` edges. Configured pins missing from the
+  current pin list are marked with a warning. If the pin list cannot be read
+  or parsed, the section shows `Pin list unavailable: <reason>`, stays
+  read-only, and preserves existing configured pin placements. Applying pins
+  writes them grouped by side in `left`, `right`, `top`, `bottom` order with
+  visible row order within each side;
 - applying settings invalidates that stage and every later checkpoint; a pin
   placement change also invalidates the floorplan checkpoint from the Placement
   pane, while unchanged pins keep the normal stage invalidation;

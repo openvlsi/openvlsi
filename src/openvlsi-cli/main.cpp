@@ -557,8 +557,29 @@ openvlsi::Rect parseRectArgument(const std::string &text, const char *what) {
     return rect;
 }
 
+struct ImplementationPinOptions {
+    bool clear = false;
+    std::vector<openvlsi::ImplementationPinPlacement> pins;
+};
+
+// Applies queued --pin options after an optional --clear-pins so clearing is
+// deterministic regardless of where --clear-pins appears on the command line.
+void applyImplementationPinOptions(openvlsi::ImplementationConfig &config, const ImplementationPinOptions &options) {
+    if (options.clear)
+        config.pins.clear();
+    for (const auto &placement : options.pins) {
+        const auto existing = std::find_if(config.pins.begin(), config.pins.end(),
+                                           [&](const auto &current) { return current.pin == placement.pin; });
+        if (existing != config.pins.end())
+            existing->side = placement.side;
+        else
+            config.pins.push_back(placement);
+    }
+}
+
 void applyImplementationConfigOption(const openvlsi::Project &project, const std::vector<std::string> &args,
-                                     std::size_t &index, openvlsi::ImplementationConfig &config) {
+                                     std::size_t &index, openvlsi::ImplementationConfig &config,
+                                     ImplementationPinOptions &pinOptions) {
     const auto &option = args[index];
     const auto value = [&]() -> const std::string & {
         if (++index >= args.size())
@@ -626,15 +647,9 @@ void applyImplementationConfigOption(const openvlsi::Project &project, const std
         const auto parts = splitSignals(value());
         if (parts.size() != 2)
             argumentError("--pin must be pin,side (side: left, right, top, bottom)");
-        const auto existing = std::find_if(config.pins.begin(), config.pins.end(),
-                                           [&](const auto &placement) { return placement.pin == parts[0]; });
-        if (existing != config.pins.end()) {
-            existing->side = parts[1];
-        } else {
-            config.pins.push_back({parts[0], parts[1]});
-        }
+        pinOptions.pins.push_back({parts[0], parts[1]});
     } else if (option == "--clear-pins") {
-        config.pins.clear();
+        pinOptions.clear = true;
     } else if (option == "--timing-driven") {
         config.timingDriven = true;
     } else if (option == "--routability-driven") {
@@ -3562,8 +3577,10 @@ int main(int argc, char **argv) {
             openvlsi::ImplementationConfig config;
             config.name = args[2];
             config.top = args[2];
+            ImplementationPinOptions pinOptions;
             for (std::size_t index = 3; index < args.size(); ++index)
-                applyImplementationConfigOption(project, args, index, config);
+                applyImplementationConfigOption(project, args, index, config, pinOptions);
+            applyImplementationPinOptions(config, pinOptions);
             if (config.stack.empty())
                 config.stack = resolveLayoutStack(config.pdk, {});
             openvlsi::ObjectId id = 0;
@@ -3583,6 +3600,7 @@ int main(int argc, char **argv) {
             const auto runId = resolveImplementationRun(project, args[2]);
             auto config = project.implementationRuns.at(runId).config;
             auto invalidateFrom = openvlsi::ImplementationStage::elaboration;
+            ImplementationPinOptions pinOptions;
             for (std::size_t index = 3; index < args.size(); ++index) {
                 if (args[index] == "--from") {
                     if (++index >= args.size())
@@ -3593,8 +3611,9 @@ int main(int argc, char **argv) {
                     invalidateFrom = *parsed;
                     continue;
                 }
-                applyImplementationConfigOption(project, args, index, config);
+                applyImplementationConfigOption(project, args, index, config, pinOptions);
             }
+            applyImplementationPinOptions(config, pinOptions);
             if (config.stack.empty())
                 config.stack = resolveLayoutStack(config.pdk, {});
             const auto diagnostics = openvlsi::validateImplementationConfig(project, config);

@@ -623,6 +623,24 @@ struct Engine::Impl {
         auto *io = openroad->getIOPlacer();
         const auto horizontal = job.options.io_horizontal_layers;
         const auto vertical = job.options.io_vertical_layers;
+        std::vector<odb::dbTechLayer *> horizontalLayers;
+        std::vector<odb::dbTechLayer *> verticalLayers;
+        const auto resolveLayers = [&](const std::vector<std::string> &names, const char *axis,
+                                       std::vector<odb::dbTechLayer *> &layers) {
+            for (const auto &name : names) {
+                auto *layer = tech->findLayer(name.c_str());
+                if (layer == nullptr) {
+                    result.error = std::string("IO ") + axis + " layer '" + name + "' is not defined in the technology";
+                    return false;
+                }
+                layers.push_back(layer);
+            }
+            return true;
+        };
+        if (!resolveLayers(horizontal, "horizontal", horizontalLayers) ||
+            !resolveLayers(vertical, "vertical", verticalLayers)) {
+            return result;
+        }
 
         // Attach configured side constraints and ordered groups to the ODB
         // block before running IO placement.
@@ -660,23 +678,28 @@ struct Engine::Impl {
                     continue;
                 const auto edge = pinPlacementEdge(std::string(side));
                 const bool vertical_edge = side == "left" || side == "right";
-                const int maximum = vertical_edge ? die.yMax() : die.xMax();
-                const auto region = block->findConstraintRegion(*edge, 0, maximum);
+                // findConstraintRegion's begin/end run along the edge: Y for
+                // left/right and X for top/bottom. Passing the exact die bounds
+                // covers the full edge and avoids ODB clamping (and warning)
+                // when the die origin is nonzero or negative.
+                const int begin = vertical_edge ? die.yMin() : die.xMin();
+                const int end = vertical_edge ? die.yMax() : die.xMax();
+                const auto region = block->findConstraintRegion(*edge, begin, end);
                 block->addBTermsToConstraint(found->second, region);
                 block->addBTermGroup(found->second, true);
+                if (log) {
+                    log("Pin placement: " + std::string(side) + " side constrained (" +
+                        std::to_string(found->second.size()) + " pin(s))");
+                }
             }
         }
 
-        if (!block->getBTerms().empty() && !horizontal.empty() && !vertical.empty()) {
+        if (!block->getBTerms().empty() && !horizontalLayers.empty() && !verticalLayers.empty()) {
             io->clear();
-            for (const auto &name : horizontal) {
-                if (auto *layer = tech->findLayer(name.c_str()))
-                    io->addHorLayer(layer);
-            }
-            for (const auto &name : vertical) {
-                if (auto *layer = tech->findLayer(name.c_str()))
-                    io->addVerLayer(layer);
-            }
+            for (auto *layer : horizontalLayers)
+                io->addHorLayer(layer);
+            for (auto *layer : verticalLayers)
+                io->addVerLayer(layer);
             io->runHungarianMatching(false);
         }
 
@@ -747,7 +770,6 @@ struct Engine::Impl {
 
         result.success = true;
         result.tool_versions["openroad"] = openroadVersion();
-        (void)log;
         return result;
     }
 };

@@ -140,11 +140,22 @@ std::string implementationTechnologyMapScriptRelativePath();
 std::string implementationTechnologyMapLogRelativePath();
 std::string implementationMappedNetlistRelativePath();
 
+// Top-level pin list resolved from a run's netlist/RTL sources. `ok` is false
+// and `error` explains why when no source can be read or parsed, so callers can
+// show a specific status instead of treating a failed read as an empty design.
+struct ImplementationTopPins {
+    bool ok = false;
+    std::vector<std::string> pins;
+    std::string error;
+};
+
 // Returns the top-level pin names of an implementation run. Reads the mapped
-// netlist when present and otherwise falls back to the prepared RTL sources.
-// Multi-bit ports are flattened to name[0], name[1], ... in declaration order.
-std::vector<std::string> implementationTopLevelPins(const Project &project, const ImplementationRun &run,
-                                                     const std::filesystem::path &projectRoot);
+// netlist when present, then prepared RTL sources, then the configured
+// `config.sources` and source cells. Multi-bit ports are flattened to name[0],
+// name[1], ... in declaration order. Read and parse failures are returned in
+// `error` rather than silently producing an empty pin list.
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot);
 
 // Builds a deterministic pin placement list from ordered GUI rows. Rows with
 // an empty pin name or an empty/unknown side (Auto) are skipped; duplicate pins

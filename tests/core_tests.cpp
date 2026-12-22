@@ -251,30 +251,84 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     auto &run = project.implementationRuns.at(runId);
 
     const auto fromProject = openvlsi::implementationTopLevelPins(project, run, root);
-    REQUIRE(fromProject.size() == 4);
-    CHECK(fromProject[0] == "clk");
-    CHECK(fromProject[1] == "bus[0]");
-    CHECK(fromProject[2] == "bus[1]");
-    CHECK(fromProject[3] == "done");
+    REQUIRE(fromProject.ok);
+    REQUIRE(fromProject.pins.size() == 4);
+    CHECK(fromProject.pins[0] == "clk");
+    CHECK(fromProject.pins[1] == "bus[0]");
+    CHECK(fromProject.pins[2] == "bus[1]");
+    CHECK(fromProject.pins[3] == "done");
+    CHECK(fromProject.error.empty());
+
+    std::filesystem::create_directories(root / "rtl");
+    std::ofstream(root / "rtl" / "counter.sv")
+        << "module counter(input [1:0] bus, output done); endmodule\n";
+
+    openvlsi::ImplementationConfig sourcesConfig;
+    sourcesConfig.name = "counter-sources-pins";
+    sourcesConfig.top = "counter";
+    sourcesConfig.pdk = "example.pdk";
+    sourcesConfig.stack = "base";
+    sourcesConfig.sources = {"rtl/counter.sv"};
+    const auto sourcesRunId = openvlsi::createImplementationRun(project, sourcesConfig);
+    const auto &sourcesRun = project.implementationRuns.at(sourcesRunId);
+    const auto fromSources = openvlsi::implementationTopLevelPins(project, sourcesRun, root);
+    REQUIRE(fromSources.ok);
+    REQUIRE(fromSources.pins.size() == 3);
+    CHECK(fromSources.pins[0] == "bus[0]");
+    CHECK(fromSources.pins[1] == "bus[1]");
+    CHECK(fromSources.pins[2] == "done");
+
+    std::ofstream(root / "rtl" / "broken.sv") << "not a SystemVerilog module\n";
+    auto brokenConfig = sourcesConfig;
+    brokenConfig.name = "counter-broken-pins";
+    brokenConfig.sources = {"rtl/broken.sv"};
+    const auto brokenRunId = openvlsi::createImplementationRun(project, brokenConfig);
+    const auto broken = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(brokenRunId),
+                                                             root);
+    CHECK(!broken.ok);
+    CHECK(broken.pins.empty());
+    CHECK(broken.error.find("SystemVerilog") != std::string::npos);
+
+    auto missingConfig = sourcesConfig;
+    missingConfig.name = "counter-missing-pins";
+    missingConfig.sources = {"rtl/missing.sv"};
+    const auto missingRunId = openvlsi::createImplementationRun(project, missingConfig);
+    const auto missing = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(missingRunId),
+                                                              root);
+    CHECK(!missing.ok);
+    CHECK(missing.pins.empty());
+    CHECK(missing.error.find("does not exist") != std::string::npos);
+
+    auto wrongTopConfig = sourcesConfig;
+    wrongTopConfig.name = "counter-wrong-top-pins";
+    wrongTopConfig.top = "missing_top";
+    const auto wrongTopRunId = openvlsi::createImplementationRun(project, wrongTopConfig);
+    const auto wrongTop = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(wrongTopRunId),
+                                                               root);
+    CHECK(!wrongTop.ok);
+    CHECK(wrongTop.pins.empty());
+    CHECK(wrongTop.error.find("missing_top") != std::string::npos);
 
     const auto runDirectory = root / run.directory;
     std::filesystem::create_directories(runDirectory / "rtl");
     std::ofstream(runDirectory / "rtl" / "top.sv")
         << "module counter(input [2:0] a, output b); endmodule\n";
     const auto fromRtl = openvlsi::implementationTopLevelPins(project, run, root);
-    REQUIRE(fromRtl.size() == 4);
-    CHECK(fromRtl[0] == "a[0]");
-    CHECK(fromRtl[1] == "a[1]");
-    CHECK(fromRtl[2] == "a[2]");
-    CHECK(fromRtl[3] == "b");
+    REQUIRE(fromRtl.ok);
+    REQUIRE(fromRtl.pins.size() == 4);
+    CHECK(fromRtl.pins[0] == "a[0]");
+    CHECK(fromRtl.pins[1] == "a[1]");
+    CHECK(fromRtl.pins[2] == "a[2]");
+    CHECK(fromRtl.pins[3] == "b");
 
     std::filesystem::create_directories(runDirectory / "synth");
     std::ofstream(runDirectory / "synth" / "2_tech_map.v")
         << "module counter(input clk, output q); endmodule\n";
     const auto fromMapped = openvlsi::implementationTopLevelPins(project, run, root);
-    REQUIRE(fromMapped.size() == 2);
-    CHECK(fromMapped[0] == "clk");
-    CHECK(fromMapped[1] == "q");
+    REQUIRE(fromMapped.ok);
+    REQUIRE(fromMapped.pins.size() == 2);
+    CHECK(fromMapped.pins[0] == "clk");
+    CHECK(fromMapped.pins[1] == "q");
     std::filesystem::remove_all(root);
 }
 

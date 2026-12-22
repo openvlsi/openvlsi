@@ -1843,6 +1843,10 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
     }
     if (optionalBoolean(arguments, "clear_macros", false))
         config.macros.clear();
+    // Clear existing placements before applying pins from the same call so
+    // `clear_pins` is deterministic regardless of JSON key order.
+    if (optionalBoolean(arguments, "clear_pins", false))
+        config.pins.clear();
     if (has("pins")) {
         config.pins.clear();
         const auto &pins = arguments.at("pins");
@@ -1857,8 +1861,6 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
             config.pins.push_back(std::move(placement));
         }
     }
-    if (optionalBoolean(arguments, "clear_pins", false))
-        config.pins.clear();
     if (has("timing_driven"))
         config.timingDriven = optionalBoolean(arguments, "timing_driven", config.timingDriven);
     if (has("routability_driven"))
@@ -6220,7 +6222,8 @@ class OpenVLSIMcpServer {
             R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
             R"("required":["cell","x","y"]}},)"
             R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
-            R"("side":{"type":"string"}},"required":["pin","side"]}},)"
+            R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"
+            R"("required":["pin","side"]}},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"
@@ -6231,7 +6234,7 @@ class OpenVLSIMcpServer {
             "implementation_update",
             "Update an implementation run's configuration and invalidate downstream stage checkpoints.",
             R"({"type":"object","properties":{"run":{"type":["string","integer"]},)"
-            R"("from":{"type":"string","description":"First invalidated stage; default elaboration"},)"
+            R"("from":{"type":"string","description":"First invalidated stage; default elaboration. Use floorplan or earlier when changing pins."},)"
             R"("top":{"type":"string"},"pdk":{"type":"string"},"stack":{"type":"string"},)"
             R"("sources":{"type":["array","string"],"items":{"type":"string"}},)"
             R"("source_cells":{"type":"array","items":{}},"sdc":{"type":"string"},"corner":{"type":"string"},)"
@@ -6245,7 +6248,8 @@ class OpenVLSIMcpServer {
             R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
             R"("required":["cell","x","y"]}},"clear_macros":{"type":"boolean"},)"
             R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
-            R"("side":{"type":"string"}},"required":["pin","side"]}},"clear_pins":{"type":"boolean"},)"
+            R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"
+            R"("required":["pin","side"]}},"clear_pins":{"type":"boolean"},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"

@@ -322,8 +322,12 @@ project; `--source` refers to an external Verilog/SystemVerilog file.
 (`left`, `right`, `top`, or `bottom`) and may be repeated; updating an existing
 pin keeps its list position, and `--clear-pins` removes all configured pin
 placements. Pin placements are stored in the run's `pins` array and guide IO
-pin placement during floorplan. `implementation-update` edits an existing run
-and invalidates `--from` (default `elaboration`) and every later stage. Run
+pin placement during floorplan. When both `--clear-pins` and `--pin` are
+provided, existing placements are cleared before the supplied pins are applied,
+regardless of option order. Pin placements are floorplan inputs, so when
+updating an existing run pass `--from floorplan` (or an earlier stage) if any
+pin placement changed. `implementation-update` edits an existing run and
+invalidates `--from` (default `elaboration`) and every later stage. Run
 `implementation-prepare` to inspect the resolved platform, copied RTL, and
 generated scripts without executing an external tool. The preparation
 generates:

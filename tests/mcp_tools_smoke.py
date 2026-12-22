@@ -995,6 +995,27 @@ def main() -> int:
                     "sv_impl",
                     "--from",
                     "floorplan",
+                    "--pin",
+                    "clk,left",
+                    "--clear-pins",
+                    "--pin",
+                    "done,top",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            assert stored_pins() == [
+                {"pin": "clk", "side": "left"},
+                {"pin": "done", "side": "top"},
+            ], stored_pins()
+            subprocess.run(
+                [
+                    str(OPENVLSI_CLI),
+                    "implementation-update",
+                    str(project),
+                    "sv_impl",
+                    "--from",
+                    "floorplan",
                     "--clear-pins",
                 ],
                 check=True,
@@ -1008,6 +1029,14 @@ def main() -> int:
                 pins=[{"pin": "clk", "side": "left"}],
             )
             assert stored_pins() == [{"pin": "clk", "side": "left"}], stored_pins()
+            mcp.tool(
+                "implementation_update",
+                run="sv_impl",
+                **{"from": "floorplan"},
+                clear_pins=True,
+                pins=[{"pin": "done", "side": "top"}],
+            )
+            assert stored_pins() == [{"pin": "done", "side": "top"}], stored_pins()
             mcp.tool(
                 "implementation_update",
                 run="sv_impl",

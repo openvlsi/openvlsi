@@ -705,66 +705,130 @@ json implementationToolchainJson(const ImplementationToolchain &toolchain) {
 
 std::string implementationConfigHash(const ImplementationConfig &config) { return hashText(configJson(config).dump()); }
 
-std::vector<std::string> implementationTopLevelPins(const Project &project, const ImplementationRun &run,
-                                                     const std::filesystem::path &projectRoot) {
-    const auto runDirectory = run.directory.empty() ? projectRoot / "build" / "impl" / implementationRunStem(run)
-                                                    : projectRoot / run.directory;
-    const auto readFile = [](const std::filesystem::path &path) {
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot) {
+    const auto fail = [](std::string message) {
+        ImplementationTopPins result;
+        result.error = std::move(message);
+        return result;
+    };
+    const auto readFile = [](const std::filesystem::path &path, std::string &text) {
         std::ifstream input(path, std::ios::binary);
         if (!input)
-            return std::string{};
-        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            return false;
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        if (input.bad())
+            return false;
+        text = buffer.str();
+        return true;
     };
 
+    const auto queryStatus = [](const std::filesystem::path &path, std::error_code &status) {
+        status.clear();
+        auto result = std::filesystem::status(path, status);
+        if (status == std::make_error_code(std::errc::no_such_file_or_directory) ||
+            status == std::make_error_code(std::errc::not_a_directory)) {
+            status.clear();
+            result = std::filesystem::file_status(std::filesystem::file_type::not_found);
+        }
+        return result;
+    };
+    const auto runDirectory = run.directory.empty() ? projectRoot / "build" / "impl" / implementationRunStem(run)
+                                                    : projectRoot / run.directory;
     std::string source;
+    bool loadedSource = false;
     std::error_code status;
     const auto mappedNetlist = runDirectory / implementationMappedNetlistRelativePath();
-    if (std::filesystem::is_regular_file(mappedNetlist, status) && !status)
-        source = readFile(mappedNetlist);
+    const auto mappedStatus = queryStatus(mappedNetlist, status);
+    if (status)
+        return fail("Unable to inspect mapped netlist '" + mappedNetlist.string() + "': " + status.message());
+    if (std::filesystem::is_regular_file(mappedStatus)) {
+        if (!readFile(mappedNetlist, source))
+            return fail("Unable to read mapped netlist '" + mappedNetlist.string() + "'");
+        loadedSource = true;
+    }
 
-    if (source.empty()) {
+    if (!loadedSource) {
         const auto rtlDirectory = runDirectory / "rtl";
-        std::vector<std::filesystem::path> files;
-        if (std::filesystem::is_directory(rtlDirectory, status) && !status) {
+        const auto rtlStatus = queryStatus(rtlDirectory, status);
+        if (status) {
+            return fail("Unable to inspect prepared RTL directory '" + rtlDirectory.string() +
+                        "': " + status.message());
+        }
+        if (std::filesystem::is_directory(rtlStatus)) {
+            std::vector<std::filesystem::path> files;
             for (std::filesystem::directory_iterator iterator(rtlDirectory, status), end;
                  !status && iterator != end; iterator.increment(status)) {
                 if (iterator->is_regular_file())
                     files.push_back(iterator->path());
             }
-        }
-        std::sort(files.begin(), files.end());
-        for (const auto &file : files) {
-            if (!source.empty())
-                source.push_back('\n');
-            source += readFile(file);
+            if (status) {
+                return fail("Unable to read prepared RTL directory '" + rtlDirectory.string() + "': " +
+                            status.message());
+            }
+            std::sort(files.begin(), files.end());
+            for (const auto &file : files) {
+                std::string text;
+                if (!readFile(file, text))
+                    return fail("Unable to read prepared RTL source '" + file.string() + "'");
+                if (!source.empty())
+                    source.push_back('\n');
+                source += text;
+                loadedSource = true;
+            }
         }
     }
 
-    // If the run has not been prepared yet, read the selected project source
-    // cells directly so pin placement can still offer top-level pin names.
-    if (source.empty()) {
+    // If the run has not been prepared yet, read the configured project
+    // sources directly so pin placement can still offer top-level pin names.
+    if (!loadedSource) {
+        for (const auto &configured : run.config.sources) {
+            const auto path = (configured.is_absolute() ? configured : projectRoot / configured).lexically_normal();
+            std::error_code fileStatus;
+            const auto pathStatus = queryStatus(path, fileStatus);
+            if (fileStatus)
+                return fail("Unable to read RTL source '" + path.string() + "': " + fileStatus.message());
+            if (!std::filesystem::is_regular_file(pathStatus))
+                return fail("RTL source does not exist: " + path.string());
+            std::string text;
+            if (!readFile(path, text))
+                return fail("Unable to read RTL source '" + path.string() + "'");
+            if (!source.empty())
+                source.push_back('\n');
+            source += text;
+            loadedSource = true;
+        }
         for (const auto sourceCellId : run.config.sourceCells) {
             const auto cell = project.schematicCells.find(sourceCellId);
-            if (cell == project.schematicCells.end() || !cell->second.systemVerilogSchematic)
-                continue;
+            if (cell == project.schematicCells.end())
+                return fail("Configured RTL source cell does not exist");
+            if (!cell->second.systemVerilogSchematic)
+                return fail("Configured RTL source cell is not a SystemVerilog source cell");
             if (!source.empty())
                 source.push_back('\n');
             source += cell->second.systemVerilogText;
+            loadedSource = true;
         }
     }
 
-    std::vector<std::string> result;
-    if (source.empty())
-        return result;
+    if (!loadedSource)
+        return fail("No mapped netlist, prepared RTL sources, or configured RTL sources are available");
     const auto parsed = parseSystemVerilogModule(source, run.config.top);
-    if (!parsed.ok)
-        return result;
+    if (!parsed.ok) {
+        return fail(parsed.error.empty() ? "Unable to parse SystemVerilog source for top-level pins"
+                                         : parsed.error);
+    }
+    if (!run.config.top.empty() && parsed.module.name != run.config.top)
+        return fail("Module '" + run.config.top + "' was not found in the configured RTL sources");
+    ImplementationTopPins result;
+    result.ok = true;
     for (const auto &port : parsed.module.ports) {
         if (port.width > 1 && port.widthKnown && !port.real) {
             for (int bit = 0; bit < port.width; ++bit)
-                result.push_back(port.name + "[" + std::to_string(bit) + "]");
+                result.pins.push_back(port.name + "[" + std::to_string(bit) + "]");
         } else {
-            result.push_back(port.name);
+            result.pins.push_back(port.name);
         }
     }
     return result;

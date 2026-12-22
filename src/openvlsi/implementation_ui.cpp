@@ -3667,8 +3667,9 @@ void ImplementationPage::buildUi() {
                 auto *pinHeading = new QLabel(QStringLiteral("Pin positions"));
                 pinHeading->setStyleSheet(QStringLiteral("font-weight: 600;"));
                 pinLayout->addWidget(pinHeading);
-                auto *pinHint =
-                    new QLabel(QStringLiteral("Choose a side for each top-level pin. Rows keep per-side order."));
+                auto *pinHint = new QLabel(
+                    QStringLiteral("Choose a side for each top-level pin. Rows keep per-side order: bottom-to-top "
+                                   "on left/right edges, left-to-right on top/bottom edges."));
                 pinHint->setWordWrap(true);
                 pinHint->setStyleSheet(QStringLiteral("color: #6b7280;"));
                 pinLayout->addWidget(pinHint);
@@ -4281,8 +4282,8 @@ void ImplementationPage::refreshPinPositions() {
     }
     const auto parsed = openvlsi::implementationTopLevelPins(
         *project, *run, std::filesystem::path(controller_->projectRoot().toStdString()));
-    const std::set<std::string> parsedPins(parsed.begin(), parsed.end());
-    pinListAvailable_ = !parsedPins.empty();
+    const std::set<std::string> parsedPins(parsed.pins.begin(), parsed.pins.end());
+    pinListAvailable_ = parsed.ok;
     std::set<std::string> seen;
     int missingCount = 0;
     for (const auto &placement : run->config.pins) {
@@ -4293,21 +4294,24 @@ void ImplementationPage::refreshPinPositions() {
             ++missingCount;
         pinRows_.push_back({placement.pin, placement.side, missing});
     }
-    for (const auto &pin : parsed) {
+    for (const auto &pin : parsed.pins) {
         if (!seen.insert(pin).second)
             continue;
         pinRows_.push_back({pin, {}, false});
     }
     if (pinStatusLabel_) {
-        if (!pinListAvailable_) {
+        if (!parsed.ok) {
             pinStatusLabel_->setText(
-                QStringLiteral("Top-level pin list is unavailable; existing pin placements are preserved."));
+                QStringLiteral("Pin list unavailable: %1").arg(QString::fromStdString(parsed.error)));
+            pinStatusLabel_->setToolTip(QStringLiteral("Existing pin placements are preserved and stay read-only."));
         } else if (missingCount > 0) {
             pinStatusLabel_->setText(
                 QStringLiteral("%1 configured pin(s) are not in the current top-level pin list.").arg(missingCount));
         } else {
             pinStatusLabel_->clear();
         }
+        if (parsed.ok)
+            pinStatusLabel_->setToolTip({});
     }
     populatePinTable();
 }

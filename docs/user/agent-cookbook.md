@@ -318,7 +318,9 @@ merge when the PDK provides standard-cell GDS decks. Inspect
 `implementation_status` for stage states, artifacts, timing, power, route DRC,
 and antenna metrics; use `implementation_log` for the failing stage first.
 `implementation_update(from="floorplan", utilization=0.5)` changes settings and
-invalidates the affected checkpoints.
+invalidates the affected checkpoints; pin-placement changes also need
+`from="floorplan"` or an earlier stage because pins configure floorplan
+constraints.
 
 ## Corners, sweeps, and measurements
 
