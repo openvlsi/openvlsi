@@ -1,0 +1,18 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+# Automatic PR publication needs Fabro's GitHub App integration (installed on
+# the openvlsi organization/repositories) plus a Fabro model configured on the
+# server for generating the PR text. While only a PAT and OpenCode Go are
+# configured, keep this disabled: Fabro still pushes the fabro/run/<id> branch
+# at the end of a successful run.
+[run.pull_request]
+enabled = false
+draft = true
+auto_merge = false
+merge_strategy = "squash"
+
+[run.checkpoint]
+exclude_globs = ["build/**", ".cache/**", "**/.cache/**"]
