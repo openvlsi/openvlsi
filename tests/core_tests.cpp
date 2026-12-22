@@ -1199,8 +1199,10 @@ TEST_CASE("DEF import is numeric-locale independent") {
         localeGuard.previous = current;
     // Qt installs the user's numeric locale; decimal commas must not break
     // LEF/DEF token parsing.
-    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8"))
+    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8")) {
+        WARN("SKIP: es_CL.UTF-8 numeric locale is not installed");
         return;
+    }
 
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-def-locale-test";
     std::filesystem::remove_all(root);
@@ -1873,8 +1875,10 @@ TEST_CASE("ngspice simulation is numeric-locale independent") {
         localeGuard.previous = current;
     // The GUI installs the user's numeric locale. ngspice parses netlist
     // numbers through strtod(), which would otherwise treat 1.5 as two tokens.
-    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8"))
+    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8")) {
+        WARN("SKIP: es_CL.UTF-8 numeric locale is not installed");
         return;
+    }
 
     openvlsi::SimulationRequest request;
     request.analysis = "transient";
@@ -3152,8 +3156,10 @@ TEST_CASE("package layout device libraries load") {
     };
     for (const auto &package : packages) {
         const auto path = repositoryRoot / package.directory / "layout" / "devices" / "index.json";
-        if (!std::filesystem::is_regular_file(path))
+        if (!std::filesystem::is_regular_file(path)) {
+            WARN("SKIP: optional package repository " + std::string(package.directory) + " is not available");
             continue;
+        }
         const auto library = openvlsi::LayoutDeviceLibrary::load(path);
         CHECK(library.name == package.name);
         CHECK(library.pdk == package.pdk);
@@ -3210,8 +3216,10 @@ TEST_CASE("package layout device libraries load") {
 TEST_CASE("package IHP geometry library loads") {
     const auto repositoryRoot = std::filesystem::path(OPENVLSI_SOURCE_DIR).parent_path();
     const auto libraryPath = repositoryRoot / "openvlsi-pkg-ihp-sg13g2" / "layout" / "devices" / "ihp.sg13g2.json";
-    if (!std::filesystem::is_regular_file(libraryPath))
+    if (!std::filesystem::is_regular_file(libraryPath)) {
+        WARN("SKIP: optional package repository openvlsi-pkg-ihp-sg13g2 is not available");
         return;
+    }
     const auto library = openvlsi::LayoutDeviceLibrary::load(libraryPath);
     CHECK(library.name == "IHP SG13G2");
     CHECK(library.pdk == "ihp-sg13g2");

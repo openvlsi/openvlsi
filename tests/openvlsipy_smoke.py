@@ -1,11 +1,13 @@
 """Small smoke test for the optional openvlsipy bindings.
 
-Run from the repository root with the build directory and python/ on PYTHONPATH:
+Run from the repository root after building openvlsipy:
 
-    PYTHONPATH=build/linux/x86_64/release:python python3 tests/openvlsipy_smoke.py
+    python3 tests/openvlsipy_smoke.py
 
-If the IHP package is available, its package-local PCell runtime generates the
-IHP nmos PCell through openvlsipy as well.
+The script discovers build/<host>/<arch>/{release,debug} (or honors
+OPENVLSI_BUILD_DIR) and reports SKIP when the bindings or the optional IHP
+package are unavailable. If the IHP package is available, its package-local
+PCell runtime generates the IHP nmos PCell through openvlsipy as well.
 """
 
 from __future__ import annotations
@@ -15,7 +17,9 @@ from pathlib import Path
 import sys
 import tempfile
 
-import openvlsipy
+from _support import load_openvlsipy, skip
+
+openvlsipy = None
 
 
 def test_layout_builder() -> None:
@@ -120,7 +124,10 @@ def test_ihp_pcell_runtime() -> None:
                 package = str(candidate)
                 break
     if not package:
-        print("IHP PCell test skipped: the IHP package was not found")
+        skip(
+            "openvlsipy smoke tests",
+            "IHP PCell package was not found (set OPENVLSI_IHP_PACKAGE or install openvlsi-pkg-ihp-sg13g2)",
+        )
         return
     package_root = Path(package)
     sys.path.insert(0, str(package_root / "layout" / "devices" / "pcell"))
@@ -132,7 +139,10 @@ def test_ihp_pcell_runtime() -> None:
         if vendored.is_dir():
             root = str(vendored)
     if not root:
-        print("IHP PCell test skipped: no IHP source tree was found")
+        skip(
+            "openvlsipy smoke tests",
+            "IHP PCell source tree was not found (set OPENVLSI_IHP_ROOT or vendor the IHP sources)",
+        )
         return
     project = openvlsipy.new_project("openvlsipy-pcell-smoke")
     cell = generate_cell(
@@ -149,8 +159,17 @@ def test_ihp_pcell_runtime() -> None:
     print(f"IHP nmos generated {len(cell.shapes)} shapes through the package runtime")
 
 
-if __name__ == "__main__":
+def main() -> int:
+    global openvlsipy
+    openvlsipy = load_openvlsipy("openvlsipy smoke tests")
+    if openvlsipy is None:
+        return 0
     test_layout_builder()
     test_procedural_layout()
     test_ihp_pcell_runtime()
     print("openvlsipy smoke tests passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

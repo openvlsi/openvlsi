@@ -4,10 +4,13 @@
 import tempfile
 from pathlib import Path
 
-import openvlsipy
+from _support import load_openvlsipy
 
 
 def main() -> int:
+    openvlsipy = load_openvlsipy("openvlsipy API tests")
+    if openvlsipy is None:
+        return 0
     project = openvlsipy.new_project("openvlsipy-api")
     schematic = project.create_schematic_cell("top")
     resistor_symbol = schematic.symbol("resistor")

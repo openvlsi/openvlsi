@@ -3,6 +3,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,9 +30,31 @@ inline std::vector<Test>& tests() {
 struct Registrar {
     Registrar(const char* name, std::function<void()> run) { tests().push_back({name, std::move(run)}); }
 };
+inline const char*& currentTestName() {
+    static const char* name = "";
+    return name;
+}
+inline int& warningCount() {
+    static int count = 0;
+    return count;
+}
+struct MessageStream {
+    explicit MessageStream(const char* kind) : kind(kind) {}
+    MessageStream(const MessageStream&) = delete;
+    MessageStream& operator=(const MessageStream&) = delete;
+    ~MessageStream() { std::cout << "[" << kind << "] " << currentTestName() << ": " << text.str() << "\n"; }
+    template <typename T>
+    MessageStream& operator<<(const T& value) {
+        text << value;
+        return *this;
+    }
+    const char* kind;
+    std::ostringstream text;
+};
 inline int run() {
     int failures = 0;
     for (const auto& test : tests()) {
+        currentTestName() = test.name;
         try {
             test.run();
             std::cout << "[pass] " << test.name << "\n";
@@ -72,6 +95,11 @@ void checkThrows(Function&& function, const char* text = nullptr) {
     do { \
         doctest_compat::checkThrows<exception>([&] { expression; }, #exception); \
     } while (false)
+// Minimal logging macros used by capability guards to report skipped tests.
+// WARN counts a warning without failing the test; MESSAGE is informational.
+#define MESSAGE(text) doctest_compat::MessageStream("message") << text
+#define WARN(text) \
+    (++doctest_compat::warningCount(), doctest_compat::MessageStream("warning") << text)
 
 #ifdef DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 int main() { return doctest_compat::run(); }

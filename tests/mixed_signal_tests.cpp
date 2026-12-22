@@ -3,6 +3,8 @@
 #include "openvlsilib/operations.hpp"
 #include "openvlsilib/simulation.hpp"
 
+#include "test_support.hpp"
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -197,6 +199,8 @@ TEST_CASE("SystemVerilog block instances get generated symbols and a mixed plan"
 }
 
 TEST_CASE("Mixed-signal planning flattens HDL blocks inside drawn hierarchy") {
+    if (!testsupport::requireExecutables({"iverilog", "vvp", "ngspice"}))
+        return;
     openvlsi::Project project;
     project.identity = "mixed-nested";
     project.name = "mixed-nested";
@@ -307,8 +311,7 @@ TEST_CASE("Mixed-signal hierarchy rejects unconnected and unflattened bus ports"
 }
 
 TEST_CASE("Mixed-signal PWM DAC settles near the duty-cycle average") {
-    if (std::system("command -v iverilog >/dev/null 2>&1") != 0 ||
-        std::system("command -v ngspice >/dev/null 2>&1") != 0)
+    if (!testsupport::requireExecutables({"iverilog", "vvp", "ngspice"}))
         return;
 
     openvlsi::Project project;
@@ -370,8 +373,7 @@ TEST_CASE("Mixed-signal PWM DAC settles near the duty-cycle average") {
 }
 
 TEST_CASE("Mixed-signal co-simulation supports flattened buses") {
-    if (std::system("command -v iverilog >/dev/null 2>&1") != 0 ||
-        std::system("command -v ngspice >/dev/null 2>&1") != 0)
+    if (!testsupport::requireExecutables({"iverilog", "vvp", "ngspice"}))
         return;
 
     openvlsi::Project project;
@@ -467,8 +469,7 @@ TEST_CASE("Mixed-signal co-simulation supports flattened buses") {
 }
 
 TEST_CASE("Mixed-signal co-simulation supports real ports") {
-    if (std::system("command -v iverilog >/dev/null 2>&1") != 0 ||
-        std::system("command -v ngspice >/dev/null 2>&1") != 0)
+    if (!testsupport::requireExecutables({"iverilog", "vvp", "ngspice"}))
         return;
 
     openvlsi::Project project;
@@ -568,8 +569,7 @@ TEST_CASE("Digital simulation source includes referenced project source cells") 
 }
 
 TEST_CASE("Mixed-signal co-simulation drives analog outputs from a digital block") {
-    if (std::system("command -v iverilog >/dev/null 2>&1") != 0 ||
-        std::system("command -v ngspice >/dev/null 2>&1") != 0)
+    if (!testsupport::requireExecutables({"iverilog", "vvp", "ngspice"}))
         return;
 
     openvlsi::Project project;

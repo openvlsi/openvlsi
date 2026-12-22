@@ -3,6 +3,8 @@
 #include "openvlsilib/pdk.hpp"
 #include "openvlsilib/simulation.hpp"
 
+#include "test_support.hpp"
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -115,12 +117,13 @@ TEST_CASE("ngspice adapter does not reuse a circuit after a failed load") {
 }
 
 TEST_CASE("ngspice adapter reloads OSDI circuits between runs") {
-    if (openvlsi::findPdks("ihp-sg13g2").empty())
+    if (!testsupport::requirePdk("ihp-sg13g2"))
         return;
     openvlsi::PdkSimulationSetup setup;
     try {
         setup = openvlsi::pdkSimulationSetupFor("ihp-sg13g2");
-    } catch (const std::exception &) {
+    } catch (const std::exception &error) {
+        WARN("SKIP: ihp-sg13g2 simulation setup is unavailable: " + std::string(error.what()));
         return;
     }
 
