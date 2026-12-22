@@ -237,7 +237,8 @@ Build the optional Python bindings:
 
 ```sh
 OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
-export PYTHONPATH="$PWD/build/linux/x86_64/release:$PWD/python"
+export OPENVLSI_BUILD_DIR="$(dirname "$(find build -name 'openvlsipy*.so' -print -quit)")"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ```
 
@@ -262,28 +263,48 @@ See {doc}`/user/packages` for installing and selecting packages, and
 
 ## Test
 
+Run the fast suite (doctest plus the headless Python smoke tests; no external
+tools, optional PDK packages, or compiled Python bindings required):
+
 ```sh
-xmake run doctest
+xmake test-fast
 ```
 
-or:
+`xmake test` still runs only the doctest target (`xmake run doctest`). On a
+host with `iverilog`, `vvp`, and `ngspice`, run the external-tool simulation
+sections:
 
 ```sh
-xmake test
+xmake test-external
+```
+
+External-tool tests stay registered and report `SKIP: ...` lines when a
+required tool, PDK package, or optional package repository is missing, so the
+doctest and MCP smoke outputs show exactly which coverage was skipped.
+
+Python test scripts discover the build directory from `OPENVLSI_BUILD_DIR`
+when set, otherwise from `build/<host>/<arch>/{release,debug}` (preferring
+release). Tests that need the compiled bindings report `SKIP: ...` when
+`openvlsipy` is not built; build it with `xmake build -y openvlsipy` and run the
+full Python/MCP suite with:
+
+```sh
+xmake test-python
+```
+
+Pure-Python suites can also be run directly, for example:
+
+```sh
+python3 tests/openvlsipy_sim_tests.py
+python3 tests/openvlsipy_report_runner_tests.py
+python3 tests/procedural_composition_test.py
+python3 tests/procedural_router_test.py
 ```
 
 Format first-party C++ sources:
 
 ```sh
 xmake format
-```
-
-Pure-Python test suites:
-
-```sh
-PYTHONPATH=python python3 tests/openvlsipy_sim_tests.py
-python3 tests/openvlsipy_report_runner_tests.py
-python3 tests/procedural_router_test.py
 ```
 
 ## Build the documentation

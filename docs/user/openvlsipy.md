@@ -8,8 +8,12 @@ notebooks, package implementations, and reproducible device generators.
 
 ```sh
 xmake build openvlsipy
-export PYTHONPATH="$PWD/build/linux/x86_64/release:$PWD/python"
+export OPENVLSI_BUILD_DIR="$(dirname "$(find build -name 'openvlsipy*.so' -print -quit)")"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 ```
+
+`build/<host>/<arch>/{release,debug}` is selected automatically from the
+file produced by `xmake`; setting `OPENVLSI_BUILD_DIR` explicitly also works.
 
 ```python
 import openvlsipy
@@ -375,12 +379,15 @@ core model and transaction guarantees.
 ## Smoke test
 
 ```sh
-PYTHONPATH=build/linux/x86_64/release:python python3 tests/openvlsipy_smoke.py
+python3 tests/openvlsipy_smoke.py
 ```
 
-The test exercises the layout builder and project round-trip. If the IHP
-package is installed, it also generates the IHP nmos PCell through the
-package's `ihp_runtime.py` bridge.
+The script finds the build directory from `OPENVLSI_BUILD_DIR` or the
+`build/<host>/<arch>/{release,debug}` layout, adds it and `python/` to the
+import path, and prints `SKIP: openvlsipy smoke tests: ...` when the bindings
+are not built. The test exercises the layout builder and project round-trip.
+If the IHP package is installed, it also generates the IHP nmos PCell through
+the package's `ihp_runtime.py` bridge and reports a `SKIP` line otherwise.
 
 Procedural autorouter coverage is available separately:
 
@@ -391,8 +398,11 @@ python3 tests/procedural_router_test.py
 Package PCell regression coverage is available separately:
 
 ```sh
-PYTHONPATH=build/linux/x86_64/release:python python3 tests/package_pcells_test.py
+python3 tests/package_pcells_test.py
 ```
 
 It validates the package libraries and regenerates every declared PCell through
-the package generator contract.
+the package generator contract, reporting `SKIP` lines for missing package
+repositories. All Python test entry points accept the same build discovery;
+`xmake test-fast` runs the no-external-tool suites and `xmake test-python`
+runs the full set.

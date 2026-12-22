@@ -631,15 +631,40 @@ task("test")
     end)
     set_menu {usage = "Run the doctest-compatible openvlsilib test target"}
 
+task("test-fast")
+    on_run(function ()
+        if not is_plat("windows", "mingw") then
+            os.exec("xmake build -y doctest")
+            os.exec("xmake run doctest")
+        else
+            print("the doctest suite is not available on Windows; running Python smoke tests only")
+        end
+        local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
+        os.exec("xmake build -y openvlsi-cli openvlsi-mcp")
+        os.exec(python .. " tests/mcp_tools_smoke.py --suite fast")
+        os.exec(python .. " tests/openvlsipy_sim_tests.py")
+        os.exec(python .. " tests/openvlsipy_report_runner_tests.py")
+        os.exec(python .. " tests/procedural_composition_test.py")
+        os.exec(python .. " tests/procedural_router_test.py")
+    end)
+    set_menu {usage = "Run the fast suite (doctest + headless Python tests, no external tools)"}
+
+task("test-external")
+    on_run(function ()
+        local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
+        os.exec(python .. " tests/mcp_tools_smoke.py --suite external")
+    end)
+    set_menu {usage = "Run external-tool simulation smoke tests (iverilog, vvp, ngspice)"}
+
 task("test-python")
     on_run(function ()
         local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
-        local builddir = path.join(os.projectdir(), "build", os.host(), os.arch(), "release")
-        os.exec(python .. " tests/mcp_tools_smoke.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/openvlsipy_api_tests.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/openvlsipy_smoke.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/openvlsipy_sim_tests.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/package_pcells_test.py")
+        os.exec(python .. " tests/mcp_tools_smoke.py --suite all")
+        os.exec(python .. " tests/openvlsipy_api_tests.py")
+        os.exec(python .. " tests/openvlsipy_smoke.py")
+        os.exec(python .. " tests/openvlsipy_sim_tests.py")
+        os.exec(python .. " tests/package_pcells_test.py")
+        os.exec(python .. " tests/openvlsipy_report_runner_tests.py")
         os.exec(python .. " tests/procedural_composition_test.py")
         os.exec(python .. " tests/procedural_router_test.py")
     end)

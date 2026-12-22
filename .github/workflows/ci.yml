@@ -27,8 +27,14 @@ jobs:
         env:
           OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
-      - run: xmake run doctest
-      - run: python3 tests/mcp_tools_smoke.py
+      - name: Fast test suite
+        env:
+          OPENVLSI_ENABLE_OPENROAD: "0"
+        run: xmake test-fast
+      - name: External-tool test suite
+        env:
+          OPENVLSI_ENABLE_OPENROAD: "0"
+        run: xmake test-external
       - name: Package smoke test
         env:
           OPENVLSI_ENABLE_OPENROAD: "0"

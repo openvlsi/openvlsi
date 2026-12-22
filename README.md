@@ -184,25 +184,28 @@ Qt/MinGW runtime. macOS packages include an `OpenVLSI.app` bundle. See
 
 ## Test
 
-```sh
-xmake run doctest
-```
-
-or:
+Run the fast suite (the doctest target plus headless Python smoke tests; no
+iverilog, ngspice executable, PDK packages, Klayout, Yosys, OpenROAD helper, or
+compiled `openvlsipy` bindings are required):
 
 ```sh
-xmake test
+xmake test-fast
 ```
 
-The full doctest suite uses `ngspice` and `iverilog`, which
-`scripts/install-deps-linux.sh` installs.
-
-Run the pure-Python simulation metrics tests:
+External-tool simulation checks (iverilog, vvp, ngspice) report explicit
+`SKIP: ...` lines when a tool is missing. On a host with those tools
+(`scripts/install-deps-linux.sh` installs them), run the external-tool sections:
 
 ```sh
-PYTHONPATH=python python3 tests/openvlsipy_sim_tests.py
-python3 tests/openvlsipy_report_runner_tests.py
+xmake test-external
 ```
+
+`xmake test` runs the doctest target on its own (`xmake run doctest`). The
+Python test scripts discover the build directory from `OPENVLSI_BUILD_DIR` or
+the `build/<host>/<arch>/{release,debug}` layout, so both build modes work
+without editing `PYTHONPATH` or adding symlinks. `xmake test-python` runs the
+full Python/MCP suite; tests that need unbuilt optional bindings or packages
+report `SKIP` instead of failing.
 
 Format first-party C++ sources:
 

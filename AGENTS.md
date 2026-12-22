@@ -16,13 +16,22 @@ export OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0
 xmake f -m debug -y
 xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 
-# Tests
+# Tests (fast suite: doctest + headless Python smoke, no external tools)
 xmake run doctest
-python3 tests/mcp_tools_smoke.py
-PYTHONPATH=python python3 tests/openvlsipy_sim_tests.py
+python3 tests/mcp_tools_smoke.py --suite fast
+python3 tests/openvlsipy_sim_tests.py
 python3 tests/openvlsipy_report_runner_tests.py
+python3 tests/procedural_composition_test.py
 python3 tests/procedural_router_test.py
+
+# With iverilog/vvp/ngspice installed
+python3 tests/mcp_tools_smoke.py --suite external
 ```
+
+`xmake test-fast` runs the same fast suite in one command. Test scripts find
+the build directory from `OPENVLSI_BUILD_DIR` or
+`build/<host>/<arch>/{release,debug}`; missing external tools are reported as
+`SKIP:` lines.
 
 - For routine work disable the optional components with
   `OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0`

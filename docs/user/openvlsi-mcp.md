@@ -16,15 +16,22 @@ Run without a project and open/create one through tools:
 openvlsi-mcp
 ```
 
-After building, run the MCP tool smoke test:
+After building, run the MCP tool smoke test. It discovers the build directory
+from `OPENVLSI_BUILD_DIR` or `build/<host>/<arch>/{release,debug}`:
 
 ```sh
-python3 tests/mcp_tools_smoke.py
+python3 tests/mcp_tools_smoke.py --suite fast      # no external tools
+python3 tests/mcp_tools_smoke.py --suite all       # default: fast + external tools
+python3 tests/mcp_tools_smoke.py --suite external  # iverilog/vvp/ngspice sections only
 ```
 
-It exercises drawn-schematic creation with pins and nets, parameter editing,
-SystemVerilog source and port inspection, mixed-signal co-simulation, simulation
-diagnostics, and doctor/PDK discovery.
+`xmake test-fast` runs the fast suite (doctest plus headless Python smoke);
+`xmake test-external` runs the external-tool simulation sections. Missing
+iverilog, vvp, or ngspice prints `SKIP: <section>: missing external tool(s): ...`
+and continues instead of failing the suite. It exercises drawn-schematic
+creation with pins and nets, parameter editing, SystemVerilog source and port
+inspection, mixed-signal co-simulation, simulation diagnostics, and doctor/PDK
+discovery.
 
 The MCP server exposes `simulation_create`, `simulation_update`,
 `simulation_run`, and `simulation_experiment`, so a client can create,
