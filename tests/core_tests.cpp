@@ -427,7 +427,8 @@ TEST_CASE("implementation preparation generates backend scripts") {
     config.ctsRootBuffer = "BUF_X4";
     config.ctsBuffers = {"BUF_X1", "BUF_X2"};
     config.utilization = 0.45;
-    config.pins = {{"clk", "bottom"}, {"a", "left"}, {"b", "left"}, {"c", "top"}};
+    config.pins = {{"clk", "bottom"}, {"a", "left"}, {"b", "left"}, {"c", "top"},
+                   {"bus$[0]", "right"}, {"a\"b\\c", "right"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
 
@@ -453,16 +454,23 @@ TEST_CASE("implementation preparation generates backend scripts") {
     const auto leftGroup = floorplanText.find("set_io_pin_constraint -group -order -pin_names [list \"a\" \"b\"]");
     const auto topRegion = floorplanText.find("set_io_pin_constraint -region top:* -pin_names [list \"c\"]");
     const auto bottomRegion = floorplanText.find("set_io_pin_constraint -region bottom:* -pin_names [list \"clk\"]");
+    const auto rightRegion = floorplanText.find(
+        "set_io_pin_constraint -region right:* -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
+    const auto rightGroup = floorplanText.find(
+        "set_io_pin_constraint -group -order -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
     const auto placePins = floorplanText.find("place_pins");
     CHECK(leftRegion != std::string::npos);
     CHECK(leftGroup != std::string::npos);
     CHECK(topRegion != std::string::npos);
     CHECK(bottomRegion != std::string::npos);
+    CHECK(rightRegion != std::string::npos);
+    CHECK(rightGroup != std::string::npos);
     CHECK(leftRegion < leftGroup);
-    CHECK(leftGroup < topRegion);
+    CHECK(leftGroup < rightRegion);
+    CHECK(rightRegion < rightGroup);
+    CHECK(rightGroup < topRegion);
     CHECK(topRegion < bottomRegion);
     CHECK(bottomRegion < placePins);
-    CHECK(floorplanText.find("-region right:*") == std::string::npos);
     std::ifstream route(preparation.runDirectory / "scripts" / "04-route.tcl");
     const std::string routeText((std::istreambuf_iterator<char>(route)), {});
     CHECK(routeText.find("global_route") != std::string::npos);
