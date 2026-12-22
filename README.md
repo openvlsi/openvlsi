@@ -78,20 +78,23 @@ OpenVLSI builds on Linux, macOS, and Windows. Dependencies are resolved through
 - C++20 compiler
 - [xmake](https://xmake.io/) 3.1+ (build system, see `xmake.lua`)
 - Qt 6 (Widgets, Gui, Core, Svg, SvgWidgets) for the `openvlsi` target
-- `libngspice`, `toml++`, `spdlog`, `nlohmann_json`, OpenSSL, zlib
+- `libngspice`, `toml++`, `spdlog`, `nlohmann_json`, `simdjson`, OpenSSL, zlib,
+  `libcurl`
 - Bundled `agentsdk-cpp` submodule for the Agent Client Protocol tab and MCP
   server. Clone with `--recursive`, or run
   `git submodule update --init --recursive` after cloning
 - `clang-format` (formatting via `xmake format`), `doctest` sources (bundled
   under `include/doctest`)
 
-Linux (Debian/Ubuntu):
+Linux (Debian/Ubuntu, from the repository root):
 
 ```sh
-sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-    qt6-base-dev qt6-svg-dev libngspice0-dev libtomlplusplus-dev \
-    libssl-dev zlib1g-dev libcurl4-openssl-dev
+sudo scripts/install-deps-linux.sh
 ```
+
+This installs the canonical package list that CI uses (Qt 6 development
+packages, the pkg-config libraries, and the `ngspice`/`iverilog` test tools).
+Use `--build-only` to skip the test tools or `--print` to list the packages.
 
 macOS:
 
@@ -107,34 +110,60 @@ ngspice, pkgconf, and the libraries listed above. The commands are listed in
 
 ## Build
 
-```sh
-xmake build doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
-```
-
-Build the desktop app (requires Qt 6):
+Run the configure preflight first to check xmake, the compiler, pkg-config
+modules, and the optional components selected by the environment toggles. It is
+read-only; `--strict` exits non-zero when something required is missing:
 
 ```sh
-xmake build openvlsi
+scripts/preflight.sh --strict
 ```
 
-On Linux, the C++ OpenROAD helper (`openvlsi-openroad`) is built automatically for
-the physical design flow; the pinned OpenROAD/OpenSTA source pair is fetched
-into `$HOME/.cache/openvlsi/openroad-sdk` on the first build. On Windows and macOS,
-disable it with `OPENVLSI_ENABLE_OPENROAD=0`:
+Headless quick start (no OpenROAD/Bazel, no Qt GUI, no Python bindings):
 
 ```sh
-OPENVLSI_ENABLE_OPENROAD=0 xmake build openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+export OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0
+xmake f -m debug -y
+xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
-Build or rebuild the helper on Linux with:
+Enable optional components with their environment toggles (the toggles are
+read by `xmake.lua` on every invocation, so set them on the build command too):
+
+- **Qt desktop app** (requires Qt 6):
+
+  ```sh
+  OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
+  OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi
+  ```
+
+- **Python bindings** (requires Python headers and `nanobind`; see
+  [`docs/developer/building.md`](docs/developer/building.md)):
+
+  ```sh
+  OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
+  ```
+
+- **OpenROAD helper** (requires `bazelisk` or `bazel`; enabled by default on
+  Linux):
+
+  ```sh
+  OPENVLSI_ENABLE_OPENROAD=1 xmake build -y openvlsi-openroad
+  ```
+
+Full-feature release build (Linux, with Qt 6 and the OpenROAD helper):
 
 ```sh
-xmake build openvlsi-openroad
+xmake f -m release -y
+xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
-This requires `bazelisk` or `bazel` on `PATH`. Set
+The helper requires `bazelisk` or `bazel` on `PATH`; set
 `OPENVLSI_OPENROAD_SRC=/path/to/OpenROAD` to build against an existing source
-checkout instead.
+checkout instead. Otherwise the pinned OpenROAD/OpenSTA source pair is fetched
+into `$HOME/.cache/openvlsi/openroad-sdk` on the first helper build. On Windows
+and macOS disable the helper with `OPENVLSI_ENABLE_OPENROAD=0`. The
+`xmake build-fingerprint` task prints the computed build commit and timestamp,
+which stay stable across no-op configures.
 
 ## Package
 
@@ -159,6 +188,9 @@ or:
 ```sh
 xmake test
 ```
+
+The full doctest suite uses `ngspice` and `iverilog`, which
+`scripts/install-deps-linux.sh` installs.
 
 Run the pure-Python simulation metrics tests:
 

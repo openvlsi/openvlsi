@@ -150,13 +150,20 @@ if not build_time then
     for _, pattern in ipairs(fingerprint_files) do
         for _, file in ipairs(os.files(pattern)) do
             local mtime = os.mtime(file)
-            if mtime and mtime > latest_mtime then
-                latest_mtime = mtime
+            if mtime then
+                -- xmake 3.1.3+ returns fractional seconds (mtime + nsec/1e9)
+                -- while Lua's os.date rejects non-integer timestamps. Truncate
+                -- to whole seconds so configure works on 3.1.2 and 3.1.3+ and
+                -- sub-second edits do not change the fingerprint.
+                mtime = math.floor(mtime)
+                if mtime > latest_mtime then
+                    latest_mtime = mtime
+                end
             end
         end
     end
     if latest_mtime == 0 then
-        latest_mtime = os.time()
+        latest_mtime = math.floor(os.time())
     end
     build_time = os.date("!%Y-%m-%dT%H:%M:%SZ", latest_mtime)
 end
@@ -644,6 +651,13 @@ task("format")
             os.exec("clang-format -i " .. file)
         end
     end)
+
+task("build-fingerprint")
+    on_run(function ()
+        print("OPENVLSI_BUILD_COMMIT=" .. build_commit)
+        print("OPENVLSI_BUILD_TIME=" .. build_time)
+    end)
+    set_menu {usage = "Print the computed build commit and timestamp fingerprint"}
 
 task("docs")
     on_run(function ()

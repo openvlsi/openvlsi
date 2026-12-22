@@ -10,8 +10,11 @@ and `openvlsipy` are interfaces to that core.
 # The checkout needs the bundled agentsdk-cpp submodule.
 git submodule update --init --recursive
 
-# Build headless targets without the OpenROAD helper (fast path used by CI).
-OPENVLSI_ENABLE_OPENROAD=0 xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
+# Build headless targets without OpenROAD, the Qt GUI, or Python bindings
+# (fast path for routine work). Run scripts/preflight.sh if configure fails.
+export OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0
+xmake f -m debug -y
+xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 
 # Tests
 xmake run doctest
@@ -21,8 +24,10 @@ python3 tests/openvlsipy_report_runner_tests.py
 python3 tests/procedural_router_test.py
 ```
 
-- Always set `OPENVLSI_ENABLE_OPENROAD=0` for routine work unless the change
-  specifically touches `openroad_sdk`/`openvlsi-openroad`.
+- For routine work disable the optional components with
+  `OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0`
+  unless the change specifically touches `openroad_sdk`/`openvlsi-openroad`,
+  the Qt GUI, or the Python bindings.
 - Format C++ with `xmake format`.
 - Build outputs live under `build/` (git-ignored); do not commit them.
 

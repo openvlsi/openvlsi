@@ -35,7 +35,8 @@ Common prerequisites:
 - [xmake](https://xmake.io/) 3.1+ (build system, see `xmake.lua`)
 - `pkg-config` (or `pkgconf`)
 - Qt 6 (Widgets, Gui, Core, Svg, SvgWidgets) for the `openvlsi` target
-- `libngspice`, `toml++`, `spdlog`, `nlohmann_json`, OpenSSL, zlib
+- `libngspice`, `toml++`, `spdlog`, `nlohmann_json`, `simdjson`, OpenSSL, zlib,
+  `libcurl`
 - `clang-format` for `xmake format`
 - The bundled `agentsdk-cpp` submodule. Clone with `--recursive`, or run
   `git submodule update --init --recursive` after cloning. The SDK is linked
@@ -46,11 +47,16 @@ Clipper2 archive cannot break the link.
 
 ### Linux
 
+From the repository root, install the canonical Debian/Ubuntu dependency set
+used by CI:
+
 ```sh
-sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-    qt6-base-dev qt6-svg-dev libngspice0-dev libtomlplusplus-dev \
-    libssl-dev zlib1g-dev libcurl4-openssl-dev
+sudo scripts/install-deps-linux.sh
 ```
+
+This installs the build dependencies plus the `ngspice` and `iverilog` test
+tools. Use `--build-only` to skip the test tools or `--print` to print the
+package list.
 
 ### macOS
 
@@ -108,12 +114,61 @@ Optional targets can be disabled with `OPENVLSI_BUILD_GUI=0` and
 
 ## Build
 
+Run the configure preflight first. It checks xmake, the C++20 compiler,
+pkg-config modules, and the optional components selected by the environment
+toggles; it is read-only and `--strict` exits non-zero when something required
+is missing.
+
 ```sh
-xmake build doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
+scripts/preflight.sh --strict
 ```
 
-For a reproducible build fingerprint, configure with the git revision and an
-explicit timestamp:
+Headless quick start (no OpenROAD/Bazel, no Qt GUI, no Python bindings):
+
+```sh
+export OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0
+xmake f -m debug -y
+xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
+```
+
+Enable optional components with their environment toggles. `xmake.lua` reads
+the toggles on every invocation, so pass them to the build command as well:
+
+- **Qt desktop app** (requires Qt 6):
+
+  ```sh
+  OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
+  OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi
+  ```
+
+- **Python bindings** (requires Python headers and `nanobind`; configure
+  `OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`,
+  `OPENVLSI_PYTHON_LIBDIR`, `OPENVLSI_PYTHON_LIB`, and `NANOBIND_ROOT` as
+  needed):
+
+  ```sh
+  OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
+  ```
+
+- **OpenROAD helper** (requires `bazelisk` or `bazel`; enabled by default on
+  Linux):
+
+  ```sh
+  OPENVLSI_ENABLE_OPENROAD=1 xmake build -y openvlsi-openroad
+  ```
+
+Full-feature release build (Linux, with Qt 6 and the OpenROAD helper):
+
+```sh
+xmake f -m release -y
+xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+```
+
+The default build timestamp comes from the newest first-party source file mtime
+truncated to whole seconds, so xmake 3.1.2 and 3.1.3+ compute the same value and
+no-op configures keep the same fingerprint. `xmake build-fingerprint` prints the
+computed commit and timestamp. For a reproducible build fingerprint, configure
+with the git revision and an explicit timestamp:
 
 ```sh
 OPENVLSI_BUILD_COMMIT="$(git rev-parse --short HEAD)" \
@@ -130,7 +185,7 @@ On Linux, building `openvlsi`, `openvlsi-cli`, or `openvlsi-mcp` also builds the
 `openvlsi-openroad` helper when it is missing. To build it on its own:
 
 ```sh
-xmake build openvlsi-openroad
+xmake build -y openvlsi-openroad
 ```
 
 Force a helper rebuild with `xmake build -r openvlsi-openroad`.
@@ -161,16 +216,16 @@ arm64 and x86_64, and Windows x86_64 packages. Pushing a `v*` tag publishes the
 resulting archives and Windows installer to the GitHub release. The macOS
 x86_64 package also runs on Apple Silicon through Rosetta 2.
 
-Build the desktop app (requires Qt 6):
+Build the desktop app (requires Qt 6; see the Qt GUI commands above):
 
 ```sh
-xmake build openvlsi
+OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi
 ```
 
 Build the optional Python bindings:
 
 ```sh
-xmake build openvlsipy
+OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
 export PYTHONPATH="$PWD/build/linux/x86_64/release:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ```
