@@ -250,5 +250,8 @@ std::string serializeSimulationResult(const SimulationResult &result);
 // True when the in-process libngspice shared library is available next to the
 // executable or in the platform's standard library locations.
 bool ngspiceLibraryAvailable();
+// Resolves the in-process ngspice shared library that ngspiceLibraryAvailable()
+// checks, or nullopt when none of the conventional locations exist.
+std::optional<std::filesystem::path> ngspiceLibraryPath();
 
 } // namespace openvlsi

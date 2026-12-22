@@ -1,6 +1,7 @@
 #include "openvlsilib/agent_api.hpp"
 #include "openvlsilib/connectivity.hpp"
 #include "openvlsilib/core.hpp"
+#include "openvlsilib/diagnostics.hpp"
 #include "openvlsilib/drc.hpp"
 #include "openvlsilib/implementation.hpp"
 #include "openvlsilib/interchange.hpp"
@@ -1230,142 +1231,68 @@ json measurementJson(const openvlsi::SignalMeasurement &measurement) {
 
 json doctorJson(const std::filesystem::path &executablePath, const std::optional<std::filesystem::path> &projectPath,
                 bool probe = false) {
-    const auto runner = openvlsi::reportRunnerScriptPath(executablePath);
-    const auto python = openvlsi::reportPythonExecutable();
-    const auto commandAvailable = [](const std::string &program) {
-        openvlsi::ProcessOptions options;
-        options.arguments = {program, "--version"};
-        options.timeoutSeconds = 10;
-        const auto result = openvlsi::runProcess(options);
-        return result.started && result.exitCode == 0;
-    };
-    const bool pythonAvailable = !python.empty() && commandAvailable(python);
-    const bool ngspiceLibrary = openvlsi::ngspiceLibraryAvailable();
-    const bool ngspiceExecutable = commandAvailable("ngspice");
-
-    const auto roots = openvlsi::defaultPdkRoots();
-    const auto pdks = openvlsi::discoverPdks(roots);
-    json pdkArray = json::array();
-    json simulationLibraries = json::array();
-    json readyPdks = json::array();
-    bool pdksReady = false;
-    bool allPdksReady = !pdks.empty();
-    for (const auto &pdk : pdks) {
-        pdkArray.push_back(openvlsi::pdkInfoJson(pdk, false));
-        pdksReady = pdksReady || pdk.simulationReady;
-        allPdksReady = allPdksReady && pdk.simulationReady;
-        if (pdk.simulationReady)
-            readyPdks.push_back(pdk.id);
-        for (const auto &file : pdk.modelFiles) {
-            simulationLibraries.push_back(
-                {{"pdk", pdk.id}, {"version", pdk.version}, {"path", file.path.string()}, {"sections", file.sections}});
-        }
+    auto report = openvlsi::doctorReport(executablePath).json;
+    if (!projectPath)
+        return report;
+    const auto project = openvlsi::Project::load(*projectPath);
+    const auto pdkIds = openvlsi::projectPdkIds(project);
+    const auto pdkChecks = openvlsi::checkDoctorPdks(pdkIds, probe);
+    report["project"] = projectPath->string();
+    report["pdk_checks"] = pdkChecks.checks;
+    report["pdk_ready"] = pdkChecks.ready;
+    if (!pdkChecks.ready) {
+        report["ok"] = false;
+        report["pdk_hint"] = "The project PDK is not simulation-ready: " + pdkChecks.missingSummary;
+        report["warnings"].push_back(report["pdk_hint"]);
+        report["blocked_reasons"].push_back("project_pdk: " + pdkChecks.missingSummary);
     }
+    return report;
+}
 
-    std::vector<std::string> timingLibraries;
-    for (const auto &root : roots) {
-        std::error_code status;
-        if (!std::filesystem::is_directory(root, status) || status)
-            continue;
-        for (std::filesystem::recursive_directory_iterator it(root, status), end; !status && it != end;
-             it.increment(status)) {
-            if (it.depth() > 8) {
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (!it->is_regular_file())
-                continue;
-            const auto filename = it->path().filename().string();
-            if (!filename.ends_with(".lib") && !filename.ends_with(".lib.gz"))
-                continue;
-            if (it->path().string().find("/implementation/common/lib/") == std::string::npos)
-                continue;
-            timingLibraries.push_back(it->path().string());
-            if (timingLibraries.size() >= 50)
-                break;
-        }
-        if (timingLibraries.size() >= 50)
-            break;
+void printDoctorText(const json &report) {
+    std::cout << "OpenVLSI doctor\n";
+    std::cout << "Summary: " << report.value("summary", "") << "\n";
+    std::cout << "OK: " << (report.value("ok", false) ? "yes" : "no") << "\n";
+    std::cout << "Tools:\n";
+    for (const auto &tool : report.at("tools")) {
+        const bool found = tool.value("found", false);
+        std::cout << "  [" << (found ? "ok" : "missing") << "] " << tool.value("name", "") << " - "
+                  << tool.value("purpose", "");
+        if (found && tool.contains("path") && tool["path"].is_string())
+            std::cout << " (" << tool["path"].get<std::string>() << ")";
+        if (tool.contains("version") && tool["version"].is_string() && !tool["version"].get<std::string>().empty())
+            std::cout << " " << tool["version"].get<std::string>();
+        std::cout << "\n";
     }
-
-    json result = {{"build", buildJson(executablePath)},
-                   {"report_runner", runner.empty() ? json(nullptr) : json(runner.string())},
-                   {"python", python},
-                   {"python_available", pythonAvailable},
-                   {"ngspice_executable_available", ngspiceExecutable},
-                   {"ngspice_library_available", ngspiceLibrary},
-                   {"pdk_roots", json::array()},
-                   {"pdks", std::move(pdkArray)},
-                   {"pdks_ready", pdksReady},
-                   {"all_pdks_ready", allPdksReady},
-                   {"ready_pdks", std::move(readyPdks)},
-                   {"simulation_model_libraries", std::move(simulationLibraries)},
-                   {"timing_libraries", std::move(timingLibraries)}};
-    for (const auto &root : roots)
-        result["pdk_roots"].push_back(root.string());
-
-    bool ok = !runner.empty() && pythonAvailable && (ngspiceExecutable || ngspiceLibrary);
-    if (projectPath) {
-        const auto project = openvlsi::Project::load(*projectPath);
-        std::set<std::string> ids;
-        for (const auto &[_, cell] : project.schematicCells)
-            if (!cell.pdk.empty() && cell.pdk != openvlsi::genericPdkId)
-                ids.insert(cell.pdk);
-        for (const auto &[_, cell] : project.layoutCells)
-            if (!cell.pdk.empty() && cell.pdk != openvlsi::genericPdkId)
-                ids.insert(cell.pdk);
-        for (const auto &[_, cell] : project.proceduralLayouts)
-            if (!cell.pdk.empty() && cell.pdk != openvlsi::genericPdkId)
-                ids.insert(cell.pdk);
-        json checks = json::array();
-        bool projectReady = true;
-        std::string missingSummary;
-        for (const auto &id : ids) {
-            const auto matches = openvlsi::findPdks(id);
-            if (matches.empty()) {
-                projectReady = false;
-                checks.push_back({{"id", id}, {"simulation_ready", false}, {"missing", {"PDK package not installed"}}});
-                if (!missingSummary.empty())
-                    missingSummary += "; ";
-                missingSummary += id + ": PDK package not installed";
-                continue;
-            }
-            for (const auto &pdk : matches) {
-                auto item = openvlsi::pdkInfoJson(pdk, false);
-                projectReady = projectReady && pdk.simulationReady;
-                if (probe) {
-                    const auto probeResult = openvlsi::probePdk(pdk);
-                    item["probe"] = {{"attempted", probeResult.attempted},
-                                     {"ok", probeResult.ok},
-                                     {"summary", probeResult.summary},
-                                     {"log", probeResult.log}};
-                    projectReady = projectReady && probeResult.ok;
-                    if (!probeResult.ok && !probeResult.summary.empty()) {
-                        if (!missingSummary.empty())
-                            missingSummary += "; ";
-                        missingSummary += id + ": " + probeResult.summary;
-                    }
-                }
-                if (!pdk.simulationReady) {
-                    for (const auto &missing : pdk.missing) {
-                        if (!missingSummary.empty())
-                            missingSummary += "; ";
-                        missingSummary += id + ": " + missing;
-                    }
-                }
-                checks.push_back(std::move(item));
+    std::cout << "Capabilities:\n";
+    for (auto it = report.at("capabilities").begin(); it != report.at("capabilities").end(); ++it) {
+        const bool ready = it.value().value("ready", false);
+        std::cout << "  [" << (ready ? "ready" : "blocked") << "] " << it.key();
+        if (!ready) {
+            const auto missing = it.value().value("missing", std::vector<std::string>{});
+            if (!missing.empty()) {
+                std::cout << " (missing";
+                for (std::size_t index = 0; index < missing.size(); ++index)
+                    std::cout << (index == 0 ? " " : ", ") << missing[index];
+                std::cout << ")";
             }
         }
-        result["project"] = projectPath->string();
-        result["pdk_checks"] = std::move(checks);
-        result["pdk_ready"] = projectReady;
-        if (!projectReady) {
-            ok = false;
-            result["pdk_hint"] = "The project PDK is not simulation-ready: " + missingSummary;
-        }
+        std::cout << "\n";
     }
-    result["ok"] = ok;
-    return result;
+    std::cout << "PDKs: " << report.at("pdks").size() << " installed, " << report.at("ready_pdks").size()
+              << " simulation-ready\n";
+    if (!report.at("warnings").empty()) {
+        std::cout << "Warnings:\n";
+        for (const auto &warning : report.at("warnings"))
+            std::cout << "  - " << warning.get<std::string>() << "\n";
+    }
+    if (!report.at("blocked_reasons").empty()) {
+        std::cout << "Blocked reasons:\n";
+        for (const auto &reason : report.at("blocked_reasons"))
+            std::cout << "  - " << reason.get<std::string>() << "\n";
+    }
+    if (report.contains("pdk_hint") && report["pdk_hint"].is_string())
+        std::cout << "Hint: " << report["pdk_hint"].get<std::string>() << "\n";
 }
 
 void printJson(const json &value) { std::cout << value.dump(2) << "\n"; }
@@ -1379,7 +1306,7 @@ void printHelp() {
               << "  project-validate <folder|project.ovpro>\n"
               << "  project-trust <folder|project.ovpro> <pdk|package> [trusted|untrusted]\n"
               << "  project-repair <folder|project.ovpro>\n"
-              << "  doctor [project] [--probe]\n"
+              << "  doctor [project] [--probe] [--text] [--strict] [--require <capability>]\n"
               << "  pdk-info [pdk] [--probe]\n"
               << "  pdk-build <pdk-or-package>\n\n"
               << "Schematic:\n"
@@ -1567,20 +1494,66 @@ int main(int argc, char **argv) {
 
     try {
         if (command == "doctor") {
-            expectArguments(args, 1, 3, "doctor [project] [--probe]");
+            expectArguments(args, 1, 34,
+                            "doctor [project] [--probe] [--text] [--strict] [--require <capability>]");
             std::optional<std::filesystem::path> projectPath;
+            std::vector<std::string> requiredCapabilities;
             bool probe = false;
+            bool strict = false;
+            bool text = false;
             for (std::size_t index = 1; index < args.size(); ++index) {
                 if (args[index] == "--probe")
                     probe = true;
-                else if (!projectPath)
+                else if (args[index] == "--strict")
+                    strict = true;
+                else if (args[index] == "--text")
+                    text = true;
+                else if (args[index] == "--require") {
+                    if (index + 1 >= args.size())
+                        argumentError("Usage: openvlsi-cli doctor [project] [--probe] [--text] [--strict] "
+                                      "[--require <capability>]");
+                    requiredCapabilities.push_back(args[++index]);
+                } else if (!projectPath)
                     projectPath = args[index];
                 else
-                    argumentError("Usage: openvlsi-cli doctor [project] [--probe]");
+                    argumentError("Usage: openvlsi-cli doctor [project] [--probe] [--text] [--strict] "
+                                  "[--require <capability>]");
             }
             const auto report = doctorJson(executablePath, projectPath, probe);
-            printJson(report);
-            return report.value("ok", false) ? 0 : 1;
+            const auto &capabilities = report.at("capabilities");
+            for (const auto &name : requiredCapabilities) {
+                if (!capabilities.contains(name)) {
+                    std::string available;
+                    for (auto it = capabilities.begin(); it != capabilities.end(); ++it) {
+                        if (!available.empty())
+                            available += ", ";
+                        available += it.key();
+                    }
+                    argumentError("Unknown capability '" + name + "'. Available capabilities: " + available);
+                }
+            }
+            if (text)
+                printDoctorText(report);
+            else
+                printJson(report);
+            if (!requiredCapabilities.empty()) {
+                // A targeted requirement ignores unrelated optional gaps so
+                // scripts can gate on the capability they actually need.
+                for (const auto &name : requiredCapabilities) {
+                    if (!capabilities.at(name).value("ready", false))
+                        return 1;
+                }
+                return 0;
+            }
+            if (!report.value("ok", false))
+                return 1;
+            if (strict) {
+                for (auto it = capabilities.begin(); it != capabilities.end(); ++it) {
+                    if (!it.value().value("ready", false))
+                        return 1;
+                }
+            }
+            return 0;
         }
         if (command == "pdk-info") {
             expectArguments(args, 1, 3, "pdk-info [pdk] [--probe]");

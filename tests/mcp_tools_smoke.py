@@ -39,7 +39,12 @@ def configure_build_paths() -> None:
 
 
 class MCP:
-    def __init__(self, project: Path | None = None, cwd: Path | None = None):
+    def __init__(
+        self,
+        project: Path | None = None,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ):
         command = [str(OPENVLSI_MCP)]
         if project is not None:
             command += ["--project", str(project)]
@@ -50,6 +55,7 @@ class MCP:
             stderr=subprocess.PIPE,
             text=True,
             cwd=cwd,
+            env=env,
         )
         self.next_id = 1
         self.call(
@@ -1205,7 +1211,88 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     assert "simulation_model_libraries" in doctor
     assert "timing_libraries" in doctor
     assert "ngspice_executable_available" in doctor
+    assert "report_runner_available" in doctor
     assert "build" in doctor and doctor["build"].get("commit"), doctor
+    expected_tools = {
+        "ngspice",
+        "ngspice-library",
+        "python",
+        "report-runner",
+        "iverilog",
+        "vvp",
+        "yosys",
+        "klayout",
+        "openvlsi-openroad",
+        "openroad",
+    }
+    assert isinstance(doctor.get("tools"), list), doctor
+    tool_names = {entry["name"] for entry in doctor["tools"]}
+    assert expected_tools.issubset(tool_names), tool_names
+    for entry in doctor["tools"]:
+        assert {"name", "purpose", "found", "path", "version", "capabilities"}.issubset(
+            entry
+        ), entry
+        assert isinstance(entry["found"], bool), entry
+        assert isinstance(entry["capabilities"], list), entry
+        if entry["found"]:
+            assert isinstance(entry["path"], str) and entry["path"], entry
+    expected_capabilities = {
+        "simulation_spice",
+        "simulation_digital",
+        "simulation_mixed",
+        "implementation_openroad",
+        "implementation_synthesis",
+        "layout_gds",
+        "implementation_python",
+    }
+    capabilities = doctor.get("capabilities")
+    assert isinstance(capabilities, dict), capabilities
+    assert expected_capabilities.issubset(set(capabilities)), capabilities
+    for name in expected_capabilities:
+        assert isinstance(capabilities[name]["ready"], bool), capabilities[name]
+        assert isinstance(capabilities[name]["missing"], list), capabilities[name]
+        assert capabilities[name]["ready"] == (len(capabilities[name]["missing"]) == 0), (
+            name,
+            capabilities[name],
+        )
+    assert isinstance(doctor.get("warnings"), list), doctor
+    assert isinstance(doctor.get("blocked_reasons"), list), doctor
+    assert isinstance(doctor.get("summary"), str) and doctor["summary"], doctor
+
+    cli_doctor = subprocess.run(
+        [str(OPENVLSI_CLI), "doctor"], capture_output=True, text=True
+    )
+    cli_doctor_json = json.loads(cli_doctor.stdout)
+    assert {entry["name"] for entry in cli_doctor_json["tools"]} == tool_names
+    assert set(cli_doctor_json["capabilities"]) == set(capabilities)
+    cli_doctor_text = subprocess.run(
+        [str(OPENVLSI_CLI), "doctor", "--text"], capture_output=True, text=True
+    )
+    assert "OpenVLSI doctor" in cli_doctor_text.stdout, cli_doctor_text.stdout
+    assert "Capabilities:" in cli_doctor_text.stdout, cli_doctor_text.stdout
+    for name in expected_capabilities:
+        cli_doctor_text = subprocess.run(
+            [str(OPENVLSI_CLI), "doctor", "--require", name],
+            capture_output=True,
+            text=True,
+        )
+        expected_code = 0 if capabilities[name]["ready"] else 1
+        assert cli_doctor_text.returncode == expected_code, (
+            name,
+            cli_doctor_text.returncode,
+            expected_code,
+            cli_doctor_text.stderr[:300],
+        )
+    cli_doctor_strict = subprocess.run(
+        [str(OPENVLSI_CLI), "doctor", "--strict"], capture_output=True, text=True
+    )
+    all_ready = all(capabilities[name]["ready"] for name in expected_capabilities)
+    expected_strict = 0 if cli_doctor_json.get("ok") and all_ready else 1
+    assert cli_doctor_strict.returncode == expected_strict, (
+        cli_doctor_strict.returncode,
+        expected_strict,
+        cli_doctor_strict.stdout[:400],
+    )
 
     # Recovery: a malformed sidecar file is quarantined instead of
     # preventing the project from opening.
@@ -1391,6 +1478,76 @@ def _run_external_suite(mcp: MCP, *, create_fixtures: bool) -> None:
             _run_analog_smoke(mcp)
     else:
         _run_analog_smoke(mcp)
+
+    # A server started with a restricted PATH reports the missing
+    # tools and fails digital simulations with a tool-not-found error
+    # instead of a compile error. This is a simulation-run check, so it
+    # runs with the external-tool suite even though it needs no installed
+    # tools itself.
+    with tempfile.TemporaryDirectory(prefix="openvlsi-mcp-no-tools-") as no_tools_tmp:
+        no_tools_root = Path(no_tools_tmp)
+        no_tools_project = no_tools_root / "project"
+        subprocess.run(
+            [str(OPENVLSI_CLI), "project-create", str(no_tools_project), "No Tools"],
+            check=True,
+            capture_output=True,
+        )
+        empty_bin = no_tools_root / "empty-bin"
+        empty_bin.mkdir()
+        restricted_env = {
+            key: value
+            for key, value in os.environ.items()
+            if key
+            not in {
+                "OPENVLSI_IVERILOG",
+                "OPENVLSI_VVP",
+                "OPENVLSI_NGSPICE",
+                "OPENVLSI_PYTHON",
+                "OPENVLSI_YOSYS",
+                "OPENVLSI_KLAYOUT",
+                "OPENVLSI_OPENROAD_HELPER",
+                "OPENVLSI_OPENROAD",
+                "OPENVLSI_REPORT_RUNNER",
+            }
+        }
+        restricted_env["PATH"] = str(empty_bin)
+        restricted = MCP(no_tools_project, env=restricted_env)
+        try:
+            restricted.tool(
+                "schematic_create_systemverilog",
+                name="sv_no_iverilog",
+                text=(
+                    "module sv_no_iverilog(input logic clk, output logic q);\n"
+                    "    always_ff @(posedge clk) q <= ~q;\n"
+                    "endmodule\n"
+                ),
+            )
+            restricted.tool(
+                "simulation_create",
+                name="sv_no_iverilog_sim",
+                schematic="sv_no_iverilog",
+            )
+            restricted_doctor = restricted.tool("openvlsi_doctor")
+            restricted_caps = restricted_doctor["capabilities"]
+            assert restricted_caps["simulation_digital"]["ready"] is False, restricted_doctor
+            assert {"iverilog", "vvp"}.issubset(
+                set(restricted_caps["simulation_digital"]["missing"])
+            ), restricted_doctor
+            assert any(
+                "iverilog" in warning for warning in restricted_doctor["warnings"]
+            ), restricted_doctor["warnings"]
+            assert restricted_doctor["summary"], restricted_doctor
+            failed_run = restricted.tool(
+                "simulation_run", simulation="sv_no_iverilog_sim"
+            )
+            assert failed_run["state"] == "failed", failed_run
+            error_text = failed_run.get("error", "")
+            assert "iverilog was not found" in error_text, failed_run
+            assert "OPENVLSI_IVERILOG" in error_text, failed_run
+            assert "openvlsi_doctor" in error_text, failed_run
+            assert "could not compile" not in error_text, failed_run
+        finally:
+            restricted.close()
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,6 +1,7 @@
 #include "openvlsilib/agent_api.hpp"
 #include "openvlsilib/connectivity.hpp"
 #include "openvlsilib/core.hpp"
+#include "openvlsilib/diagnostics.hpp"
 #include "openvlsilib/drc.hpp"
 #include "openvlsilib/implementation.hpp"
 #include "openvlsilib/interchange.hpp"
@@ -1310,86 +1311,6 @@ json experimentPointJson(const openvlsi::ExperimentPoint &point) {
     return result;
 }
 
-json doctorJson(const std::filesystem::path &executablePath) {
-    const auto python = openvlsi::reportPythonExecutable();
-    const auto runner = openvlsi::reportRunnerScriptPath(executablePath);
-    const auto commandAvailable = [](const std::string &program) {
-        openvlsi::ProcessOptions options;
-        options.arguments = {program, "--version"};
-        options.timeoutSeconds = 10;
-        const auto result = openvlsi::runProcess(options);
-        return result.started && result.exitCode == 0;
-    };
-    const auto pythonAvailable = !python.empty() && commandAvailable(python);
-    const auto ngspiceAvailable = commandAvailable("ngspice");
-    const auto ngspiceLibrary = openvlsi::ngspiceLibraryAvailable();
-
-    const auto roots = openvlsi::defaultPdkRoots();
-    const auto pdks = openvlsi::discoverPdks(roots);
-    json pdkArray = json::array();
-    json simulationLibraries = json::array();
-    json readyPdks = json::array();
-    bool pdksReady = false;
-    bool allPdksReady = !pdks.empty();
-    for (const auto &pdk : pdks) {
-        pdkArray.push_back(openvlsi::pdkInfoJson(pdk, false));
-        pdksReady = pdksReady || pdk.simulationReady;
-        allPdksReady = allPdksReady && pdk.simulationReady;
-        if (pdk.simulationReady)
-            readyPdks.push_back(pdk.id);
-        for (const auto &file : pdk.modelFiles) {
-            simulationLibraries.push_back(
-                {{"pdk", pdk.id}, {"version", pdk.version}, {"path", file.path.string()}, {"sections", file.sections}});
-        }
-    }
-
-    std::vector<std::string> timingLibraries;
-    for (const auto &root : roots) {
-        std::error_code status;
-        if (!std::filesystem::is_directory(root, status) || status)
-            continue;
-        for (std::filesystem::recursive_directory_iterator it(root, status), end; !status && it != end;
-             it.increment(status)) {
-            if (it.depth() > 8) {
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (!it->is_regular_file())
-                continue;
-            const auto filename = it->path().filename().string();
-            if (!filename.ends_with(".lib") && !filename.ends_with(".lib.gz"))
-                continue;
-            if (it->path().string().find("/implementation/common/lib/") == std::string::npos)
-                continue;
-            timingLibraries.push_back(it->path().string());
-            if (timingLibraries.size() >= 50)
-                break;
-        }
-        if (timingLibraries.size() >= 50)
-            break;
-    }
-
-    std::vector<std::string> rootStrings;
-    for (const auto &root : roots)
-        rootStrings.push_back(root.string());
-
-    return {{"build", buildJson(executablePath)},
-            {"python", python},
-            {"python_available", pythonAvailable},
-            {"report_runner", runner.string()},
-            {"report_runner_available", !runner.empty()},
-            {"ngspice_executable_available", ngspiceAvailable},
-            {"ngspice_library_available", ngspiceLibrary},
-            {"pdk_roots", std::move(rootStrings)},
-            {"pdks", std::move(pdkArray)},
-            {"pdks_ready", pdksReady},
-            {"all_pdks_ready", allPdksReady},
-            {"ready_pdks", std::move(readyPdks)},
-            {"simulation_model_libraries", std::move(simulationLibraries)},
-            {"timing_libraries", std::move(timingLibraries)},
-            {"ok", pythonAvailable && !runner.empty() && (ngspiceAvailable || ngspiceLibrary)}};
-}
-
 openvlsi::ObjectId resolveLayoutCell(const openvlsi::Project &project, const json &arguments, const char *key = "cell") {
     return lookupByIdOrName(project.layoutCells, requiredValue(arguments, key), "layout cell");
 }
@@ -2295,7 +2216,7 @@ class OpenVLSIMcpServer {
     }
 
     json doctorWithChecks(const json &arguments) const {
-        auto result = doctorJson(executablePath_);
+        auto result = openvlsi::doctorReport(executablePath_).json;
         if (!startupWarning_.empty())
             result["startup_warning"] = startupWarning_;
         if (!session_)
@@ -2310,21 +2231,10 @@ class OpenVLSIMcpServer {
             schematicId = project.simulations.at(simulation).schematic;
         }
 
-        std::set<std::string> pdkIds;
-        const auto collectPdk = [&](const std::string &pdk) {
-            if (!pdk.empty() && pdk != openvlsi::genericPdkId && pdk != "generic")
-                pdkIds.insert(pdk);
-        };
-        for (const auto &[_, cell] : project.schematicCells)
-            collectPdk(cell.pdk);
-        for (const auto &[_, cell] : project.layoutCells)
-            collectPdk(cell.pdk);
-        for (const auto &[_, procedural] : project.proceduralLayouts)
-            collectPdk(procedural.pdk);
+        const auto pdkIds = openvlsi::projectPdkIds(project);
 
         if (schematicId != 0) {
             const auto &cell = project.schematicCells.at(schematicId);
-            collectPdk(cell.pdk);
             std::vector<std::string> notes;
             const auto netlist = openvlsi::buildSimulationNetlist(project, schematicId, &notes);
             json checks = json::array();
@@ -2365,58 +2275,26 @@ class OpenVLSIMcpServer {
             result["model_checks"] = std::move(checks);
             result["model_paths_ok"] = allPresent;
             result["netlist_notes"] = notes;
-            if (!allPresent)
+            if (!allPresent) {
                 result["ok"] = false;
+                const auto message =
+                    "Schematic '" + cell.name + "' references missing model/include files; see model_checks";
+                result["warnings"].push_back(message);
+                result["blocked_reasons"].push_back("simulation_models: " + message);
+            }
         }
 
         if (!pdkIds.empty()) {
             const bool probe = optionalBoolean(arguments, "probe", false);
-            json checks = json::array();
-            bool allReady = true;
-            std::string missingSummary;
-            for (const auto &id : pdkIds) {
-                const auto matches = openvlsi::findPdks(id);
-                if (matches.empty()) {
-                    allReady = false;
-                    if (!missingSummary.empty())
-                        missingSummary += "; ";
-                    missingSummary += id + ": OpenVLSI PDK package is not installed";
-                    checks.push_back(
-                        {{"id", id}, {"simulation_ready", false}, {"missing", {"PDK package not installed"}}});
-                    continue;
-                }
-                for (const auto &pdk : matches) {
-                    auto item = openvlsi::pdkInfoJson(pdk, false);
-                    allReady = allReady && pdk.simulationReady;
-                    if (probe) {
-                        const auto probeResult = openvlsi::probePdk(pdk);
-                        item["probe"] = {{"attempted", probeResult.attempted},
-                                         {"ok", probeResult.ok},
-                                         {"summary", probeResult.summary},
-                                         {"log", probeResult.log}};
-                        allReady = allReady && probeResult.ok;
-                        if (!probeResult.ok && !probeResult.summary.empty()) {
-                            if (!missingSummary.empty())
-                                missingSummary += "; ";
-                            missingSummary += id + ": " + probeResult.summary;
-                        }
-                    }
-                    if (!pdk.simulationReady) {
-                        for (const auto &missing : pdk.missing) {
-                            if (!missingSummary.empty())
-                                missingSummary += "; ";
-                            missingSummary += id + ": " + missing;
-                        }
-                    }
-                    checks.push_back(std::move(item));
-                }
-            }
-            result["pdk_checks"] = std::move(checks);
-            result["pdk_ready"] = allReady;
-            if (!allReady) {
+            const auto pdkChecks = openvlsi::checkDoctorPdks(pdkIds, probe);
+            result["pdk_checks"] = pdkChecks.checks;
+            result["pdk_ready"] = pdkChecks.ready;
+            if (!pdkChecks.ready) {
                 result["ok"] = false;
-                result["pdk_hint"] = "The project PDK is not simulation-ready: " + missingSummary +
+                result["pdk_hint"] = "The project PDK is not simulation-ready: " + pdkChecks.missingSummary +
                                      ". Run pdk_info with probe=true after installing the missing package.";
+                result["warnings"].push_back(result["pdk_hint"]);
+                result["blocked_reasons"].push_back("project_pdk: " + pdkChecks.missingSummary);
             }
         }
         return result;
@@ -2943,7 +2821,8 @@ class OpenVLSIMcpServer {
             json suggested = json::array();
             if (result.state != openvlsi::JobState::succeeded) {
                 summary["hint"] =
-                    "Inspect netlist, trace_details, and available_signals; run openvlsi_doctor to check ngspice/PDK paths.";
+                    "Inspect netlist, trace_details, and available_signals; run openvlsi_doctor to check external "
+                    "tools (tools/capabilities, ngspice, iverilog, vvp) and PDK paths.";
                 suggested.push_back(
                     {{"tool", "schematic_validate"}, {"arguments", {{"schematic", schematic->second.name}}}});
                 suggested.push_back({{"tool", "openvlsi_doctor"}, {"arguments", {{"schematic", schematic->second.name}}}});
@@ -5501,8 +5380,10 @@ class OpenVLSIMcpServer {
                             .build());
         tools.push_back(
             tool_builder("openvlsi_doctor")
-                .with_description("Inspect ngspice, Python, report-runner, PDK readiness/model libraries, "
-                                  "and optional schematic/simulation includes.")
+                .with_description("Inspect external tools and capability readiness (ngspice, Python, "
+                                  "report-runner, iverilog, vvp, yosys, klayout, openvlsi-openroad), PDK "
+                                  "readiness/model libraries, and optional schematic/simulation includes. Reports "
+                                  "tools, capabilities, warnings, blocked_reasons, and summary.")
                 .with_string_param("schematic", "Optional schematic to validate includes", false)
                 .with_string_param("simulation", "Optional simulation whose schematic includes to validate", false)
                 .with_boolean_param("probe", "Run a minimal transistor load check for the project PDK", false)

@@ -9,6 +9,10 @@ return the same normalized `SimulationResult` shape.
 caller-owned netlist. `IcarusVerilogSimulator` writes the SystemVerilog source
 to a temporary directory, compiles it with `iverilog -g2012`, runs `vvp`, and
 parses the generated Value Change Dump (VCD) into time samples and traces.
+Both Icarus executables are resolved before any file is written or process is
+spawned (using `OPENVLSI_IVERILOG`/`OPENVLSI_VVP` overrides or `PATH`); when one
+is missing the run fails with a tool-not-found error naming the tool, an install
+hint, and `openvlsi-cli doctor`/`openvlsi_doctor` instead of a compile error.
 
 Simulation jobs have explicit terminal states: `succeeded`, `failed`,
 `cancelled`, and `timed_out`. Results contain schema metadata, simulator

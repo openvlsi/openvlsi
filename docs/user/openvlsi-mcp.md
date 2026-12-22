@@ -87,7 +87,7 @@ and ask the user to rebuild/restart OpenVLSI.
 | `project_set_package_trust` | Add or remove a project-local package trust entry. Trusted packages may execute package-owned code such as procedural-layout device generators. |
 | `project_repair` | Recover a project and save it after quarantining invalid files. |
 | `project_undo` / `project_redo` | Move through project history. |
-| `openvlsi_doctor` | Inspect Python, ngspice, PDK readiness, model libraries, and optional schematic/simulation model includes. |
+| `openvlsi_doctor` | Inspect external tools/capabilities (tools, capabilities, warnings, blocked_reasons, summary), Python, ngspice, PDK readiness, model libraries, and optional schematic/simulation model includes. |
 | `schematic_create` | Create a schematic cell; use `kind="text"` for SPICE text or `kind="systemverilog"` for a digital source cell. |
 | `schematic_list` | List schematic cells and their symbol/instance/net counts. |
 | `schematic_info` | Read cell parameters, symbols, pins, instances, instance parameters, and nets. |
@@ -289,14 +289,27 @@ oscillator works.
 Simulation PDKs come from OpenVLSI packages only. Volare, CIEL, `PDK_ROOT`, `PDK`,
 and global `~/.spiceinit` files are not used.
 
-`openvlsi_doctor` now includes per-PDK readiness, and `pdk_info` returns the package
+`openvlsi_doctor` (same shared probe as `openvlsi-cli doctor`) returns `tools`
+entries for ngspice (executable and shared library), Python, the report runner,
+iverilog, vvp, yosys, klayout, openvlsi-openroad, and openroad with
+`found`/`path`/`version`/`purpose`/`capabilities`. `capabilities` maps
+`simulation_spice`, `simulation_digital`, `simulation_mixed`,
+`implementation_openroad`, `implementation_synthesis`, `layout_gds`, and
+`implementation_python` to `{ready, missing}`. `warnings`, `blocked_reasons`,
+and `summary` explain missing tools and PDKs; `report_runner` is null when
+unavailable and `report_runner_available` is the matching boolean. It also
+includes per-PDK readiness, and `pdk_info` returns the package
 name/version, exact ngspice model directory, `.lib` sections, OSDI files,
 OpenVAF availability, ordered `recommended_setup` lines, and example devices.
 `pdks_ready` is true when at least one installed PDK package is ready;
 `all_pdks_ready` is true only when every installed package is ready. When a
 project uses a PDK that is not simulation-ready, `openvlsi_doctor` returns `ok: false`
 with a `pdk_hint` naming the missing pieces. Pass `probe: true` to `openvlsi_doctor`
-to run a minimal transistor load check. Do not replace a transistor-level
+to run a minimal transistor load check. When a simulation run fails because an
+external tool is missing, the result error names the tool (for example
+`iverilog was not found` or `vvp was not found`), gives an install hint such as
+`OPENVLSI_IVERILOG`, and points at `openvlsi_doctor` and `openvlsi-cli doctor`
+instead of reporting a compile failure. Do not replace a transistor-level
 request with a behavioral model silently; report the blocker and ask the user.
 
 OSDI PDKs need a one-time local build:

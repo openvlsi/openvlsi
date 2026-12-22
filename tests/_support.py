@@ -204,7 +204,15 @@ def load_openvlsipy(label: str = "openvlsipy tests"):
 
 
 def missing_tools(names: Iterable[str]) -> list[str]:
-    """Return the tool names that are not executable on PATH."""
+    """Return the tool names that are not executable on PATH.
+
+    The same executable names and override variables are defined by the shared
+    diagnostics probe in ``src/openvlsilib/diagnostics.cpp`` (``toolOverrides``):
+    ``OPENVLSI_IVERILOG``, ``OPENVLSI_VVP``, ``OPENVLSI_NGSPICE``,
+    ``OPENVLSI_YOSYS``, ``OPENVLSI_KLAYOUT``, ``OPENVLSI_OPENROAD_HELPER`` and
+    ``OPENVLSI_OPENROAD``. Keep the names identical on both sides. This guard
+    only inspects ``PATH``, so override variables do not affect the SKIP logic.
+    """
     return [name for name in names if shutil.which(name) is None]
 
 
