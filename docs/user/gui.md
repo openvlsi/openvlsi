@@ -357,6 +357,16 @@ inductors. Source values are shown to the right, with sine sources displaying
 amplitude and period. Selecting a symbol highlights its artwork, reference
 label, and value text without drawing a selection rectangle. Hovering over a
 symbol highlights its artwork, and hovering over a net highlights its wires.
+In the Select tool, click a wire branch to select it and replace any symbol
+selection with a thick wire highlight, then click the selected branch again to
+cut it. A cut keeps the larger connected component on the original net (ties
+favor the clicked branch's start pin), moves a second component of at least two
+pins to a new net, and leaves a one-pin component unconnected; the original net
+label anchor is cleared if its branch was cut or moved to the new net. A quick
+double-click on a wire selects it on the first click and cuts it on the second,
+a double-click on an already selected wire cuts only once, and dragging more
+than 4 pixels cancels a pending cut. Clicking empty canvas or pressing Esc
+clears a wire selection, and undo restores the pre-cut connection in one step.
 Opening a project opens its first schematic and its first layout; the
 create-schematic and create-layout pages are only shown for projects that have
 none at all. The **Hierarchy** and

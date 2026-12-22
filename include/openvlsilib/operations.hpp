@@ -67,6 +67,38 @@ ObjectId addTextSpiceInstance(Project &project, ObjectId parentCellId, ObjectId 
 std::string schematicNetNodeName(const SchematicCell &cell, const Net &net);
 ObjectId addNet(Project &project, ObjectId cellId, std::string name, std::vector<ObjectId> pins, Coordinate x = 0,
                 Coordinate y = 0);
+// One wire branch of a drawn schematic net, identified by the pins it joins.
+// The cached route geometry stays with the UI, while the split operation in
+// openvlsilib works only on this domain-level topology.
+struct SchematicNetBranch {
+    ObjectId fromPin = 0;
+    ObjectId toPin = 0;
+    bool operator==(const SchematicNetBranch &) const = default;
+};
+struct SchematicNetSplitResult {
+    bool changed = false;
+    bool originalRemoved = false;
+    bool labelAnchorCleared = false;
+    ObjectId cellId = 0;
+    ObjectId originalNetId = 0;
+    ObjectId newNetId = 0;
+    std::vector<ObjectId> originalPins;
+    std::vector<ObjectId> newPins;
+    std::vector<ObjectId> disconnectedPins;
+    std::vector<SchematicNetBranch> originalBranches;
+    std::vector<SchematicNetBranch> newBranches;
+};
+// Cuts one wire branch out of a schematic net. Removing a bridge branch splits
+// the pins into two components: the larger component (ties favor the fromPin
+// side) keeps the original net id and name, a second component with at least
+// two pins becomes a fresh net named N<id>, and singleton components become
+// unconnected pins. The cut branch is never retained. Pins that were already
+// outside the branch tree (stale/orphan pins) stay on the original net. The
+// original label anchor is cleared unless both of its pins remain on the
+// original net. Invalid ids, a missing branch, or a non-bridge cut are a safe
+// no-op (changed == false).
+SchematicNetSplitResult splitSchematicNet(Project &project, ObjectId cellId, ObjectId netId, ObjectId fromPin,
+                                          ObjectId toPin, const std::vector<SchematicNetBranch> &branches);
 ObjectId addSchematicComment(Project &project, ObjectId cellId, std::string text, Coordinate x, Coordinate y);
 void removeSchematicComment(Project &project, ObjectId cellId, ObjectId commentId);
 // The SPICE element letter a schematic symbol maps to, or 0 when unsupported.

@@ -21,6 +21,26 @@
 
 namespace openvlsi {
 namespace {
+std::string schematicNetAutoName(ObjectId id) {
+    return "N" + std::to_string(id);
+}
+
+bool schematicNetNameTaken(const SchematicCell &cell, const std::string &name) {
+    return std::any_of(cell.nets.begin(), cell.nets.end(),
+                       [&](const auto &entry) { return entry.second.name == name; });
+}
+
+// Allocates a fresh net id whose automatic N<id> name does not collide with a
+// formerly user-renamed net in the same cell.
+std::pair<ObjectId, std::string> allocateAutoSchematicNet(Project &project, const SchematicCell &cell) {
+    for (;;) {
+        const auto id = project.nextId();
+        auto name = schematicNetAutoName(id);
+        if (!schematicNetNameTaken(cell, name))
+            return {id, std::move(name)};
+    }
+}
+
 template <typename Map> auto &require(Map &map, ObjectId id, const char *code, const char *message) {
     auto it = map.find(id);
     if (it == map.end())
@@ -1114,11 +1134,145 @@ ObjectId addNet(Project &project, ObjectId cellId, std::string name, std::vector
         if (!found)
             throw ProjectError("schematic.net.pin", "Net references a missing pin");
     }
-    ObjectId id = project.nextId();
+    ObjectId id = 0;
     if (name.empty())
-        name = "N" + std::to_string(id);
+        std::tie(id, name) = allocateAutoSchematicNet(project, cell);
+    else
+        id = project.nextId();
     cell.nets.emplace(id, Net{id, std::move(name), std::move(pins), x, y});
     return id;
+}
+
+SchematicNetSplitResult splitSchematicNet(Project &project, ObjectId cellId, ObjectId netId, ObjectId fromPin,
+                                          ObjectId toPin, const std::vector<SchematicNetBranch> &branches) {
+    SchematicNetSplitResult result;
+    result.cellId = cellId;
+    result.originalNetId = netId;
+    if (fromPin == 0 || toPin == 0 || fromPin == toPin)
+        return result;
+    const auto cellIt = project.schematicCells.find(cellId);
+    if (cellIt == project.schematicCells.end())
+        return result;
+    auto &cell = cellIt->second;
+    const auto netIt = cell.nets.find(netId);
+    if (netIt == cell.nets.end())
+        return result;
+    auto &net = netIt->second;
+    std::vector<ObjectId> pins;
+    std::set<ObjectId> pinSet;
+    for (const auto pin : net.pins) {
+        if (pin != 0 && pinSet.insert(pin).second)
+            pins.push_back(pin);
+    }
+    if (!pinSet.contains(fromPin) || !pinSet.contains(toPin))
+        return result;
+    const auto edgeKey = [](ObjectId first, ObjectId second) {
+        return first < second ? std::pair<ObjectId, ObjectId>{first, second}
+                              : std::pair<ObjectId, ObjectId>{second, first};
+    };
+    const auto cutKey = edgeKey(fromPin, toPin);
+    bool foundCut = false;
+    for (const auto &branch : branches) {
+        if (branch.fromPin == branch.toPin || !pinSet.contains(branch.fromPin) ||
+            !pinSet.contains(branch.toPin))
+            continue;
+        if (edgeKey(branch.fromPin, branch.toPin) == cutKey) {
+            foundCut = true;
+            break;
+        }
+    }
+    if (!foundCut)
+        return result;
+
+    std::vector<SchematicNetBranch> remainingBranches;
+    std::set<std::pair<ObjectId, ObjectId>> seenEdges;
+    std::map<ObjectId, std::vector<ObjectId>> adjacency;
+    for (const auto &branch : branches) {
+        if (branch.fromPin == branch.toPin || !pinSet.contains(branch.fromPin) ||
+            !pinSet.contains(branch.toPin))
+            continue;
+        const auto key = edgeKey(branch.fromPin, branch.toPin);
+        if (key == cutKey || !seenEdges.insert(key).second)
+            continue;
+        remainingBranches.push_back(branch);
+        adjacency[branch.fromPin].push_back(branch.toPin);
+        adjacency[branch.toPin].push_back(branch.fromPin);
+    }
+    const auto reachableFrom = [&](ObjectId start) {
+        std::set<ObjectId> reached{start};
+        std::vector<ObjectId> stack{start};
+        while (!stack.empty()) {
+            const auto pin = stack.back();
+            stack.pop_back();
+            for (const auto next : adjacency[pin])
+                if (reached.insert(next).second)
+                    stack.push_back(next);
+        }
+        return reached;
+    };
+    const auto fromSide = reachableFrom(fromPin);
+    const auto toSide = reachableFrom(toPin);
+    if (fromSide.contains(toPin) || toSide.contains(fromPin))
+        return result;
+
+    // Tie-break to the fromPin side. Pins outside both branch trees (orphans
+    // or stale cache entries) stay on the retained original net.
+    const bool keepFromSide = fromSide.size() >= toSide.size();
+    const auto &keptSide = keepFromSide ? fromSide : toSide;
+    const auto &otherSide = keepFromSide ? toSide : fromSide;
+    std::set<ObjectId> originalPinSet;
+    std::set<ObjectId> newPinSet;
+    for (const auto pin : pins) {
+        if (keptSide.contains(pin))
+            originalPinSet.insert(pin);
+        else if (otherSide.contains(pin))
+            newPinSet.insert(pin);
+        else
+            originalPinSet.insert(pin);
+    }
+    // Keep the original net only when it still connects at least two pins.
+    // When both components are singletons the whole two-pin net is removed.
+    if (originalPinSet.size() < 2) {
+        originalPinSet.clear();
+        newPinSet.clear();
+    } else if (newPinSet.size() < 2) {
+        newPinSet.clear();
+    }
+
+    for (const auto pin : pins) {
+        if (originalPinSet.contains(pin))
+            result.originalPins.push_back(pin);
+        else if (newPinSet.contains(pin))
+            result.newPins.push_back(pin);
+        else
+            result.disconnectedPins.push_back(pin);
+    }
+    for (const auto &branch : remainingBranches) {
+        if (originalPinSet.contains(branch.fromPin) && originalPinSet.contains(branch.toPin))
+            result.originalBranches.push_back(branch);
+        else if (newPinSet.contains(branch.fromPin) && newPinSet.contains(branch.toPin))
+            result.newBranches.push_back(branch);
+    }
+    result.changed = true;
+    result.originalRemoved = originalPinSet.empty();
+    if (!result.originalRemoved) {
+        if (net.labelAnchor &&
+            (!originalPinSet.contains(net.labelAnchor->fromPin) ||
+             !originalPinSet.contains(net.labelAnchor->toPin))) {
+            net.labelAnchor.reset();
+            result.labelAnchorCleared = true;
+        }
+        net.pins = result.originalPins;
+    } else {
+        result.labelAnchorCleared = net.labelAnchor.has_value();
+        cell.nets.erase(netId);
+    }
+    if (!newPinSet.empty()) {
+        const auto [newId, newName] = allocateAutoSchematicNet(project, cell);
+        cell.nets.emplace(newId, Net{newId, newName, result.newPins});
+        result.newNetId = newId;
+    }
+    return result;
 }
 
 ObjectId addSchematicComment(Project &project, ObjectId cellId, std::string text, Coordinate x, Coordinate y) {

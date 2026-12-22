@@ -4974,3 +4974,216 @@ TEST_CASE("replacing a session from disk leaves it clean") {
     session.replaceProject(openvlsi::Project::load(path), false);
     CHECK(!session.dirty());
 }
+
+TEST_CASE("schematic net split follows wire-cut domain rules") {
+    using openvlsi::ObjectId;
+    struct Fixture {
+        openvlsi::Project project;
+        ObjectId cellId = 0;
+        std::vector<ObjectId> pins;
+    };
+    const auto makeFixture = [](std::size_t pinCount) {
+        Fixture fixture;
+        fixture.project.identity = "schematic-net-split";
+        fixture.project.name = "schematic-net-split";
+        fixture.cellId = openvlsi::createSchematicCell(fixture.project, "top", "generic");
+        const auto symbolId = openvlsi::addSymbol(fixture.project, fixture.cellId, "Input");
+        auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        for (std::size_t index = 0; index < pinCount; ++index)
+            cell.symbols.at(symbolId).pins.push_back(
+                {fixture.project.nextId(), "P" + std::to_string(index), 0, 0});
+        for (const auto &pin : cell.symbols.at(symbolId).pins)
+            fixture.pins.push_back(pin.id);
+        return fixture;
+    };
+    const auto branch = [](ObjectId from, ObjectId to) { return openvlsi::SchematicNetBranch{from, to}; };
+    const auto netIdsOfPin = [](const openvlsi::Project &project, ObjectId cellId, ObjectId pin) {
+        std::vector<ObjectId> ids;
+        for (const auto &[netId, net] : project.schematicCells.at(cellId).nets)
+            if (std::find(net.pins.begin(), net.pins.end(), pin) != net.pins.end())
+                ids.push_back(netId);
+        return ids;
+    };
+
+    {
+        auto fixture = makeFixture(2);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        openvlsi::ProjectSession session(std::move(fixture.project));
+        const auto historyBefore = session.history().size();
+        openvlsi::SchematicNetSplitResult result;
+        session.execute("cut schematic connection", [&](openvlsi::Project &project) {
+            result = openvlsi::splitSchematicNet(project, fixture.cellId, netId, fixture.pins[0], fixture.pins[1],
+                                                 {branch(fixture.pins[0], fixture.pins[1])});
+        });
+        CHECK(result.changed);
+        CHECK(result.originalRemoved);
+        CHECK(!result.labelAnchorCleared);
+        CHECK(result.newNetId == 0);
+        CHECK(result.originalPins.empty());
+        CHECK(result.newPins.empty());
+        CHECK(result.disconnectedPins == fixture.pins);
+        CHECK(result.originalBranches.empty());
+        CHECK(result.newBranches.empty());
+        CHECK(session.project().schematicCells.at(fixture.cellId).nets.empty());
+        CHECK(session.history().size() == historyBefore + 1);
+        REQUIRE(session.undo());
+        const auto &restored = session.project().schematicCells.at(fixture.cellId).nets.at(netId);
+        CHECK(restored.name == "SIG");
+        CHECK(restored.pins == fixture.pins);
+        REQUIRE(session.redo());
+        CHECK(session.project().schematicCells.at(fixture.cellId).nets.empty());
+    }
+
+    {
+        auto fixture = makeFixture(3);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[1], fixture.pins[2], 0.5, false};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(!result.originalRemoved);
+        CHECK(result.newNetId == 0);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK(result.newPins.empty());
+        CHECK((result.disconnectedPins == std::vector<ObjectId>{fixture.pins[2]}));
+        CHECK((result.originalBranches ==
+               std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])}));
+        CHECK(result.newBranches.empty());
+        CHECK(result.labelAnchorCleared);
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.size() == 1);
+        CHECK(cell.nets.at(netId).name == "SIG");
+        CHECK((cell.nets.at(netId).pins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK(!cell.nets.at(netId).labelAnchor.has_value());
+        for (const auto &[netId, net] : cell.nets) {
+            CHECK(net.pins.size() >= 2);
+            for (const auto pin : net.pins)
+                CHECK((netIdsOfPin(fixture.project, fixture.cellId, pin) == std::vector<ObjectId>{netId}));
+        }
+        CHECK(netIdsOfPin(fixture.project, fixture.cellId, fixture.pins[2]).empty());
+    }
+
+    {
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[2], fixture.pins[3], 0.25, true};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(!result.originalRemoved);
+        CHECK(result.labelAnchorCleared);
+        CHECK(result.originalNetId == netId);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
+        CHECK(result.newNetId != 0);
+        CHECK(result.originalBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])});
+        CHECK(result.newBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[2], fixture.pins[3])});
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.size() == 2);
+        CHECK(cell.nets.at(netId).name == "SIG");
+        CHECK(cell.nets.at(netId).pins == result.originalPins);
+        CHECK(cell.nets.at(result.newNetId).name == "N" + std::to_string(result.newNetId));
+        CHECK(cell.nets.at(result.newNetId).pins == result.newPins);
+        for (const auto &[id, entry] : cell.nets) {
+            CHECK(entry.pins.size() >= 2);
+            for (const auto pin : entry.pins)
+                CHECK((netIdsOfPin(fixture.project, fixture.cellId, pin) == std::vector<ObjectId>{id}));
+        }
+    }
+
+    {
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[1], fixture.pins[0], 0.5, false};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[2],
+                                                       fixture.pins[1], branches);
+        CHECK(result.changed);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
+        CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK(result.newNetId != 0);
+        CHECK(result.originalBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[2], fixture.pins[3])});
+        CHECK(result.newBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])});
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.at(netId).pins == result.originalPins);
+        CHECK(cell.nets.at(result.newNetId).pins == result.newPins);
+        CHECK(!cell.nets.at(netId).name.empty());
+        CHECK(cell.nets.at(netId).name != cell.nets.at(result.newNetId).name);
+    }
+
+    {
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[0], fixture.pins[1], 0.5, false};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(!result.labelAnchorCleared);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1], fixture.pins[3]}));
+        CHECK((result.disconnectedPins == std::vector<ObjectId>{fixture.pins[2]}));
+        CHECK(result.newNetId == 0);
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.at(netId).labelAnchor.has_value());
+        CHECK(cell.nets.at(netId).pins == result.originalPins);
+        CHECK(cell.nets.size() == 1);
+    }
+
+    {
+        auto fixture = makeFixture(3);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[0])};
+        const auto cycle = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
+                                                       fixture.pins[1], branches);
+        CHECK(!cycle.changed);
+        CHECK(fixture.project.schematicCells.at(fixture.cellId).nets.at(netId).pins == fixture.pins);
+        const auto missing = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
+                                                         fixture.pins[1], {branch(fixture.pins[1], fixture.pins[2])});
+        CHECK(!missing.changed);
+        const auto unknown = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
+                                                         netId + 1000, branches);
+        CHECK(!unknown.changed);
+        CHECK(fixture.project.schematicCells.at(fixture.cellId).nets.at(netId).pins == fixture.pins);
+    }
+
+    {
+        // A former manual rename must not make the automatic split name collide.
+        auto fixture = makeFixture(6);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG",
+                                            {fixture.pins[0], fixture.pins[1], fixture.pins[2], fixture.pins[3]});
+        const auto collisionId = openvlsi::addNet(fixture.project, fixture.cellId, "OTHER",
+                                                  {fixture.pins[4], fixture.pins[5]});
+        const auto candidate = fixture.project.nextId();
+        auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        const auto collidingName = "N" + std::to_string(candidate + 1);
+        cell.nets.at(collisionId).name = collidingName;
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(result.newNetId != 0);
+        CHECK(result.newNetId > candidate);
+        CHECK(cell.nets.at(result.newNetId).name == "N" + std::to_string(result.newNetId));
+        CHECK(cell.nets.at(result.newNetId).name != collidingName);
+    }
+}
