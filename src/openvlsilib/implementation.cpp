@@ -770,6 +770,30 @@ std::vector<std::string> implementationTopLevelPins(const Project &project, cons
     return result;
 }
 
+std::vector<ImplementationPinPlacement>
+orderImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows) {
+    const auto validSide = [](const std::string &side) {
+        return side == "left" || side == "right" || side == "top" || side == "bottom";
+    };
+    std::vector<ImplementationPinPlacement> accepted;
+    std::set<std::string> seen;
+    for (const auto &row : rows) {
+        if (row.pin.empty() || !validSide(row.side))
+            continue;
+        if (!seen.insert(row.pin).second)
+            continue;
+        accepted.push_back(row);
+    }
+    std::vector<ImplementationPinPlacement> result;
+    for (const auto *side : {"left", "right", "top", "bottom"}) {
+        for (const auto &row : accepted) {
+            if (row.side == side)
+                result.push_back(row);
+        }
+    }
+    return result;
+}
+
 ImplementationPlatform resolveImplementationPlatform(const PackageSpec &package, const std::string &stack,
                                                      std::vector<Diagnostic> &diagnostics) {
     ImplementationPlatform platform;

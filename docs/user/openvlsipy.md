@@ -96,8 +96,28 @@ resolved schematic cell and instance names, and `stale`/`duplicate` status.
 
 `Project.save()` and `Project.load()` use the split project-directory
 format. The root contains `project.ovpro`, `sch/*.ovsch`,
-`lay/*.ovlay`, `sim/*.ovsim`, `scripts/`, `build/`, `.gitignore`, and
-`AGENTS.md`.
+`lay/*.ovlay`, `impl/*.ovimpl`, `sim/*.ovsim`, `scripts/`, `build/`,
+`.gitignore`, and `AGENTS.md`.
+
+Implementation runs are exposed through `ImplementationConfig`,
+`ImplementationPinPlacement`, `ImplementationRun`,
+`Project.create_implementation(config)`, `Project.implementation_run(name)`,
+and `Project.implementation_runs`. Pin placement round-trips through the run's
+`config.pins`, each `ImplementationPinPlacement` carrying `pin` and `side`
+(`left`, `right`, `top`, or `bottom`):
+
+```python
+config = openvlsipy.ImplementationConfig()
+config.name = "top_impl"
+config.top = "top"
+config.pdk = "sky130"
+config.source_cells = [sv_cell.id]
+pin = openvlsipy.ImplementationPinPlacement()
+pin.pin = "clk"
+pin.side = "left"
+config.pins = [pin]
+project.create_implementation(config)
+```
 
 ## Layout versus schematic
 

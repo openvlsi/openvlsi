@@ -294,7 +294,7 @@ openvlsi-cli implementation-create <project> <name> --top <module> --pdk <pdk> \
   [--placement-density <value>] [--threads <n>] [--backend <name>] \
   [--die-area x,y,w,h] [--core-area x,y,w,h] [--site <name>] \
   [--io-horizontal-layers <a,b>] [--io-vertical-layers <a,b>] \
-  [--macro cell,x,y[,orientation]]... \
+  [--macro cell,x,y[,orientation]]... [--pin <pin>,<side>]... [--clear-pins] \
   [--timing-driven] [--routability-driven] [--no-cts] \
   [--cts-root-buffer <cell>] [--cts-buffers <a,b>] \
   [--routing-min-layer <layer>] [--routing-max-layer <layer>] [--no-antenna-repair] \
@@ -318,8 +318,12 @@ omitted. `--source-cell` refers to an existing SystemVerilog source cell in the
 project; `--source` refers to an external Verilog/SystemVerilog file.
 `--utilization` is a fraction of the core area (`0.5` means 50%).
 `--die-area` and `--core-area` take `x,y,width,height` in database units;
-`--macro` may be repeated. `implementation-update` edits an existing run and
-invalidates `--from` (default `elaboration`) and every later stage. Run
+`--macro` may be repeated. `--pin` assigns a top-level pin to a side
+(`left`, `right`, `top`, or `bottom`) and may be repeated; updating an existing
+pin keeps its list position, and `--clear-pins` removes all configured pin
+placements. Pin placements are stored in the run's `pins` array and guide IO
+pin placement during floorplan. `implementation-update` edits an existing run
+and invalidates `--from` (default `elaboration`) and every later stage. Run
 `implementation-prepare` to inspect the resolved platform, copied RTL, and
 generated scripts without executing an external tool. The preparation
 generates:

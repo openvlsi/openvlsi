@@ -944,8 +944,77 @@ def main() -> int:
                 source_cells=["sv_kind"],
                 utilization=0.4,
                 threads=2,
+                pins=[
+                    {"pin": "clk", "side": "left"},
+                    {"pin": "bus[0]", "side": "right"},
+                ],
             )
             assert impl["top"] == "sv_kind", impl
+            impl_file = next((project / "impl").glob("sv_impl-*.ovimpl"))
+
+            def stored_pins():
+                payload = json.loads(impl_file.read_text())
+                return payload["run"]["config"].get("pins", [])
+
+            assert stored_pins() == [
+                {"pin": "clk", "side": "left"},
+                {"pin": "bus[0]", "side": "right"},
+            ], stored_pins()
+            mcp.tool(
+                "implementation_update",
+                run="sv_impl",
+                **{"from": "floorplan"},
+                pins=[{"pin": "done", "side": "top"}],
+            )
+            assert stored_pins() == [{"pin": "done", "side": "top"}], stored_pins()
+            subprocess.run(
+                [
+                    str(OPENVLSI_CLI),
+                    "implementation-update",
+                    str(project),
+                    "sv_impl",
+                    "--from",
+                    "floorplan",
+                    "--pin",
+                    "done,left",
+                    "--pin",
+                    "clk,bottom",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            assert stored_pins() == [
+                {"pin": "done", "side": "left"},
+                {"pin": "clk", "side": "bottom"},
+            ], stored_pins()
+            subprocess.run(
+                [
+                    str(OPENVLSI_CLI),
+                    "implementation-update",
+                    str(project),
+                    "sv_impl",
+                    "--from",
+                    "floorplan",
+                    "--clear-pins",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            assert stored_pins() == [], stored_pins()
+            mcp.tool(
+                "implementation_update",
+                run="sv_impl",
+                **{"from": "floorplan"},
+                pins=[{"pin": "clk", "side": "left"}],
+            )
+            assert stored_pins() == [{"pin": "clk", "side": "left"}], stored_pins()
+            mcp.tool(
+                "implementation_update",
+                run="sv_impl",
+                **{"from": "floorplan"},
+                clear_pins=True,
+            )
+            assert stored_pins() == [], stored_pins()
             updated_impl = mcp.tool(
                 "implementation_update",
                 run="sv_impl",

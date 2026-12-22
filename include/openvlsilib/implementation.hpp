@@ -146,6 +146,13 @@ std::string implementationMappedNetlistRelativePath();
 std::vector<std::string> implementationTopLevelPins(const Project &project, const ImplementationRun &run,
                                                      const std::filesystem::path &projectRoot);
 
+// Builds a deterministic pin placement list from ordered GUI rows. Rows with
+// an empty pin name or an empty/unknown side (Auto) are skipped; duplicate pins
+// keep their first valid occurrence. Output is grouped by side in left, right,
+// top, bottom order and preserves the row order within each side.
+std::vector<ImplementationPinPlacement>
+orderImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows);
+
 struct ImplementationProgress {
     ImplementationStage stage = ImplementationStage::created;
     ImplementationStageStatus status = ImplementationStageStatus::pending;

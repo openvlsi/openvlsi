@@ -3564,6 +3564,7 @@ void ImplementationPage::buildUi() {
             outer->setContentsMargins(6, 6, 6, 6);
             outer->setSpacing(6);
             auto *form = new QFormLayout;
+            QWidget *pinSection = nullptr;
             if (floorplanMode()) {
                 utilizationSpin_ = new QDoubleSpinBox;
                 utilizationSpin_->setRange(0.01, 0.99);
@@ -3659,6 +3660,46 @@ void ImplementationPage::buildUi() {
                 form->addRow(QString(), timingDrivenCheck_);
                 routabilityDrivenCheck_ = new QCheckBox(QStringLiteral("Routability driven"));
                 form->addRow(QString(), routabilityDrivenCheck_);
+                pinSection = new QWidget;
+                auto *pinLayout = new QVBoxLayout(pinSection);
+                pinLayout->setContentsMargins(0, 8, 0, 0);
+                pinLayout->setSpacing(4);
+                auto *pinHeading = new QLabel(QStringLiteral("Pin positions"));
+                pinHeading->setStyleSheet(QStringLiteral("font-weight: 600;"));
+                pinLayout->addWidget(pinHeading);
+                auto *pinHint =
+                    new QLabel(QStringLiteral("Choose a side for each top-level pin. Rows keep per-side order."));
+                pinHint->setWordWrap(true);
+                pinHint->setStyleSheet(QStringLiteral("color: #6b7280;"));
+                pinLayout->addWidget(pinHint);
+                pinTable_ = new QTableWidget(0, 2);
+                pinTable_->setHorizontalHeaderLabels({QStringLiteral("Pin"), QStringLiteral("Side")});
+                pinTable_->verticalHeader()->setVisible(false);
+                pinTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+                pinTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+                pinTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+                pinTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+                pinTable_->setSelectionMode(QAbstractItemView::SingleSelection);
+                pinTable_->setMinimumHeight(120);
+                pinLayout->addWidget(pinTable_);
+                auto *pinButtons = new QHBoxLayout;
+                pinButtons->setContentsMargins(0, 0, 0, 0);
+                pinUpButton_ = new QPushButton(QStringLiteral("Move up"));
+                pinDownButton_ = new QPushButton(QStringLiteral("Move down"));
+                pinResetButton_ = new QPushButton(QStringLiteral("Reset"));
+                pinButtons->addWidget(pinUpButton_);
+                pinButtons->addWidget(pinDownButton_);
+                pinButtons->addWidget(pinResetButton_);
+                pinLayout->addLayout(pinButtons);
+                pinStatusLabel_ = new QLabel;
+                pinStatusLabel_->setWordWrap(true);
+                pinStatusLabel_->setStyleSheet(QStringLiteral("color: #a16207;"));
+                pinLayout->addWidget(pinStatusLabel_);
+                QObject::connect(pinUpButton_, &QPushButton::clicked, this, [this] { moveSelectedPin(-1); });
+                QObject::connect(pinDownButton_, &QPushButton::clicked, this, [this] { moveSelectedPin(1); });
+                QObject::connect(pinResetButton_, &QPushButton::clicked, this, [this] { resetPinPositions(); });
+                QObject::connect(pinTable_, &QTableWidget::itemSelectionChanged, this,
+                                 [this] { updatePinControls(); });
             } else if (stage_ == openvlsi::ImplementationStage::cts) {
                 ctsEnabledCheck_ = new QCheckBox(QStringLiteral("Run clock-tree synthesis"));
                 form->addRow(QString(), ctsEnabledCheck_);
@@ -3686,6 +3727,8 @@ void ImplementationPage::buildUi() {
             timeoutSpin_->setSuffix(QStringLiteral(" s"));
             form->addRow(QStringLiteral("Timeout"), timeoutSpin_);
             outer->addLayout(form);
+            if (pinSection)
+                outer->addWidget(pinSection);
             applyStageButton_ = new QPushButton(QStringLiteral("Apply %1 settings").arg(stageTitle(stage_)));
             outer->addWidget(applyStageButton_);
             outer->addStretch(1);
@@ -4166,6 +4209,8 @@ void ImplementationPage::refreshStageForm() {
     if (!run) {
         if (applyStageButton_)
             applyStageButton_->setEnabled(false);
+        if (pinTable_)
+            refreshPinPositions();
         return;
     }
     const auto joinList = [](const std::vector<std::string> &values) {
@@ -4206,6 +4251,8 @@ void ImplementationPage::refreshStageForm() {
         placementDensitySpin_->setValue(run->config.placementDensity);
         timingDrivenCheck_->setChecked(run->config.timingDriven);
         routabilityDrivenCheck_->setChecked(run->config.routabilityDriven);
+        if (pinTable_)
+            refreshPinPositions();
     } else if (stage_ == openvlsi::ImplementationStage::cts) {
         ctsEnabledCheck_->setChecked(run->config.ctsEnabled);
         ctsRootBufferEdit_->setText(QString::fromStdString(run->config.ctsRootBuffer));
@@ -4217,6 +4264,131 @@ void ImplementationPage::refreshStageForm() {
     }
     threadsSpin_->setValue(run->config.threads);
     timeoutSpin_->setValue(run->config.timeoutSeconds);
+}
+
+void ImplementationPage::refreshPinPositions() {
+    if (!pinTable_)
+        return;
+    pinRows_.clear();
+    pinListAvailable_ = false;
+    const auto *run = controller_->activeRun();
+    const auto *project = controller_->project();
+    if (!run || !project) {
+        if (pinStatusLabel_)
+            pinStatusLabel_->clear();
+        populatePinTable();
+        return;
+    }
+    const auto parsed = openvlsi::implementationTopLevelPins(
+        *project, *run, std::filesystem::path(controller_->projectRoot().toStdString()));
+    const std::set<std::string> parsedPins(parsed.begin(), parsed.end());
+    pinListAvailable_ = !parsedPins.empty();
+    std::set<std::string> seen;
+    int missingCount = 0;
+    for (const auto &placement : run->config.pins) {
+        if (placement.pin.empty() || !seen.insert(placement.pin).second)
+            continue;
+        const bool missing = !parsedPins.contains(placement.pin);
+        if (missing)
+            ++missingCount;
+        pinRows_.push_back({placement.pin, placement.side, missing});
+    }
+    for (const auto &pin : parsed) {
+        if (!seen.insert(pin).second)
+            continue;
+        pinRows_.push_back({pin, {}, false});
+    }
+    if (pinStatusLabel_) {
+        if (!pinListAvailable_) {
+            pinStatusLabel_->setText(
+                QStringLiteral("Top-level pin list is unavailable; existing pin placements are preserved."));
+        } else if (missingCount > 0) {
+            pinStatusLabel_->setText(
+                QStringLiteral("%1 configured pin(s) are not in the current top-level pin list.").arg(missingCount));
+        } else {
+            pinStatusLabel_->clear();
+        }
+    }
+    populatePinTable();
+}
+
+void ImplementationPage::populatePinTable() {
+    if (!pinTable_)
+        return;
+    const int previousRow = pinTable_->currentRow();
+    pinTable_->setRowCount(0);
+    pinTable_->setRowCount(static_cast<int>(pinRows_.size()));
+    for (int row = 0; row < static_cast<int>(pinRows_.size()); ++row) {
+        const auto &entry = pinRows_[static_cast<std::size_t>(row)];
+        auto *pinItem = new QTableWidgetItem;
+        pinItem->setData(Qt::UserRole, QString::fromStdString(entry.pin));
+        if (entry.missing) {
+            pinItem->setText(QStringLiteral("⚠ %1").arg(QString::fromStdString(entry.pin)));
+            pinItem->setToolTip(QStringLiteral("Configured pin is not in the current top-level pin list."));
+            pinItem->setForeground(QBrush(QColor(180, 83, 9)));
+        } else {
+            pinItem->setText(QString::fromStdString(entry.pin));
+        }
+        pinTable_->setItem(row, 0, pinItem);
+        auto *sideCombo = new QComboBox;
+        sideCombo->addItem(QStringLiteral("Auto"), QString());
+        sideCombo->addItem(QStringLiteral("Left"), QStringLiteral("left"));
+        sideCombo->addItem(QStringLiteral("Right"), QStringLiteral("right"));
+        sideCombo->addItem(QStringLiteral("Top"), QStringLiteral("top"));
+        sideCombo->addItem(QStringLiteral("Bottom"), QStringLiteral("bottom"));
+        const int index = sideCombo->findData(QString::fromStdString(entry.side));
+        sideCombo->setCurrentIndex(index >= 0 ? index : 0);
+        QObject::connect(sideCombo, &QComboBox::currentIndexChanged, this, [this, row, sideCombo](int current) {
+            if (row >= 0 && row < static_cast<int>(pinRows_.size()))
+                pinRows_[static_cast<std::size_t>(row)].side = sideCombo->itemData(current).toString().toStdString();
+        });
+        pinTable_->setCellWidget(row, 1, sideCombo);
+    }
+    if (!pinRows_.empty()) {
+        const int row =
+            std::clamp(previousRow >= 0 ? previousRow : 0, 0, static_cast<int>(pinRows_.size()) - 1);
+        pinTable_->setCurrentCell(row, 0);
+        pinTable_->selectRow(row);
+    }
+    updatePinControls();
+}
+
+void ImplementationPage::updatePinControls() {
+    if (!pinTable_)
+        return;
+    const bool idle = controller_ && !controller_->busy();
+    const auto *run = controller_ ? controller_->activeRun() : nullptr;
+    const bool editable = idle && pinListAvailable_ && run != nullptr;
+    pinTable_->setEnabled(editable);
+    const int row = pinTable_->currentRow();
+    const int count = static_cast<int>(pinRows_.size());
+    if (pinUpButton_)
+        pinUpButton_->setEnabled(editable && row > 0);
+    if (pinDownButton_)
+        pinDownButton_->setEnabled(editable && row >= 0 && row + 1 < count);
+    if (pinResetButton_)
+        pinResetButton_->setEnabled(idle && run != nullptr && pinListAvailable_);
+}
+
+void ImplementationPage::moveSelectedPin(int delta) {
+    if (!pinTable_ || !controller_ || controller_->busy() || !pinListAvailable_)
+        return;
+    const int row = pinTable_->currentRow();
+    const int target = row + delta;
+    if (row < 0 || target < 0 || target >= static_cast<int>(pinRows_.size()))
+        return;
+    std::swap(pinRows_[static_cast<std::size_t>(row)], pinRows_[static_cast<std::size_t>(target)]);
+    pinTable_->setRowCount(0);
+    populatePinTable();
+    pinTable_->setCurrentCell(target, 0);
+    pinTable_->selectRow(target);
+    updatePinControls();
+}
+
+void ImplementationPage::resetPinPositions() {
+    if (!controller_ || controller_->busy())
+        return;
+    refreshPinPositions();
 }
 
 void ImplementationPage::updateStageActions() {
@@ -4320,6 +4492,8 @@ void ImplementationPage::updateStageActions() {
             }
         }
     }
+    if (pinTable_)
+        updatePinControls();
 }
 
 void ImplementationPage::applyStageForm() {
@@ -4385,6 +4559,19 @@ void ImplementationPage::applyStageForm() {
         config.placementDensity = placementDensitySpin_->value();
         config.timingDriven = timingDrivenCheck_->isChecked();
         config.routabilityDriven = routabilityDrivenCheck_->isChecked();
+        if (pinListAvailable_ && pinTable_) {
+            std::vector<openvlsi::ImplementationPinPlacement> rows;
+            rows.reserve(static_cast<std::size_t>(pinTable_->rowCount()));
+            for (int row = 0; row < pinTable_->rowCount(); ++row) {
+                const auto *pinItem = pinTable_->item(row, 0);
+                const auto *sideCombo = qobject_cast<QComboBox *>(pinTable_->cellWidget(row, 1));
+                if (!pinItem || !sideCombo)
+                    continue;
+                rows.push_back({pinItem->data(Qt::UserRole).toString().toStdString(),
+                                sideCombo->currentData().toString().toStdString()});
+            }
+            config.pins = openvlsi::orderImplementationPinPlacements(rows);
+        }
     } else if (stage_ == openvlsi::ImplementationStage::cts) {
         config.ctsEnabled = ctsEnabledCheck_->isChecked();
         config.ctsRootBuffer = ctsRootBufferEdit_->text().trimmed().toStdString();

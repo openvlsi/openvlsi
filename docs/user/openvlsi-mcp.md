@@ -152,8 +152,8 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `layout_export_lef` | Export ports as a minimal LEF macro. |
 | `layout_export_def` | Export ports and nets as a minimal DEF design. |
 | `layout_import_def` | Import a routed DEF into the open project as a layout cell. |
-| `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, and execution policy. |
-| `implementation_update` | Edit a run's configuration and invalidate the selected and later stage checkpoints. |
+| `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, pin placements (`pins`), and execution policy. |
+| `implementation_update` | Edit a run's configuration (including `pins` and `clear_pins`) and invalidate the selected and later stage checkpoints. |
 | `implementation_list` | List implementation runs with stage status and result layout ids. |
 | `implementation_status` | Return stage states, artifacts, tool versions, and metrics. |
 | `implementation_toolchain` | Report the resolved OpenROAD, Yosys, and KLayout executables. |
@@ -418,6 +418,9 @@ automatically; `implementation_map` remains available for an explicit export.
 `implementation_status` returns stage states, artifacts, tool versions, and
 metrics, including OpenROAD timing and power keys. `implementation_update`
 edits a run and invalidates the selected `from` stage and every later stage.
+Both tools accept `pins` as `[{"pin": "clk", "side": "left"}, ...]` with sides
+`left`, `right`, `top`, or `bottom`; `implementation_update` also accepts
+`clear_pins: true` to remove all configured pin placements.
 The `final` stage attempts a KLayout merge of the routed DEF with the platform
 standard-cell GDS decks and records `final/6_final.gds`; the package
 `layer_map` keeps DEF geometry on the PDK's real GDS layers. Missing KLayout or

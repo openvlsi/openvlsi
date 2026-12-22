@@ -241,6 +241,16 @@ class ImplementationPage : public QWidget {
     void refreshStageForm();
     void updateStageActions();
     void applyStageForm();
+    struct PinPositionRow {
+        std::string pin;
+        std::string side;
+        bool missing = false;
+    };
+    void refreshPinPositions();
+    void populatePinTable();
+    void updatePinControls();
+    void moveSelectedPin(int delta);
+    void resetPinPositions();
     void refreshProperties();
     void refreshOutline();
     void refreshIpLibraries();
@@ -327,6 +337,13 @@ class ImplementationPage : public QWidget {
     QCheckBox *antennaRepairCheck_ = nullptr;
     QSpinBox *threadsSpin_ = nullptr;
     QSpinBox *timeoutSpin_ = nullptr;
+    QTableWidget *pinTable_ = nullptr;
+    QPushButton *pinUpButton_ = nullptr;
+    QPushButton *pinDownButton_ = nullptr;
+    QPushButton *pinResetButton_ = nullptr;
+    QLabel *pinStatusLabel_ = nullptr;
+    std::vector<PinPositionRow> pinRows_;
+    bool pinListAvailable_ = false;
     QPushButton *applyStageButton_ = nullptr;
     QPushButton *cancelStageButton_ = nullptr;
     QPushButton *runAllButton_ = nullptr;

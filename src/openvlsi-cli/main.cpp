@@ -622,6 +622,19 @@ void applyImplementationConfigOption(const openvlsi::Project &project, const std
         config.macros.push_back(std::move(macro));
     } else if (option == "--clear-macros") {
         config.macros.clear();
+    } else if (option == "--pin") {
+        const auto parts = splitSignals(value());
+        if (parts.size() != 2)
+            argumentError("--pin must be pin,side (side: left, right, top, bottom)");
+        const auto existing = std::find_if(config.pins.begin(), config.pins.end(),
+                                           [&](const auto &placement) { return placement.pin == parts[0]; });
+        if (existing != config.pins.end()) {
+            existing->side = parts[1];
+        } else {
+            config.pins.push_back({parts[0], parts[1]});
+        }
+    } else if (option == "--clear-pins") {
+        config.pins.clear();
     } else if (option == "--timing-driven") {
         config.timingDriven = true;
     } else if (option == "--routability-driven") {
@@ -1431,6 +1444,7 @@ void printHelp() {
                  "[--placement-density <value>] [--threads <n>] [--backend <name>] "
                  "[--die-area x,y,w,h] [--core-area x,y,w,h] [--site <name>] "
                  "[--io-horizontal-layers <a,b>] [--io-vertical-layers <a,b>] [--macro cell,x,y[,orientation]]... "
+                 "[--pin <pin>,<side>]... [--clear-pins] "
                  "[--timing-driven] [--routability-driven] [--no-cts] [--cts-root-buffer <cell>] "
                  "[--cts-buffers <a,b>] [--routing-min-layer <layer>] [--routing-max-layer <layer>] "
                  "[--no-antenna-repair] [--seed <n>] [--timeout <seconds>]\n"

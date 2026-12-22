@@ -134,6 +134,37 @@ def main() -> int:
         assert round_trip.packages[0].name == "openvlsipy.test", round_trip
         assert openvlsipy.resolve_pdk_stack("openvlsipy-test", "") == ""
 
+    sv = project.create_systemverilog_cell(
+        "pin_top",
+        "module pin_top(input clk, input [1:0] bus, output done); endmodule\n",
+        "example.pdk",
+    )
+    impl_config = openvlsipy.ImplementationConfig()
+    impl_config.name = "pin_impl"
+    impl_config.top = "pin_top"
+    impl_config.pdk = "example.pdk"
+    impl_config.source_cells = [sv.id]
+    pins = []
+    for pin_name, side in (("clk", "left"), ("bus[0]", "right"), ("done", "bottom")):
+        pin = openvlsipy.ImplementationPinPlacement()
+        pin.pin = pin_name
+        pin.side = side
+        pins.append(pin)
+    impl_config.pins = pins
+    run = project.create_implementation(impl_config)
+    assert [(pin.pin, pin.side) for pin in run.config.pins] == [
+        ("clk", "left"),
+        ("bus[0]", "right"),
+        ("done", "bottom"),
+    ], run.config.pins
+    restored = openvlsipy.Project.deserialize(project.serialize())
+    restored_run = restored.implementation_run("pin_impl")
+    assert [(pin.pin, pin.side) for pin in restored_run.config.pins] == [
+        ("clk", "left"),
+        ("bus[0]", "right"),
+        ("done", "bottom"),
+    ], restored_run.config.pins
+
     project.remove_simulation("rc_tran")
     assert not project.simulations
     print("openvlsipy API tests passed")

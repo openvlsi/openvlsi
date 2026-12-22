@@ -278,6 +278,38 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("implementation pin placement rows build deterministic side order") {
+    const std::vector<openvlsi::ImplementationPinPlacement> rows = {
+        {"clk", "left"},
+        {"bus[0]", "right"},
+        {"done", "bottom"},
+        {"bus[1]", "left"},
+        {"auto_pin", ""},
+        {"reset", "top"},
+        {"duplicate", "right"},
+        {"duplicate", "left"},
+        {"invalid", "center"},
+        {"", "left"},
+    };
+    const auto ordered = openvlsi::orderImplementationPinPlacements(rows);
+    REQUIRE(ordered.size() == 6);
+    CHECK(ordered[0].pin == "clk");
+    CHECK(ordered[0].side == "left");
+    CHECK(ordered[1].pin == "bus[1]");
+    CHECK(ordered[1].side == "left");
+    CHECK(ordered[2].pin == "bus[0]");
+    CHECK(ordered[2].side == "right");
+    CHECK(ordered[3].pin == "duplicate");
+    CHECK(ordered[3].side == "right");
+    CHECK(ordered[4].pin == "reset");
+    CHECK(ordered[4].side == "top");
+    CHECK(ordered[5].pin == "done");
+    CHECK(ordered[5].side == "bottom");
+
+    CHECK(openvlsi::orderImplementationPinPlacements({}).empty());
+    CHECK(openvlsi::orderImplementationPinPlacements({{"only_auto", ""}}).empty());
+}
+
 TEST_CASE("implementation preparation generates backend scripts") {
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-implementation-prepare-test";
     std::filesystem::remove_all(root);

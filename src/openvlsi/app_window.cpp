@@ -2874,10 +2874,25 @@ class DocumentWindow : public QMainWindow {
             QMessageBox::warning(this, QStringLiteral("Stage Settings"), QString::fromStdString(fatal->message));
             return;
         }
+        const auto samePins = [](const auto &left, const auto &right) {
+            if (left.size() != right.size())
+                return false;
+            for (std::size_t index = 0; index < left.size(); ++index) {
+                if (left[index].pin != right[index].pin || left[index].side != right[index].side)
+                    return false;
+            }
+            return true;
+        };
         try {
             project_->execute("update stage settings", [&](openvlsi::Project &project) {
                 auto &run = project.implementationRuns.at(runId);
-                openvlsi::updateImplementationConfig(run, config, stage);
+                auto invalidateFrom = stage;
+                // Pin placement is a floorplan input even when edited from the
+                // Placement pane, so pin changes must also invalidate floorplan.
+                if (static_cast<int>(invalidateFrom) > static_cast<int>(openvlsi::ImplementationStage::floorplan) &&
+                    !samePins(run.config.pins, config.pins))
+                    invalidateFrom = openvlsi::ImplementationStage::floorplan;
+                openvlsi::updateImplementationConfig(run, config, invalidateFrom);
             });
             project_->save(projectPath_.toStdString());
         } catch (const openvlsi::ProjectError &error) {

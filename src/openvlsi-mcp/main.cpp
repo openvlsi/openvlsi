@@ -1843,6 +1843,22 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
     }
     if (optionalBoolean(arguments, "clear_macros", false))
         config.macros.clear();
+    if (has("pins")) {
+        config.pins.clear();
+        const auto &pins = arguments.at("pins");
+        if (!pins.is_array())
+            throw ToolError("Argument 'pins' must be an array.");
+        for (const auto &entry : pins) {
+            if (!entry.is_object())
+                throw ToolError("Each pin entry must be an object.");
+            openvlsi::ImplementationPinPlacement placement;
+            placement.pin = requiredString(entry, "pin");
+            placement.side = requiredString(entry, "side");
+            config.pins.push_back(std::move(placement));
+        }
+    }
+    if (optionalBoolean(arguments, "clear_pins", false))
+        config.pins.clear();
     if (has("timing_driven"))
         config.timingDriven = optionalBoolean(arguments, "timing_driven", config.timingDriven);
     if (has("routability_driven"))
@@ -6203,6 +6219,8 @@ class OpenVLSIMcpServer {
             R"("macros":{"type":"array","items":{"type":"object","properties":{"cell":{"type":"string"},)"
             R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
             R"("required":["cell","x","y"]}},)"
+            R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
+            R"("side":{"type":"string"}},"required":["pin","side"]}},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"
@@ -6226,6 +6244,8 @@ class OpenVLSIMcpServer {
             R"("macros":{"type":"array","items":{"type":"object","properties":{"cell":{"type":"string"},)"
             R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
             R"("required":["cell","x","y"]}},"clear_macros":{"type":"boolean"},)"
+            R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
+            R"("side":{"type":"string"}},"required":["pin","side"]}},"clear_pins":{"type":"boolean"},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"
