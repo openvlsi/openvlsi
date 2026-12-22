@@ -30,7 +30,7 @@ jobs:
       - name: Fast test suite
         env:
           OPENVLSI_ENABLE_OPENROAD: "0"
-        run: xmake test-fast
+        run: xmake test
       - name: External-tool test suite
         env:
           OPENVLSI_ENABLE_OPENROAD: "0"

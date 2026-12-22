@@ -620,34 +620,29 @@ if build_python then
         add_installfiles("assets/layout/generators/*.py", {prefixdir = "share/openvlsi/assets/layout/generators"})
 end
 
-task("test")
-    on_run(function ()
-        if is_plat("windows", "mingw") then
-            print("the doctest suite is not available on Windows")
-            return
-        end
-        os.exec("xmake build doctest")
+local function run_fast_tests()
+    if not is_plat("windows", "mingw") then
+        os.exec("xmake build -y doctest")
         os.exec("xmake run doctest")
-    end)
-    set_menu {usage = "Run the doctest-compatible openvlsilib test target"}
+    else
+        print("the doctest suite is not available on Windows; running Python smoke tests only")
+    end
+    local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
+    os.exec("xmake build -y openvlsi-cli openvlsi-mcp")
+    os.exec(python .. " tests/mcp_tools_smoke.py --suite fast")
+    os.exec(python .. " tests/openvlsipy_sim_tests.py")
+    os.exec(python .. " tests/openvlsipy_report_runner_tests.py")
+    os.exec(python .. " tests/procedural_composition_test.py")
+    os.exec(python .. " tests/procedural_router_test.py")
+end
+
+task("test")
+    on_run(run_fast_tests)
+    set_menu {usage = "Run the fast test suite (doctest + headless Python smoke tests, no external tools)"}
 
 task("test-fast")
-    on_run(function ()
-        if not is_plat("windows", "mingw") then
-            os.exec("xmake build -y doctest")
-            os.exec("xmake run doctest")
-        else
-            print("the doctest suite is not available on Windows; running Python smoke tests only")
-        end
-        local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
-        os.exec("xmake build -y openvlsi-cli openvlsi-mcp")
-        os.exec(python .. " tests/mcp_tools_smoke.py --suite fast")
-        os.exec(python .. " tests/openvlsipy_sim_tests.py")
-        os.exec(python .. " tests/openvlsipy_report_runner_tests.py")
-        os.exec(python .. " tests/procedural_composition_test.py")
-        os.exec(python .. " tests/procedural_router_test.py")
-    end)
-    set_menu {usage = "Run the fast suite (doctest + headless Python tests, no external tools)"}
+    on_run(run_fast_tests)
+    set_menu {usage = "Alias for xmake test (fast test suite)"}
 
 task("test-external")
     on_run(function ()

@@ -28,7 +28,7 @@ python3 tests/procedural_router_test.py
 python3 tests/mcp_tools_smoke.py --suite external
 ```
 
-`xmake test-fast` runs the same fast suite in one command. Test scripts find
+`xmake test` runs the same fast suite in one command. Test scripts find
 the build directory from `OPENVLSI_BUILD_DIR` or
 `build/<host>/<arch>/{release,debug}`; missing external tools are reported as
 `SKIP:` lines.

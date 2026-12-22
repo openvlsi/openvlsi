@@ -184,12 +184,12 @@ Qt/MinGW runtime. macOS packages include an `OpenVLSI.app` bundle. See
 
 ## Test
 
-Run the fast suite (the doctest target plus headless Python smoke tests; no
-iverilog, ngspice executable, PDK packages, Klayout, Yosys, OpenROAD helper, or
-compiled `openvlsipy` bindings are required):
+Run the fast suite with `xmake test` (the doctest target plus headless Python
+smoke tests; no iverilog, ngspice executable, PDK packages, Klayout, Yosys,
+OpenROAD helper, or compiled `openvlsipy` bindings are required):
 
 ```sh
-xmake test-fast
+xmake test
 ```
 
 External-tool simulation checks (iverilog, vvp, ngspice) report explicit
@@ -200,8 +200,7 @@ External-tool simulation checks (iverilog, vvp, ngspice) report explicit
 xmake test-external
 ```
 
-`xmake test` runs the doctest target on its own (`xmake run doctest`). The
-Python test scripts discover the build directory from `OPENVLSI_BUILD_DIR` or
+`xmake run doctest` runs only the doctest target. The Python test scripts discover the build directory from `OPENVLSI_BUILD_DIR` or
 the `build/<host>/<arch>/{release,debug}` layout, so both build modes work
 without editing `PYTHONPATH` or adding symlinks. `xmake test-python` runs the
 full Python/MCP suite; tests that need unbuilt optional bindings or packages

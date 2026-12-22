@@ -267,11 +267,10 @@ Run the fast suite (doctest plus the headless Python smoke tests; no external
 tools, optional PDK packages, or compiled Python bindings required):
 
 ```sh
-xmake test-fast
+xmake test
 ```
 
-`xmake test` still runs only the doctest target (`xmake run doctest`). On a
-host with `iverilog`, `vvp`, and `ngspice`, run the external-tool simulation
+`xmake run doctest` runs only the doctest target. On a host with `iverilog`, `vvp`, and `ngspice`, run the external-tool simulation
 sections:
 
 ```sh

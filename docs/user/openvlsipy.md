@@ -404,5 +404,5 @@ python3 tests/package_pcells_test.py
 It validates the package libraries and regenerates every declared PCell through
 the package generator contract, reporting `SKIP` lines for missing package
 repositories. All Python test entry points accept the same build discovery;
-`xmake test-fast` runs the no-external-tool suites and `xmake test-python`
+`xmake test` runs the no-external-tool fast suite and `xmake test-python`
 runs the full set.

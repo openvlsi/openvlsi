@@ -25,7 +25,7 @@ python3 tests/mcp_tools_smoke.py --suite all       # default: fast + external to
 python3 tests/mcp_tools_smoke.py --suite external  # iverilog/vvp/ngspice sections only
 ```
 
-`xmake test-fast` runs the fast suite (doctest plus headless Python smoke);
+`xmake test` runs the fast suite (doctest plus headless Python smoke);
 `xmake test-external` runs the external-tool simulation sections. Missing
 iverilog, vvp, or ngspice prints `SKIP: <section>: missing external tool(s): ...`
 and continues instead of failing the suite. It exercises drawn-schematic
