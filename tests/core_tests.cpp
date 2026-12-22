@@ -5146,6 +5146,86 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
     }
 
     {
+        // Undo/redo around a 4-pin 2+2 cut that creates a new net.
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[2], fixture.pins[3], 0.25, true};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        openvlsi::ProjectSession session(std::move(fixture.project));
+        const auto historyBefore = session.history().size();
+        openvlsi::SchematicNetSplitResult result;
+        session.execute("cut schematic connection", [&](openvlsi::Project &project) {
+            result = openvlsi::splitSchematicNet(project, fixture.cellId, netId, fixture.pins[1], fixture.pins[2],
+                                                 branches);
+        });
+        CHECK(result.changed);
+        CHECK(!result.originalRemoved);
+        CHECK(result.labelAnchorCleared);
+        CHECK(result.newNetId != 0);
+        CHECK(result.newNetId != netId);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
+        CHECK(result.disconnectedPins.empty());
+        CHECK((result.originalBranches ==
+               std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])}));
+        CHECK((result.newBranches ==
+               std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[2], fixture.pins[3])}));
+        CHECK(session.history().size() == historyBefore + 1);
+        const auto newNetId = result.newNetId;
+        const auto newNetName = session.project().schematicCells.at(fixture.cellId).nets.at(newNetId).name;
+        CHECK(newNetName == "N" + std::to_string(newNetId));
+        {
+            const auto &cell = session.project().schematicCells.at(fixture.cellId);
+            CHECK(cell.nets.size() == 2);
+            CHECK(cell.nets.at(netId).name == "SIG");
+            CHECK(cell.nets.at(netId).pins == result.originalPins);
+            CHECK(!cell.nets.at(netId).labelAnchor.has_value());
+            CHECK(cell.nets.at(newNetId).pins == result.newPins);
+            for (const auto &[id, entry] : cell.nets) {
+                CHECK(entry.pins.size() == 2);
+                for (const auto pin : entry.pins)
+                    CHECK((netIdsOfPin(session.project(), fixture.cellId, pin) == std::vector<ObjectId>{id}));
+            }
+        }
+        CHECK(session.project().validate().empty());
+        REQUIRE(session.undo());
+        {
+            const auto &cell = session.project().schematicCells.at(fixture.cellId);
+            CHECK(cell.nets.size() == 1);
+            CHECK(cell.nets.contains(netId));
+            CHECK(!cell.nets.contains(newNetId));
+            const auto &restored = cell.nets.at(netId);
+            CHECK(restored.name == "SIG");
+            CHECK(restored.pins == fixture.pins);
+            REQUIRE(restored.labelAnchor.has_value());
+            CHECK(restored.labelAnchor->fromPin == fixture.pins[2]);
+            CHECK(restored.labelAnchor->toPin == fixture.pins[3]);
+            for (const auto pin : fixture.pins)
+                CHECK((netIdsOfPin(session.project(), fixture.cellId, pin) == std::vector<ObjectId>{netId}));
+        }
+        CHECK(session.project().validate().empty());
+        REQUIRE(session.redo());
+        {
+            const auto &cell = session.project().schematicCells.at(fixture.cellId);
+            CHECK(cell.nets.size() == 2);
+            CHECK(cell.nets.at(netId).pins == result.originalPins);
+            CHECK(!cell.nets.at(netId).labelAnchor.has_value());
+            CHECK(cell.nets.contains(newNetId));
+            CHECK(cell.nets.at(newNetId).pins == result.newPins);
+            CHECK(cell.nets.at(newNetId).name == newNetName);
+            for (const auto &[id, entry] : cell.nets) {
+                CHECK(entry.pins.size() == 2);
+                for (const auto pin : entry.pins)
+                    CHECK((netIdsOfPin(session.project(), fixture.cellId, pin) == std::vector<ObjectId>{id}));
+            }
+        }
+        CHECK(session.project().validate().empty());
+    }
+
+    {
         auto fixture = makeFixture(3);
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
         const std::vector<openvlsi::SchematicNetBranch> branches{

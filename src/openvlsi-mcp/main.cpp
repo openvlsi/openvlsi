@@ -6223,7 +6223,7 @@ class OpenVLSIMcpServer {
             R"("required":["cell","x","y"]}},)"
             R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
             R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"
-            R"("required":["pin","side"]}},)"
+            R"("required":["pin","side"]}},"clear_pins":{"type":"boolean"},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"

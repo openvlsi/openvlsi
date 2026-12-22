@@ -289,7 +289,14 @@ class SchematicCanvasImpl : public SchematicCanvas {
             symbolSelected_(0);
     }
 
-    void selectInstance(openvlsi::ObjectId instanceId) override { selectSymbol(itemById(instanceId), false); }
+    void selectInstance(openvlsi::ObjectId instanceId) override {
+        auto *symbol = itemById(instanceId);
+        if (!symbol) {
+            clearSelectedWire();
+            return;
+        }
+        selectSymbol(symbol, false);
+    }
 
     void focusOnInstance(openvlsi::ObjectId instanceId) override {
         auto *item = itemById(instanceId);
@@ -679,10 +686,11 @@ class SchematicCanvasImpl : public SchematicCanvas {
             if (event->button() == Qt::LeftButton) {
                 const bool cancelled = QLineF(QPointF(event->pos()), QPointF(wirePressPosition_)).length() > 4.0;
                 pendingWireCut_ = false;
-                if (!cancelled) {
-                    cutSelectedWire();
-                    suppressDoubleClickCut_ = true;
-                }
+                // Only suppress the follow-up double-click when this release
+                // actually cut; a failed cut keeps selection and feedback so
+                // the next double-click can retry.
+                if (!cancelled)
+                    suppressDoubleClickCut_ = cutSelectedWire();
                 event->accept();
                 return;
             }
@@ -1020,10 +1028,10 @@ class SchematicCanvasImpl : public SchematicCanvas {
         refreshWireStyles();
     }
 
-    void cutSelectedWire() {
+    bool cutSelectedWire() {
         if (!hasSelectedWire()) {
             pendingWireCut_ = false;
-            return;
+            return false;
         }
         const auto target = selectedWire();
         pendingWireCut_ = false;
@@ -1032,6 +1040,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
             clearSelectedWire();
         else
             refreshWireStyles();
+        return applied;
     }
 
     // Graphics items are rebuilt whenever the scene is refreshed, so every

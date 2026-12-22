@@ -419,12 +419,13 @@ automatically; `implementation_map` remains available for an explicit export.
 metrics, including OpenROAD timing and power keys. `implementation_update`
 edits a run and invalidates the selected `from` stage and every later stage.
 Both tools accept `pins` as `[{"pin": "clk", "side": "left"}, ...]` with sides
-`left`, `right`, `top`, or `bottom`; `implementation_update` also accepts
-`clear_pins: true` to remove all configured pin placements. When `pins` and
-`clear_pins: true` are both supplied, existing placements are cleared before
-the supplied pins are applied. Pin placements are floorplan inputs, so when
-changing them with `implementation_update` pass `from: "floorplan"` or an
-earlier stage so the floorplan checkpoint is rerun.
+`left`, `right`, `top`, or `bottom`, and `clear_pins: true` to remove all
+configured pin placements (on `implementation_create` the new run has no
+placements to clear yet). When `pins` and `clear_pins: true` are both
+supplied, existing placements are cleared before the supplied pins are
+applied. Pin placements are floorplan inputs, so when changing them with
+`implementation_update` pass `from: "floorplan"` or an earlier stage so the
+floorplan checkpoint is rerun.
 The `final` stage attempts a KLayout merge of the routed DEF with the platform
 standard-cell GDS decks and records `final/6_final.gds`; the package
 `layer_map` keeps DEF geometry on the PDK's real GDS layers. Missing KLayout or
