@@ -624,6 +624,16 @@ struct Engine::Impl {
 
         // Attach configured side constraints and ordered groups to the ODB
         // block before running IO placement.
+        if (!job.options.pins.empty()) {
+            if (block->getBTerms().empty()) {
+                result.error = "Pin placement is configured but the design has no top-level pins";
+                return result;
+            }
+            if (horizontal.empty() || vertical.empty()) {
+                result.error = "Pin placement is configured but IO horizontal or vertical layers are missing";
+                return result;
+            }
+        }
         std::map<std::string, std::vector<odb::dbBTerm*>> pinsBySide;
         for (const auto &placement : job.options.pins) {
             if (!pinPlacementEdge(placement.side)) {
@@ -633,7 +643,8 @@ struct Engine::Impl {
             }
             auto *bterm = block->findBTerm(placement.pin.c_str());
             if (bterm == nullptr) {
-                result.error = "Unknown top-level pin '" + placement.pin + "'";
+                result.error = "Configured pin '" + placement.pin + "' is not a top-level pin of '" + job.top +
+                               "'";
                 return result;
             }
             pinsBySide[placement.side].push_back(bterm);

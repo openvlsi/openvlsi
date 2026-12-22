@@ -623,7 +623,7 @@ exit 0
     config.stack = "base";
     config.sourceCells = {sourceId};
     config.threads = 2;
-    config.pins = {{"clk", "left"}};
+    config.pins = {{"done", "top"}, {"clk", "left"}, {"rst", "bottom"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
     std::vector<openvlsi::Diagnostic> diagnostics;
@@ -669,7 +669,8 @@ exit 0
         return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     };
     const auto floorplanArgs = readText(root / run.directory / "args-floorplan.txt");
-    CHECK(floorplanArgs.find("--pin-placement\nleft\nclk\n") != std::string::npos);
+    CHECK(floorplanArgs.find("--pin-placement\ntop\ndone\n--pin-placement\nleft\nclk\n"
+                             "--pin-placement\nbottom\nrst\n") != std::string::npos);
     const auto placementArgs = readText(root / run.directory / "args-placement.txt");
     CHECK(placementArgs.find("--pin-placement") == std::string::npos);
 
