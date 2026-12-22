@@ -12076,6 +12076,10 @@ class DocumentWindow : public QMainWindow {
             restored.proceduralLayouts = entries[position].project.proceduralLayouts;
         }
         project_->replaceProject(std::move(restored));
+        // replaceProject clears the global history and resets its position to 0; re-base the sync
+        // counter so syncSectionHistories does not mistake it for a history rewind and wipe both
+        // section histories.
+        syncedGlobalHistoryPosition_ = project_->historyPosition();
         schematicRouteCache_.clear();
         if (schematic)
             schematicHistoryPosition_ = position;
