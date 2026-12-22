@@ -158,6 +158,126 @@ TEST_CASE("implementation runs serialize and persist with the project") {
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("implementation pin placements validate serialize and hash") {
+    openvlsi::Project project;
+    project.identity = "implementation-pins";
+    project.name = "implementation-pins";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-pins";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    const auto plainId = openvlsi::createImplementationRun(project, config);
+    const auto plainText = openvlsi::serializeImplementationRun(project.implementationRuns.at(plainId));
+    CHECK(plainText.find("\"pins\"") == std::string::npos);
+
+    config.name = "counter-pinned";
+    config.pins = {{"clk", "left"}, {"bus[1]", "left"}, {"done", "top"}};
+    const auto pinnedId = openvlsi::createImplementationRun(project, config);
+    const auto &pinned = project.implementationRuns.at(pinnedId);
+    const auto serialized = openvlsi::serializeImplementationRun(pinned);
+    CHECK(serialized.find("\"pins\"") != std::string::npos);
+    const auto parsed = openvlsi::deserializeImplementationRun(serialized);
+    REQUIRE(parsed.config.pins.size() == 3);
+    CHECK(parsed.config.pins[0].pin == "clk");
+    CHECK(parsed.config.pins[0].side == "left");
+    CHECK(parsed.config.pins[1].pin == "bus[1]");
+    CHECK(parsed.config.pins[1].side == "left");
+    CHECK(parsed.config.pins[2].pin == "done");
+    CHECK(parsed.config.pins[2].side == "top");
+
+    auto moved = config;
+    moved.pins[2].side = "bottom";
+    CHECK(openvlsi::implementationConfigHash(moved) != openvlsi::implementationConfigHash(config));
+
+    const auto hasPinError = [&](const openvlsi::ImplementationConfig &candidate) {
+        const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
+        return std::any_of(diagnostics.begin(), diagnostics.end(),
+                           [](const openvlsi::Diagnostic &diagnostic) {
+                               return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                                      diagnostic.code == "implementation.pin";
+                           });
+    };
+    auto invalid = config;
+    invalid.name = "invalid-empty-pin";
+    invalid.pins = {{"", "left"}};
+    CHECK(hasPinError(invalid));
+    invalid.name = "invalid-side";
+    invalid.pins = {{"clk", "middle"}};
+    CHECK(hasPinError(invalid));
+    invalid.name = "invalid-duplicate";
+    invalid.pins = {{"clk", "left"}, {"clk", "top"}};
+    CHECK(hasPinError(invalid));
+
+    const auto roundTrip = openvlsi::Project::deserialize(project.serialize());
+    REQUIRE(roundTrip.implementationRuns.at(pinnedId).config.pins.size() == 3);
+    CHECK(roundTrip.implementationRuns.at(pinnedId).config.pins[1].pin == "bus[1]");
+}
+
+TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses") {
+    const auto root = std::filesystem::temp_directory_path() / "openvlsi-top-level-pins-test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    openvlsi::Project project;
+    project.identity = "top-level-pins";
+    project.name = "top-level-pins";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-pins";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    const auto runId = openvlsi::createImplementationRun(project, config);
+    auto &run = project.implementationRuns.at(runId);
+
+    const auto fromProject = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(fromProject.size() == 4);
+    CHECK(fromProject[0] == "clk");
+    CHECK(fromProject[1] == "bus[0]");
+    CHECK(fromProject[2] == "bus[1]");
+    CHECK(fromProject[3] == "done");
+
+    const auto runDirectory = root / run.directory;
+    std::filesystem::create_directories(runDirectory / "rtl");
+    std::ofstream(runDirectory / "rtl" / "top.sv")
+        << "module counter(input [2:0] a, output b); endmodule\n";
+    const auto fromRtl = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(fromRtl.size() == 4);
+    CHECK(fromRtl[0] == "a[0]");
+    CHECK(fromRtl[1] == "a[1]");
+    CHECK(fromRtl[2] == "a[2]");
+    CHECK(fromRtl[3] == "b");
+
+    std::filesystem::create_directories(runDirectory / "synth");
+    std::ofstream(runDirectory / "synth" / "2_tech_map.v")
+        << "module counter(input clk, output q); endmodule\n";
+    const auto fromMapped = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(fromMapped.size() == 2);
+    CHECK(fromMapped[0] == "clk");
+    CHECK(fromMapped[1] == "q");
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("implementation preparation generates backend scripts") {
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-implementation-prepare-test";
     std::filesystem::remove_all(root);
@@ -221,6 +341,7 @@ TEST_CASE("implementation preparation generates backend scripts") {
     config.ctsRootBuffer = "BUF_X4";
     config.ctsBuffers = {"BUF_X1", "BUF_X2"};
     config.utilization = 0.45;
+    config.pins = {{"clk", "bottom"}, {"a", "left"}, {"b", "left"}, {"c", "top"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
 
@@ -242,6 +363,20 @@ TEST_CASE("implementation preparation generates backend scripts") {
     CHECK(floorplanText.find("-utilization 45") != std::string::npos);
     CHECK(floorplanText.find("place_pins") != std::string::npos);
     CHECK(floorplanText.find("source") != std::string::npos);
+    const auto leftRegion = floorplanText.find("set_io_pin_constraint -region left:* -pin_names [list \"a\" \"b\"]");
+    const auto leftGroup = floorplanText.find("set_io_pin_constraint -group -order -pin_names [list \"a\" \"b\"]");
+    const auto topRegion = floorplanText.find("set_io_pin_constraint -region top:* -pin_names [list \"c\"]");
+    const auto bottomRegion = floorplanText.find("set_io_pin_constraint -region bottom:* -pin_names [list \"clk\"]");
+    const auto placePins = floorplanText.find("place_pins");
+    CHECK(leftRegion != std::string::npos);
+    CHECK(leftGroup != std::string::npos);
+    CHECK(topRegion != std::string::npos);
+    CHECK(bottomRegion != std::string::npos);
+    CHECK(leftRegion < leftGroup);
+    CHECK(leftGroup < topRegion);
+    CHECK(topRegion < bottomRegion);
+    CHECK(bottomRegion < placePins);
+    CHECK(floorplanText.find("-region right:*") == std::string::npos);
     std::ifstream route(preparation.runDirectory / "scripts" / "04-route.tcl");
     const std::string routeText((std::istreambuf_iterator<char>(route)), {});
     CHECK(routeText.find("global_route") != std::string::npos);
@@ -419,6 +554,7 @@ if [ "$1" = "--version" ] || [ "$1" = "-version" ]; then
   exit 0
 fi
 stage="$1"
+printf '%s\n' "$@" > "args-$stage.txt"
 metrics=""
 log=""
 while [ $# -gt 0 ]; do
@@ -487,6 +623,7 @@ exit 0
     config.stack = "base";
     config.sourceCells = {sourceId};
     config.threads = 2;
+    config.pins = {{"clk", "left"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
     std::vector<openvlsi::Diagnostic> diagnostics;
@@ -527,6 +664,14 @@ exit 0
     CHECK(!std::filesystem::is_regular_file(root / run.directory / "reports" / "synthesis-overview.dot"));
     CHECK(openvlsi::readImplementationLog(run, root, openvlsi::ImplementationStage::final)
               .find("fake openvlsi-openroad") != std::string::npos);
+    const auto readText = [](const std::filesystem::path &path) {
+        std::ifstream input(path);
+        return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    };
+    const auto floorplanArgs = readText(root / run.directory / "args-floorplan.txt");
+    CHECK(floorplanArgs.find("--pin-placement\nleft\nclk\n") != std::string::npos);
+    const auto placementArgs = readText(root / run.directory / "args-placement.txt");
+    CHECK(placementArgs.find("--pin-placement") == std::string::npos);
 
     // Rerunning one stage invalidates only that stage and later ones.
     openvlsi::ImplementationExecutionOptions placementOnly;

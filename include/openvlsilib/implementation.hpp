@@ -140,6 +140,12 @@ std::string implementationTechnologyMapScriptRelativePath();
 std::string implementationTechnologyMapLogRelativePath();
 std::string implementationMappedNetlistRelativePath();
 
+// Returns the top-level pin names of an implementation run. Reads the mapped
+// netlist when present and otherwise falls back to the prepared RTL sources.
+// Multi-bit ports are flattened to name[0], name[1], ... in declaration order.
+std::vector<std::string> implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                     const std::filesystem::path &projectRoot);
+
 struct ImplementationProgress {
     ImplementationStage stage = ImplementationStage::created;
     ImplementationStageStatus status = ImplementationStageStatus::pending;

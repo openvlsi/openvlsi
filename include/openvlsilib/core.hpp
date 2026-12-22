@@ -420,6 +420,14 @@ struct ImplementationMacroPlacement {
     std::string orientation = "r0";
 };
 
+// Assigns a top-level signal pin to one edge of the floorplan. Side is one of
+// left, right, top, or bottom. Entries are applied in config order within each
+// side.
+struct ImplementationPinPlacement {
+    std::string pin;
+    std::string side;
+};
+
 // User-facing configuration for one RTL-to-GDS run. The same structure feeds
 // the direct OpenROAD backend and, later, alternative backends such as
 // LibreLane. It must stay free of backend-specific file formats.
@@ -443,6 +451,7 @@ struct ImplementationConfig {
     std::vector<std::string> ioHorizontalLayers;
     std::vector<std::string> ioVerticalLayers;
     std::vector<ImplementationMacroPlacement> macros;
+    std::vector<ImplementationPinPlacement> pins;
 
     // Placement/CTS/routing policy.
     double placementDensity = 0.0;

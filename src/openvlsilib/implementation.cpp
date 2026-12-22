@@ -1,5 +1,6 @@
 #include "openvlsilib/implementation.hpp"
 
+#include "openvlsilib/hdl.hpp"
 #include "openvlsilib/platform.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <system_error>
@@ -123,6 +125,9 @@ json configJson(const ImplementationConfig &config) {
     json macros = json::array();
     for (const auto &macro : config.macros)
         macros.push_back({{"cell", macro.cell}, {"x", macro.x}, {"y", macro.y}, {"orientation", macro.orientation}});
+    json pins = json::array();
+    for (const auto &pin : config.pins)
+        pins.push_back({{"pin", pin.pin}, {"side", pin.side}});
 
     json result = {
         {"name", config.name},
@@ -158,6 +163,8 @@ json configJson(const ImplementationConfig &config) {
         result["die_area"] = rectJson(*config.dieArea);
     if (config.coreArea)
         result["core_area"] = rectJson(*config.coreArea);
+    if (!pins.empty())
+        result["pins"] = std::move(pins);
     return result;
 }
 
@@ -207,6 +214,17 @@ ImplementationConfig configFromJson(const json &value) {
                 continue;
             config.macros.push_back({macro.value("cell", std::string{}), macro.value("x", Coordinate{0}),
                                      macro.value("y", Coordinate{0}), macro.value("orientation", std::string{"r0"})});
+        }
+    }
+    if (value.contains("pins") && value.at("pins").is_array()) {
+        for (const auto &pin : value.at("pins")) {
+            if (!pin.is_object())
+                continue;
+            const auto pinName =
+                pin.contains("pin") && pin.at("pin").is_string() ? pin.at("pin").get<std::string>() : std::string{};
+            const auto side =
+                pin.contains("side") && pin.at("side").is_string() ? pin.at("side").get<std::string>() : std::string{};
+            config.pins.push_back({pinName, side});
         }
     }
     config.placementDensity = value.value("placement_density", 0.0);
@@ -318,6 +336,10 @@ std::string lowercase(std::string value) {
     for (auto &character : value)
         character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
     return value;
+}
+
+bool validImplementationPinSide(const std::string &side) {
+    return side == "left" || side == "right" || side == "top" || side == "bottom";
 }
 
 std::filesystem::path implementationOrfsRoot() {
@@ -683,6 +705,71 @@ json implementationToolchainJson(const ImplementationToolchain &toolchain) {
 
 std::string implementationConfigHash(const ImplementationConfig &config) { return hashText(configJson(config).dump()); }
 
+std::vector<std::string> implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                     const std::filesystem::path &projectRoot) {
+    const auto runDirectory = run.directory.empty() ? projectRoot / "build" / "impl" / implementationRunStem(run)
+                                                    : projectRoot / run.directory;
+    const auto readFile = [](const std::filesystem::path &path) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input)
+            return std::string{};
+        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    };
+
+    std::string source;
+    std::error_code status;
+    const auto mappedNetlist = runDirectory / implementationMappedNetlistRelativePath();
+    if (std::filesystem::is_regular_file(mappedNetlist, status) && !status)
+        source = readFile(mappedNetlist);
+
+    if (source.empty()) {
+        const auto rtlDirectory = runDirectory / "rtl";
+        std::vector<std::filesystem::path> files;
+        if (std::filesystem::is_directory(rtlDirectory, status) && !status) {
+            for (std::filesystem::directory_iterator iterator(rtlDirectory, status), end;
+                 !status && iterator != end; iterator.increment(status)) {
+                if (iterator->is_regular_file())
+                    files.push_back(iterator->path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const auto &file : files) {
+            if (!source.empty())
+                source.push_back('\n');
+            source += readFile(file);
+        }
+    }
+
+    // If the run has not been prepared yet, read the selected project source
+    // cells directly so pin placement can still offer top-level pin names.
+    if (source.empty()) {
+        for (const auto sourceCellId : run.config.sourceCells) {
+            const auto cell = project.schematicCells.find(sourceCellId);
+            if (cell == project.schematicCells.end() || !cell->second.systemVerilogSchematic)
+                continue;
+            if (!source.empty())
+                source.push_back('\n');
+            source += cell->second.systemVerilogText;
+        }
+    }
+
+    std::vector<std::string> result;
+    if (source.empty())
+        return result;
+    const auto parsed = parseSystemVerilogModule(source, run.config.top);
+    if (!parsed.ok)
+        return result;
+    for (const auto &port : parsed.module.ports) {
+        if (port.width > 1 && port.widthKnown && !port.real) {
+            for (int bit = 0; bit < port.width; ++bit)
+                result.push_back(port.name + "[" + std::to_string(bit) + "]");
+        } else {
+            result.push_back(port.name);
+        }
+    }
+    return result;
+}
+
 ImplementationPlatform resolveImplementationPlatform(const PackageSpec &package, const std::string &stack,
                                                      std::vector<Diagnostic> &diagnostics) {
     ImplementationPlatform platform;
@@ -976,6 +1063,20 @@ std::vector<Diagnostic> validateImplementationConfig(const Project &project, con
             addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
                           "Macro placement requires a cell name");
     }
+    std::set<std::string> assignedPins;
+    for (const auto &pin : config.pins) {
+        if (pin.pin.empty()) {
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
+                          "Pin placement requires a pin name");
+        } else if (!assignedPins.insert(pin.pin).second) {
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
+                          "Duplicate pin placement for pin '" + pin.pin + "'");
+        }
+        if (!validImplementationPinSide(pin.side))
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
+                          "Invalid pin placement side '" + pin.side +
+                              "'; expected left, right, top, or bottom");
+    }
     return result;
 }
 
@@ -1253,6 +1354,16 @@ ImplementationPreparation prepareImplementationRun(Project &project, Implementat
     floorplan << sdcLine;
     floorplan << "initialize_floorplan" << floorplanArgs << "\n";
     floorplan << "make_tracks\n";
+    for (const auto *side : {"left", "right", "top", "bottom"}) {
+        std::vector<std::string> pins;
+        for (const auto &pin : run.config.pins)
+            if (pin.side == side)
+                pins.push_back(pin.pin);
+        if (pins.empty())
+            continue;
+        floorplan << "set_io_pin_constraint -region " << side << ":* -pin_names " << tclList(pins) << "\n";
+        floorplan << "set_io_pin_constraint -group -order -pin_names " << tclList(pins) << "\n";
+    }
     const auto horizontal =
         !run.config.ioHorizontalLayers.empty() ? run.config.ioHorizontalLayers : platform.ioHorizontalLayers;
     const auto vertical =

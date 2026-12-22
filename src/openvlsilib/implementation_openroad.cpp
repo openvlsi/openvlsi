@@ -968,6 +968,11 @@ ImplementationExecutionResult executeImplementationRun(Project &project, Impleme
                     add("--tapcell-script", platform.tapcellScript.generic_string());
                 if (!platform.pdnScript.empty())
                     add("--pdn-script", platform.pdnScript.generic_string());
+                for (const auto &pin : run.config.pins) {
+                    args.push_back("--pin-placement");
+                    args.push_back(pin.side);
+                    args.push_back(pin.pin);
+                }
             } else if (stage == ImplementationStage::placement) {
                 inputDb = runDirectory / "db" / "2_floorplan.odb";
                 inputSdc = runDirectory / "final" / "2_floorplan.sdc";

@@ -43,6 +43,10 @@ std::string jsonEscape(const std::string &text) {
     return result;
 }
 
+bool validPinSide(const std::string &side) {
+    return side == "left" || side == "right" || side == "top" || side == "bottom";
+}
+
 std::filesystem::path resolve(const std::filesystem::path &run_dir, const std::string &value) {
     if (value.empty())
         return {};
@@ -487,7 +491,15 @@ int main(int argc, char **argv) {
             job.options.io_horizontal_layers = splitLayers(value());
         else if (option == "--io-vertical")
             job.options.io_vertical_layers = splitLayers(value());
-        else if (option == "--placement-density")
+        else if (option == "--pin-placement") {
+            const auto side = value();
+            const auto pin = value();
+            if (!validPinSide(side)) {
+                std::cerr << "Invalid pin side: " << side << "\n";
+                return 2;
+            }
+            job.options.pins.push_back({pin, side});
+        } else if (option == "--placement-density")
             job.options.placement_density = std::stod(value());
         else if (option == "--timing-driven")
             job.options.timing_driven = true;

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 
 #include "ant/AntennaChecker.hh"
@@ -65,6 +66,18 @@ bool writeText(const std::filesystem::path &path, const std::string &text, std::
     }
     output << text;
     return true;
+}
+
+std::optional<odb::Direction2D> pinPlacementEdge(const std::string &side) {
+    if (side == "left")
+        return odb::west;
+    if (side == "right")
+        return odb::east;
+    if (side == "top")
+        return odb::north;
+    if (side == "bottom")
+        return odb::south;
+    return std::nullopt;
 }
 
 std::string jsonNumber(double value) {
@@ -608,6 +621,39 @@ struct Engine::Impl {
         auto *io = openroad->getIOPlacer();
         const auto horizontal = job.options.io_horizontal_layers;
         const auto vertical = job.options.io_vertical_layers;
+
+        // Attach configured side constraints and ordered groups to the ODB
+        // block before running IO placement.
+        std::map<std::string, std::vector<odb::dbBTerm*>> pinsBySide;
+        for (const auto &placement : job.options.pins) {
+            if (!pinPlacementEdge(placement.side)) {
+                result.error = "Invalid pin placement side '" + placement.side + "' for pin '" + placement.pin +
+                               "'";
+                return result;
+            }
+            auto *bterm = block->findBTerm(placement.pin.c_str());
+            if (bterm == nullptr) {
+                result.error = "Unknown top-level pin '" + placement.pin + "'";
+                return result;
+            }
+            pinsBySide[placement.side].push_back(bterm);
+        }
+        if (!pinsBySide.empty()) {
+            const auto die = block->getDieArea();
+            for (const auto side : {std::string_view("left"), std::string_view("right"),
+                                    std::string_view("top"), std::string_view("bottom")}) {
+                const auto found = pinsBySide.find(std::string(side));
+                if (found == pinsBySide.end() || found->second.empty())
+                    continue;
+                const auto edge = pinPlacementEdge(std::string(side));
+                const bool vertical_edge = side == "left" || side == "right";
+                const int maximum = vertical_edge ? die.yMax() : die.xMax();
+                const auto region = block->findConstraintRegion(*edge, 0, maximum);
+                block->addBTermsToConstraint(found->second, region);
+                block->addBTermGroup(found->second, true);
+            }
+        }
+
         if (!block->getBTerms().empty() && !horizontal.empty() && !vertical.empty()) {
             io->clear();
             for (const auto &name : horizontal) {
