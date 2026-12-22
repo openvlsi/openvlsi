@@ -35,12 +35,18 @@ Common prerequisites:
 - [xmake](https://xmake.io/) 3.1+ (build system, see `xmake.lua`)
 - `pkg-config` (or `pkgconf`)
 - Qt 6 (Widgets, Gui, Core, Svg, SvgWidgets) for the `openvlsi` target
-- `libngspice`, `toml++`, `spdlog`, `nlohmann_json`, `simdjson`, OpenSSL, zlib,
-  `libcurl`
+- `libngspice`, `tomlplusplus`, `spdlog`, `nlohmann_json`, `simdjson`, OpenSSL,
+  zlib, `libcurl`
 - `clang-format` for `xmake format`
 - The bundled `agentsdk-cpp` submodule. Clone with `--recursive`, or run
   `git submodule update --init --recursive` after cloning. The SDK is linked
   statically into the OpenVLSI executables.
+
+Set `OPENVLSI_OPENSSL_PREFIX` or `OPENVLSI_NGSPICE_PREFIX` to an installation
+prefix whose `include`/`lib` should be used when pkg-config metadata is
+unavailable, and `AGENTSDK_CPP_DIR` to point at an `agentsdk-cpp` checkout
+outside the submodule location. `scripts/preflight.sh` honors the same
+settings.
 
 `clipper2` is installed by xmake from source, so a broken distribution-provided
 Clipper2 archive cannot break the link.
@@ -147,6 +153,7 @@ the toggles on every invocation, so pass them to the build command as well:
   needed):
 
   ```sh
+  OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
   OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
   ```
 
@@ -154,12 +161,16 @@ the toggles on every invocation, so pass them to the build command as well:
   Linux):
 
   ```sh
+  OPENVLSI_ENABLE_OPENROAD=1 xmake f -m debug -y
   OPENVLSI_ENABLE_OPENROAD=1 xmake build -y openvlsi-openroad
   ```
 
-Full-feature release build (Linux, with Qt 6 and the OpenROAD helper):
+Full-feature release build (Linux, with Qt 6 and the OpenROAD helper). The
+headless quick start above exports the toggles for the rest of the shell, so
+clear them first (or use a fresh shell):
 
 ```sh
+unset OPENVLSI_ENABLE_OPENROAD OPENVLSI_BUILD_GUI OPENVLSI_BUILD_PYTHON
 xmake f -m release -y
 xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```

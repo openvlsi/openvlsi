@@ -28,6 +28,7 @@
 #                              when Python headers and nanobind are present).
 #   OPENVLSI_PYTHON_VERSION, OPENVLSI_PYTHON_INCLUDE, OPENVLSI_PYTHON_LIBDIR,
 #   OPENVLSI_PYTHON_LIB, NANOBIND_ROOT, OPENVLSI_QT_PREFIX, OPENVLSI_PKG_CONFIG_DIR,
+#   OPENVLSI_OPENSSL_PREFIX, OPENVLSI_NGSPICE_PREFIX, AGENTSDK_CPP_DIR,
 #   PKG_CONFIG_PATH, PKG_CONFIG, CXX
 set -u
 
@@ -164,6 +165,26 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# agentsdk-cpp location (mirrors xmake.lua): AGENTSDK_CPP_DIR, the bundled
+# submodule, then a ../agentsdk-cpp sibling checkout. simdjson and libcurl are
+# only required when agentsdk-cpp is present.
+# ---------------------------------------------------------------------------
+agentsdk_dir="${AGENTSDK_CPP_DIR:-}"
+if [[ -z "$agentsdk_dir" || ! -d "$agentsdk_dir" ]]; then
+    if [[ -d "$root/third_party/agentsdk-cpp" ]]; then
+        agentsdk_dir="$root/third_party/agentsdk-cpp"
+    elif [[ -d "$root/../agentsdk-cpp" ]]; then
+        agentsdk_dir="$(cd "$root/../agentsdk-cpp" && pwd)"
+    else
+        agentsdk_dir=""
+    fi
+fi
+has_agentsdk=0
+if [[ -n "$agentsdk_dir" && -d "$agentsdk_dir/src/agentsdk" ]]; then
+    has_agentsdk=1
+fi
+
+# ---------------------------------------------------------------------------
 # pkg-config modules (build-time libraries)
 # ---------------------------------------------------------------------------
 pkg_config_bin="${PKG_CONFIG:-pkg-config}"
@@ -178,23 +199,78 @@ pkg_module_exists() {
 if ! command -v "$pkg_config_bin" >/dev/null 2>&1; then
     report_missing "pkg-config not found (set PKG_CONFIG or install pkg-config; Linux: sudo apt-get install -y pkg-config)"
 else
-    # Mirrors the pkg-config lookups in xmake.lua (ngspice accepts libngspice).
-    pkg_modules=(toml++ spdlog nlohmann_json simdjson openssl zlib libcurl)
-    for module in "${pkg_modules[@]}"; do
-        if pkg_module_exists "$module"; then
-            module_version="$("$pkg_config_bin" --modversion "$module" 2>/dev/null || true)"
-            report_ok "pkg-config module: ${module}${module_version:+ (${module_version})}"
-        else
-            report_missing "pkg-config module: ${module} — install: $(pkg_config_install_hint "$module")"
-        fi
-    done
+    # Accepts a primary pkg-config module name and aliases in xmake.lua lookup
+    # order; reports and install hints always use the primary name.
+    pkg_check_module() {
+        local primary="$1" module module_version
+        shift
+        for module in "$primary" "$@"; do
+            if pkg_module_exists "$module"; then
+                module_version="$("$pkg_config_bin" --modversion "$module" 2>/dev/null || true)"
+                report_ok "pkg-config module: ${module}${module_version:+ (${module_version})}"
+                return 0
+            fi
+        done
+        report_missing "pkg-config module: ${primary} — install: $(pkg_config_install_hint "$primary")"
+        return 1
+    }
+
+    # xmake.lua looks up tomlplusplus first (Debian/Ubuntu ship
+    # tomlplusplus.pc) and falls back to the toml++ package name.
+    pkg_check_module tomlplusplus 'toml++'
+    pkg_check_module spdlog
+    pkg_check_module nlohmann_json
+
+    # simdjson and libcurl are only resolved when agentsdk-cpp is present.
+    if [[ "$has_agentsdk" == "1" ]]; then
+        pkg_check_module simdjson
+        pkg_check_module libcurl
+    else
+        report_info "pkg-config modules simdjson and libcurl not required (agentsdk-cpp not present)"
+    fi
+
+    # OpenSSL: pkg-config module, or the OPENVLSI_OPENSSL_PREFIX fallback.
+    if pkg_module_exists openssl; then
+        module_version="$("$pkg_config_bin" --modversion openssl 2>/dev/null || true)"
+        report_ok "pkg-config module: openssl${module_version:+ (${module_version})}"
+    elif [[ -n "${OPENVLSI_OPENSSL_PREFIX:-}" && -d "${OPENVLSI_OPENSSL_PREFIX}" ]]; then
+        report_ok "OpenSSL from OPENVLSI_OPENSSL_PREFIX=${OPENVLSI_OPENSSL_PREFIX} (no pkg-config openssl)"
+    else
+        report_missing "pkg-config module: openssl (or OPENVLSI_OPENSSL_PREFIX) — install: $(pkg_config_install_hint openssl)"
+    fi
+
+    pkg_check_module zlib
+
+    # ngspice: pkg-config ngspice or libngspice, or an include/ngspice/sharedspice.h
+    # prefix from OPENVLSI_NGSPICE_PREFIX (or the platform defaults xmake.lua scans).
     if pkg_module_exists ngspice || pkg_module_exists libngspice; then
         ngspice_module="ngspice"
         pkg_module_exists ngspice || ngspice_module="libngspice"
         module_version="$("$pkg_config_bin" --modversion "$ngspice_module" 2>/dev/null || true)"
         report_ok "pkg-config module: ${ngspice_module}${module_version:+ (${module_version})}"
     else
-        report_missing "pkg-config module: ngspice or libngspice — install: $(pkg_config_install_hint libngspice)"
+        ngspice_found=0
+        ngspice_candidates=()
+        if [[ -n "${OPENVLSI_NGSPICE_PREFIX:-}" ]]; then
+            ngspice_candidates+=("$OPENVLSI_NGSPICE_PREFIX")
+        fi
+        if [[ -n "${MINGW_PREFIX:-}" ]]; then
+            ngspice_candidates+=("$MINGW_PREFIX")
+        fi
+        if [[ -n "${MSYSTEM_PREFIX:-}" ]]; then
+            ngspice_candidates+=("$MSYSTEM_PREFIX")
+        fi
+        ngspice_candidates+=(/opt/homebrew/opt/libngspice /usr/local/opt/libngspice /opt/homebrew /usr/local)
+        for prefix in "${ngspice_candidates[@]}"; do
+            if [[ -f "$prefix/include/ngspice/sharedspice.h" ]]; then
+                report_ok "ngspice headers: $prefix (include/ngspice/sharedspice.h fallback)"
+                ngspice_found=1
+                break
+            fi
+        done
+        if [[ "$ngspice_found" == "0" ]]; then
+            report_missing "pkg-config module: ngspice or libngspice (or OPENVLSI_NGSPICE_PREFIX) — install: $(pkg_config_install_hint libngspice)"
+        fi
     fi
 fi
 
@@ -301,11 +377,10 @@ else
     report_info "OpenROAD helper disabled (OPENVLSI_ENABLE_OPENROAD=${OPENVLSI_ENABLE_OPENROAD:-0})"
 fi
 
-agentsdk_dir="${AGENTSDK_CPP_DIR:-}"
-if [[ -n "$agentsdk_dir" && -d "$agentsdk_dir/src/agentsdk" ]]; then
+if [[ "$has_agentsdk" == "1" ]]; then
     report_ok "agentsdk-cpp: $agentsdk_dir"
-elif [[ -d "$root/third_party/agentsdk-cpp/src/agentsdk" ]]; then
-    report_ok "agentsdk-cpp: $root/third_party/agentsdk-cpp"
+elif [[ -n "$agentsdk_dir" ]]; then
+    report_warn "agentsdk-cpp at $agentsdk_dir is incomplete (missing src/agentsdk); the Agent Client Protocol integration is omitted"
 else
     report_warn "agentsdk-cpp not found: run 'git submodule update --init --recursive' (or set AGENTSDK_CPP_DIR); the Agent Client Protocol integration is omitted without it"
 fi
