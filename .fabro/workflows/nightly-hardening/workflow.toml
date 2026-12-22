@@ -15,4 +15,6 @@ auto_merge = false
 merge_strategy = "squash"
 
 [run.checkpoint]
-exclude_globs = ["build/**", ".cache/**", "**/.cache/**"]
+# Use leading **/ so Fabro's git pathspec excludes match the ignored directory
+# itself; `build/**` makes `git add` fail on git-ignored build/ directories.
+exclude_globs = ["**/build/**", "**/.cache/**"]
