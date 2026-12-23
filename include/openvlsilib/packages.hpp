@@ -219,4 +219,22 @@ bool packageMatchesPdk(const PackageSpec &package, const std::string &pdkId);
 // throws when the request names an undeclared stack.
 std::string resolvePdkStack(const PackagePdk &pdk, const std::string &requested);
 
+// Package configuration shared across GUI, CLI, MCP, and Python (stored in ~/.openvlsi/config.json).
+std::string defaultPackageIndexUrl();
+std::filesystem::path defaultPackageInstallDirectory();
+std::filesystem::path defaultPackageIndexDirectory();
+std::filesystem::path packageConfigFilePath();
+
+// Package roots from config file (defaults to defaultPackageInstallDirectory() when unset).
+std::vector<std::filesystem::path> configuredPackageRoots();
+// Effective roots honoring OPENVLSI_PACKAGE_ROOT / OPENVLSI_PACKAGE_ROOTS env overrides, else configured roots.
+std::vector<std::filesystem::path> effectivePackageRoots();
+void setConfiguredPackageRoots(const std::vector<std::filesystem::path> &roots);
+std::filesystem::path configuredPackageInstallDirectory();
+void setConfiguredPackageInstallDirectory(const std::filesystem::path &dir);
+std::filesystem::path configuredPackageIndexDirectory();
+void setConfiguredPackageIndexDirectory(const std::filesystem::path &dir);
+std::string configuredPackageIndexUrl();
+void setConfiguredPackageIndexUrl(const std::string &url);
+
 } // namespace openvlsi

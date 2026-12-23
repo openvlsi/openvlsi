@@ -43,7 +43,7 @@ ObjectId addSymbol(Project &project, ObjectId cellId, std::string name, std::str
 // or does not reference a drawn schematic cell.
 void setSchematicSymbolArtwork(Project &project, ObjectId cellId, ObjectId symbolId, std::string artwork);
 ObjectId addSchematicInstance(Project &project, ObjectId cellId, ObjectId symbolId, std::string name, Coordinate x,
-                              Coordinate y);
+                              Coordinate y, Orientation orientation = Orientation::r0);
 // Sets or creates an instance parameter. Names are matched case-insensitively.
 void setSchematicParameter(Project &project, ObjectId cellId, ObjectId instanceId, std::string name, std::string value);
 // Sets or creates a parameter on a drawn schematic cell. Cell parameters are
@@ -65,8 +65,26 @@ ObjectId addTextSpiceInstance(Project &project, ObjectId parentCellId, ObjectId 
                               Coordinate x, Coordinate y, ObjectId *symbolId = nullptr);
 // SPICE node name used by the schematic netlister for a net in a drawn cell.
 std::string schematicNetNodeName(const SchematicCell &cell, const Net &net);
+// Creates a net. Pins are deduplicated (must still have >= 2 unique pins). Pins already on another net throw
+// ProjectError("schematic.net.pin_conflict") unless merge=true, in which case nets are merged atomically.
 ObjectId addNet(Project &project, ObjectId cellId, std::string name, std::vector<ObjectId> pins, Coordinate x = 0,
-                Coordinate y = 0);
+                Coordinate y = 0, bool merge = false);
+void removeSchematicNet(Project &project, ObjectId cellId, ObjectId netId);
+// Updates name (when non-empty) and adds/removes pins on one net. Resulting unique pin count must be >= 2.
+void updateSchematicNet(Project &project, ObjectId cellId, ObjectId netId, std::string name = {},
+                        const std::vector<ObjectId> &addPins = {}, const std::vector<ObjectId> &removePins = {});
+// Merges sourceNet into targetNet and removes sourceNet, keeping targetNet's name and label anchor when set.
+void mergeSchematicNets(Project &project, ObjectId cellId, ObjectId sourceNetId, ObjectId targetNetId);
+// Removes instances from a drawn cell, detaching their pins from nets and removing nets left with <2 pins.
+void removeSchematicInstances(Project &project, ObjectId cellId, const std::vector<ObjectId> &instanceIds);
+
+struct SchematicInstanceUpdate {
+    ObjectId instance = 0;
+    std::optional<Coordinate> x;
+    std::optional<Coordinate> y;
+    std::optional<Orientation> orientation;
+};
+void updateSchematicInstances(Project &project, ObjectId cellId, const std::vector<SchematicInstanceUpdate> &updates);
 // One wire branch of a drawn schematic net, identified by the pins it joins.
 // The cached route geometry stays with the UI, while the split operation in
 // openvlsilib works only on this domain-level topology.

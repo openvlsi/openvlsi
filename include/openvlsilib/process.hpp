@@ -33,6 +33,8 @@ struct ProcessOptions {
     std::size_t logTailBytes = 64 * 1024;
     // Zero disables the timeout.
     int timeoutSeconds = 0;
+    // Extra cooperative cancellation predicate polled alongside ProcessCancellation.
+    std::function<bool()> shouldCancel;
 };
 
 struct ProcessResult {
@@ -45,6 +47,9 @@ struct ProcessResult {
     int pid = 0;
     std::string error;
     std::string logTail;
+    // Per-stream captured output (bounded tails where large); logTail remains the combined tail.
+    std::string stdoutText;
+    std::string stderrText;
     std::filesystem::path logPath;
     std::uint64_t durationMilliseconds = 0;
 

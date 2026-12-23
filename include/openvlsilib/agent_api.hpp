@@ -17,6 +17,7 @@ struct ComponentRequest {
     Coordinate x = 0;
     Coordinate y = 0;
     std::vector<Parameter> parameters;
+    Orientation orientation = Orientation::r0;
 };
 
 struct ComponentPlacement {

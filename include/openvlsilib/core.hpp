@@ -17,12 +17,17 @@ using Coordinate = std::int64_t;
 inline constexpr const char *genericPdkId = "generic";
 
 struct Diagnostic {
-    enum class Severity { error, warning };
+    enum class Severity { info, warning, error };
     Severity severity;
     std::string code;
     std::string message;
     std::optional<ObjectId> object;
+    std::string suggestion;
 };
+
+const char *diagnosticSeverityName(Diagnostic::Severity severity);
+// True when any diagnostic has Severity::error. Warnings are never fatal.
+bool hasErrors(const std::vector<Diagnostic> &diagnostics);
 
 class ProjectError : public std::runtime_error {
   public:
@@ -728,6 +733,8 @@ class Project {
   private:
     mutable std::filesystem::path sourceRoot_;
     mutable std::string sourceRevision_;
+    // Content hashes of sidecar files as last loaded or saved, keyed by project-relative path.
+    mutable std::map<std::string, std::string> fileHashes_;
     // Highest id handed out by nextId(). Kept as a high-water mark so that ids
     // allocated in a batch, before the objects exist, stay unique.
     ObjectId lastIssuedId_ = 0;
@@ -768,9 +775,17 @@ class ProjectSession {
     void execute(std::string label, const std::function<void(Project &)> &mutation);
     bool undo();
     bool redo();
+    bool canUndo() const noexcept;
+    bool canRedo() const noexcept;
     void save(const std::filesystem::path &path);
+    // Marks current state as the clean saved baseline without resetting undo/redo stacks.
+    void markCleanBaseline();
+    // Adopts a 3-way merged project and its new on-disk source revision, keeping local undo history intact.
+    void adoptExternalProject(Project mergedProject, const std::string &sourceRevision);
 
   private:
+    void updateDirtyFromBaseline();
+    std::string savedStateJson_;
     Project project_;
     std::vector<Project> undo_;
     std::vector<Project> redo_;
@@ -800,6 +815,32 @@ struct BuildInfo {
 std::string version();
 BuildInfo buildInfo();
 std::string orientationName(Orientation orientation);
+Orientation parseOrientationName(const std::string &value);
+
+// Content/revision fingerprint of project.ovpro plus sidecar files (sch/, lay/, impl/, sim/, scripts/, artwork).
+std::string projectRevision(const std::filesystem::path &root);
+std::string fileContentHash(const std::filesystem::path &path);
+std::string hashTextSha256(const std::string &text);
+
+// Checked, locked write of a project report script file (scripts/*.py). Throws ProjectError("project.changed")
+// when expectedHash is non-empty and differs from the current on-disk content hash (and force is false).
+// Returns the new content hash after writing.
+std::string writeProjectReportSourceChecked(const std::filesystem::path &projectRoot,
+                                            const std::string &relativePath, const std::string &source,
+                                            const std::string &expectedHash = {}, bool force = false);
+
+struct ProjectRepairResult {
+    bool ok = false;
+    std::vector<std::string> quarantinedFiles;
+    std::vector<std::string> adoptedFiles;
+    std::vector<std::string> warnings;
+    std::string backupDirectory;
+    std::string error;
+};
+
+// Non-destructive salvage/repair under an exclusive lock: backs up project.ovpro, rejected sidecars and their
+// artwork into <root>/.openvlsi/recovery/<timestamp>/ before atomically publishing a repaired project.
+ProjectRepairResult repairProject(const std::filesystem::path &path);
 
 // Resolve the directory that holds project.ovpro. Accepts a project file, a
 // bare file name, or the project directory itself; a bare file name resolves to

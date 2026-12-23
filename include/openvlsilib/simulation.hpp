@@ -127,6 +127,10 @@ struct SimulationResult {
     std::string input_fingerprint;
     std::string error;
     std::vector<std::string> warnings;
+    // Explicitly requested probe signals that were not present in simulator output.
+    std::vector<std::string> missingSignals;
+    // False when an iterative/mixed co-simulation did not converge.
+    bool converged = true;
 };
 
 struct SimulationProgress {
@@ -211,6 +215,8 @@ struct ExperimentPoint {
     int sample = 0;
     std::map<std::string, double> parameters;
     SimulationResult result;
+    // Fully resolved per-variant request actually simulated (netlist, corner, parameters).
+    SimulationRequest request;
 };
 
 class Experiment {
@@ -219,7 +225,8 @@ class Experiment {
     void addCorner(SimulationCorner corner);
     void setMonteCarlo(SimulationMonteCarloOptions options);
     std::vector<ExperimentPoint> run(const SimulationRequest &base, std::chrono::milliseconds timeout,
-                                     const ProgressCallback &progress = {}) const;
+                                     const ProgressCallback &progress = {},
+                                     const CancellationToken *cancel = nullptr) const;
 
   private:
     std::vector<SweepParameter> parameters_;
@@ -239,10 +246,12 @@ std::vector<SimulationCorner> pdkSimulationCorners(const std::string &pdkId);
 
 // Configure an Experiment from the item's sweeps, corners, and Monte Carlo
 // options, then run every combination.
+// On cancel->cancelled(), stops scheduling further points and returns the points completed so far.
 std::vector<ExperimentPoint> runSimulationExperiment(const Project &project, const SimulationItem &item,
                                                      std::chrono::milliseconds timeout,
                                                      const ProgressCallback &progress = {},
-                                                     const std::filesystem::path &projectRoot = {});
+                                                     const std::filesystem::path &projectRoot = {},
+                                                     std::shared_ptr<CancellationToken> cancel = nullptr);
 
 std::string jobStateName(JobState state);
 std::string serializeSimulationResult(const SimulationResult &result);
