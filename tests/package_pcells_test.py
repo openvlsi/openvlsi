@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Validate package-local PCell libraries and regeneration.
 
-Run from the OpenVLSI repository root with the build directory and python/ on
-PYTHONPATH:
+Run from the OpenVLSI repository root after building openvlsipy:
 
-    PYTHONPATH=build/linux/x86_64/release:python \
-        python3 tests/package_pcells_test.py
+    python3 tests/package_pcells_test.py
 
-Package repositories are discovered next to the OpenVLSI checkout. Set
-OPENVLSI_PACKAGE_REPOSITORIES to a colon-separated list to override the search path.
+The script honors OPENVLSI_BUILD_DIR or discovers the
+build/<host>/<arch>/{release,debug} directory. Package repositories are
+discovered next to the OpenVLSI checkout. Set OPENVLSI_PACKAGE_REPOSITORIES to a
+colon-separated list to override the search path.
 """
 
 from __future__ import annotations
@@ -22,8 +22,9 @@ import sys
 import tempfile
 import tomllib
 
-import openvlsipy
+from _support import load_openvlsipy, openvlsipy_search_paths, skip
 
+openvlsipy = None
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 PACKAGES = {
@@ -178,7 +179,8 @@ def absolute_pythonpath() -> str:
         for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)
         if entry
     ]
-    return os.pathsep.join(entries)
+    entries.extend(str(Path(entry).resolve()) for entry in openvlsipy_search_paths())
+    return os.pathsep.join(dict.fromkeys(entries))
 
 
 def package_roots() -> dict[str, Path]:
@@ -505,12 +507,16 @@ def check_mos_geometry(name: str, root: Path) -> None:
 
 
 def main() -> int:
+    global openvlsipy
+    openvlsipy = load_openvlsipy("package PCell tests")
+    if openvlsipy is None:
+        return 0
     roots = package_roots()
     missing = sorted(set(PACKAGES) - set(roots))
     if missing:
-        print(f"Skipping missing package repositories: {', '.join(missing)}")
+        skip("package PCell tests", "package repositories not available: " + ", ".join(missing))
     if not roots:
-        print("No package repositories found; nothing to test")
+        skip("package PCell tests", "no package repositories found")
         return 0
     for name, root in sorted(roots.items()):
         check_library(name, root)

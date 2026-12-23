@@ -1,5 +1,8 @@
 #include "app_window.hpp"
 #include "app_widgets.hpp"
+#include "layout_canvas.hpp"
+#include "layout_devices.hpp"
+#include "layout_reference.hpp"
 #include "openvlsilib/connectivity.hpp"
 #include "openvlsilib/core.hpp"
 #include "openvlsilib/drc.hpp"
@@ -18,9 +21,6 @@
 #include "openvlsilib/simulation_store.hpp"
 #include "openvlsilib/vcd.hpp"
 #include "openvlsilib/verification.hpp"
-#include "layout_canvas.hpp"
-#include "layout_devices.hpp"
-#include "layout_reference.hpp"
 #include "properties_panel.hpp"
 #include "python_highlighter.hpp"
 #include "schematic_canvas.hpp"
@@ -176,7 +176,8 @@ QString implementationStageLabel(openvlsi::ImplementationStage stage) {
     return QStringLiteral("Implementation");
 }
 
-bool layerAvailableForLayout(const openvlsi::Project &project, openvlsi::ObjectId layoutId, const openvlsi::Layer &layer) {
+bool layerAvailableForLayout(const openvlsi::Project &project, openvlsi::ObjectId layoutId,
+                             const openvlsi::Layer &layer) {
     if (layoutId == 0 || (layer.layout == 0 && layer.pdk.empty()))
         return true;
     const auto cell = project.layoutCells.find(layoutId);
@@ -192,7 +193,7 @@ bool layerAvailableForLayout(const openvlsi::Project &project, openvlsi::ObjectI
 }
 
 std::vector<std::reference_wrapper<const openvlsi::Layer>> layoutLayers(const openvlsi::Project &project,
-                                                                   openvlsi::ObjectId layoutId) {
+                                                                        openvlsi::ObjectId layoutId) {
     std::vector<std::reference_wrapper<const openvlsi::Layer>> result;
     for (const auto &[_, layer] : project.layers)
         if (layerAvailableForLayout(project, layoutId, layer))
@@ -243,8 +244,7 @@ QPolygonF layoutPortSideMarkerPolygon(const QRectF &rect, openvlsi::PortSide sid
     QPolygonF polygon;
     switch (side) {
     case openvlsi::PortSide::left:
-        polygon << QPointF(rect.left() - gap - height, center.y())
-                << QPointF(rect.left() - gap, center.y() - halfBase)
+        polygon << QPointF(rect.left() - gap - height, center.y()) << QPointF(rect.left() - gap, center.y() - halfBase)
                 << QPointF(rect.left() - gap, center.y() + halfBase);
         break;
     case openvlsi::PortSide::right:
@@ -253,8 +253,7 @@ QPolygonF layoutPortSideMarkerPolygon(const QRectF &rect, openvlsi::PortSide sid
                 << QPointF(rect.right() + gap, center.y() + halfBase);
         break;
     case openvlsi::PortSide::top:
-        polygon << QPointF(center.x(), rect.top() - gap - height)
-                << QPointF(center.x() - halfBase, rect.top() - gap)
+        polygon << QPointF(center.x(), rect.top() - gap - height) << QPointF(center.x() - halfBase, rect.top() - gap)
                 << QPointF(center.x() + halfBase, rect.top() - gap);
         break;
     case openvlsi::PortSide::bottom:
@@ -376,7 +375,8 @@ QRectF layoutRectToScene(const openvlsi::Rect &rect) {
                   static_cast<qreal>(rect.width), static_cast<qreal>(rect.height));
 }
 
-std::optional<openvlsi::Rect> layoutInstanceBounds(const openvlsi::Project &project, const openvlsi::LayoutInstance &instance) {
+std::optional<openvlsi::Rect> layoutInstanceBounds(const openvlsi::Project &project,
+                                                   const openvlsi::LayoutInstance &instance) {
     const auto child = project.layoutCells.find(instance.cell);
     if (child == project.layoutCells.end())
         return std::nullopt;
@@ -415,13 +415,14 @@ std::optional<openvlsi::Rect> layoutInstanceBounds(const openvlsi::Project &proj
     if (!havePoint)
         return openvlsi::Rect{instance.x, instance.y, 0, 0};
     return openvlsi::Rect{static_cast<openvlsi::Coordinate>(std::floor(minimum.x)),
-                     static_cast<openvlsi::Coordinate>(std::floor(minimum.y)),
-                     static_cast<openvlsi::Coordinate>(std::ceil(maximum.x - minimum.x)),
-                     static_cast<openvlsi::Coordinate>(std::ceil(maximum.y - minimum.y))};
+                          static_cast<openvlsi::Coordinate>(std::floor(minimum.y)),
+                          static_cast<openvlsi::Coordinate>(std::ceil(maximum.x - minimum.x)),
+                          static_cast<openvlsi::Coordinate>(std::ceil(maximum.y - minimum.y))};
 }
 
-std::optional<openvlsi::Rect> layoutInstancePortRect(const openvlsi::Project &project, const openvlsi::LayoutInstance &instance,
-                                                openvlsi::ObjectId portId) {
+std::optional<openvlsi::Rect> layoutInstancePortRect(const openvlsi::Project &project,
+                                                     const openvlsi::LayoutInstance &instance,
+                                                     openvlsi::ObjectId portId) {
     const auto child = project.layoutCells.find(instance.cell);
     if (child == project.layoutCells.end() || portId == 0)
         return std::nullopt;
@@ -433,13 +434,14 @@ std::optional<openvlsi::Rect> layoutInstancePortRect(const openvlsi::Project &pr
     const auto second = transform.apply({port->second.rectangle.x + port->second.rectangle.width,
                                          port->second.rectangle.y + port->second.rectangle.height});
     return openvlsi::Rect{static_cast<openvlsi::Coordinate>(std::floor(std::min(first.x, second.x))),
-                     static_cast<openvlsi::Coordinate>(std::floor(std::min(first.y, second.y))),
-                     static_cast<openvlsi::Coordinate>(std::ceil(std::abs(second.x - first.x))),
-                     static_cast<openvlsi::Coordinate>(std::ceil(std::abs(second.y - first.y)))};
+                          static_cast<openvlsi::Coordinate>(std::floor(std::min(first.y, second.y))),
+                          static_cast<openvlsi::Coordinate>(std::ceil(std::abs(second.x - first.x))),
+                          static_cast<openvlsi::Coordinate>(std::ceil(std::abs(second.y - first.y)))};
 }
 
-std::optional<QRectF> layoutConnectionEndpointSceneRect(const openvlsi::Project &project, const openvlsi::LayoutCell &cell,
-                                                        openvlsi::ObjectId endpoint, openvlsi::ObjectId port) {
+std::optional<QRectF> layoutConnectionEndpointSceneRect(const openvlsi::Project &project,
+                                                        const openvlsi::LayoutCell &cell, openvlsi::ObjectId endpoint,
+                                                        openvlsi::ObjectId port) {
     if (const auto device = cell.plannedDevices.find(endpoint); device != cell.plannedDevices.end())
         return layoutPlannedDeviceSceneRect(device->second);
     if (const auto port = cell.ports.find(endpoint); port != cell.ports.end())
@@ -475,7 +477,6 @@ std::optional<QLineF> layoutConnectionSceneLine(const openvlsi::Project &project
                   endpoint(connection.to, connection.toPin, *toRect, fromRect->center()));
 }
 
-
 char plannedDeviceSpiceElement(const openvlsi::Project &project, const openvlsi::PlannedDevice &device) {
     if (device.schematicInstance != 0) {
         for (const auto &[_, schematic] : project.schematicCells) {
@@ -509,7 +510,7 @@ char plannedDeviceSpiceElement(const openvlsi::Project &project, const openvlsi:
 }
 
 std::optional<openvlsi::PortDirection> plannedDevicePortDirection(const openvlsi::Project &project,
-                                                             const openvlsi::PlannedDevice &device) {
+                                                                  const openvlsi::PlannedDevice &device) {
     const auto portDirection = [](openvlsi::SchematicPortKind kind) -> std::optional<openvlsi::PortDirection> {
         switch (kind) {
         case openvlsi::SchematicPortKind::input:
@@ -592,7 +593,8 @@ std::string layerKey(std::string name) {
     return result;
 }
 
-openvlsi::ObjectId drawingLayerForPort(const openvlsi::Project &project, openvlsi::ObjectId cellId, openvlsi::ObjectId layerId) {
+openvlsi::ObjectId drawingLayerForPort(const openvlsi::Project &project, openvlsi::ObjectId cellId,
+                                       openvlsi::ObjectId layerId) {
     const auto portLayer = project.layers.find(layerId);
     if (portLayer == project.layers.end())
         return 0;
@@ -625,8 +627,9 @@ struct LayoutRouteEndpoint {
     openvlsi::ObjectId layer = 0;
 };
 
-std::optional<LayoutRouteEndpoint> layoutRouteEndpoint(const openvlsi::Project &project, const openvlsi::LayoutCell &cell,
-                                                       openvlsi::ObjectId endpointId, openvlsi::ObjectId portId) {
+std::optional<LayoutRouteEndpoint> layoutRouteEndpoint(const openvlsi::Project &project,
+                                                       const openvlsi::LayoutCell &cell, openvlsi::ObjectId endpointId,
+                                                       openvlsi::ObjectId portId) {
     // Top-level layout ports, including converted source/ground ports.
     if (const auto port = cell.ports.find(endpointId); port != cell.ports.end()) {
         if (!port->second.rectangle.valid())
@@ -805,7 +808,8 @@ AutoRouteObstacles autoRouteObstacles(const openvlsi::LayoutCell &cell, const op
     return result;
 }
 
-int autoRouteConflictCount(const std::vector<openvlsi::LayoutPoint> &points, const std::vector<openvlsi::ObjectId> &segmentLayers,
+int autoRouteConflictCount(const std::vector<openvlsi::LayoutPoint> &points,
+                           const std::vector<openvlsi::ObjectId> &segmentLayers,
                            const std::vector<std::vector<openvlsi::ObjectId>> &pointVias, openvlsi::Coordinate width,
                            const AutoRouteObstacles &obstacles, const openvlsi::LayoutConnectivity &connectivity,
                            openvlsi::Coordinate margin) {
@@ -846,8 +850,9 @@ int autoRouteConflictCount(const std::vector<openvlsi::LayoutPoint> &points, con
 }
 
 std::vector<openvlsi::LayoutPoint> buildAutoRoutePoints(const PortRoutePoint &start, const PortRoutePoint &end,
-                                                   const openvlsi::LayoutPoint &startStub, const openvlsi::LayoutPoint &endStub,
-                                                   std::optional<openvlsi::Coordinate> variant) {
+                                                        const openvlsi::LayoutPoint &startStub,
+                                                        const openvlsi::LayoutPoint &endStub,
+                                                        std::optional<openvlsi::Coordinate> variant) {
     std::vector<openvlsi::LayoutPoint> points;
     const auto append = [&](openvlsi::LayoutPoint point) {
         if (points.empty() || points.back().x != point.x || points.back().y != point.y)
@@ -876,8 +881,8 @@ std::vector<openvlsi::LayoutPoint> buildAutoRoutePoints(const PortRoutePoint &st
 }
 
 std::vector<openvlsi::Coordinate> buildAutoRouteVariants(const PortRoutePoint &start, const PortRoutePoint &end,
-                                                    const openvlsi::LayoutPoint &startStub,
-                                                    const openvlsi::LayoutPoint &endStub) {
+                                                         const openvlsi::LayoutPoint &startStub,
+                                                         const openvlsi::LayoutPoint &endStub) {
     std::vector<openvlsi::Coordinate> variants;
     const auto add = [&](openvlsi::Coordinate value) {
         if (std::find(variants.begin(), variants.end(), value) == variants.end())
@@ -912,8 +917,8 @@ double autoRouteLength(const std::vector<openvlsi::LayoutPoint> &points) {
 }
 
 std::optional<AutoRouteGeometry> computeLayoutAutoRoute(const openvlsi::Project &project, openvlsi::ObjectId cellId,
-                                                        const openvlsi::PlannedConnection &connection, openvlsi::Coordinate width,
-                                                        std::string *error = nullptr) {
+                                                        const openvlsi::PlannedConnection &connection,
+                                                        openvlsi::Coordinate width, std::string *error = nullptr) {
     const auto fail = [error](const char *message) -> std::optional<AutoRouteGeometry> {
         if (error)
             *error = message;
@@ -980,20 +985,21 @@ std::optional<AutoRouteGeometry> computeLayoutAutoRoute(const openvlsi::Project 
     bfs(sourceLayer, distanceFrom, predecessorFrom);
     bfs(targetLayer, distanceTo, predecessorTo);
 
-    const auto viaStack = [&](openvlsi::ObjectId from, openvlsi::ObjectId to,
-                              const std::map<openvlsi::ObjectId, std::pair<openvlsi::ObjectId, openvlsi::ObjectId>> &predecessor) {
-        std::vector<openvlsi::ObjectId> vias;
-        auto current = to;
-        while (current != from) {
-            const auto previous = predecessor.find(current);
-            if (previous == predecessor.end())
-                return std::vector<openvlsi::ObjectId>{};
-            vias.push_back(previous->second.second);
-            current = previous->second.first;
-        }
-        std::reverse(vias.begin(), vias.end());
-        return vias;
-    };
+    const auto viaStack =
+        [&](openvlsi::ObjectId from, openvlsi::ObjectId to,
+            const std::map<openvlsi::ObjectId, std::pair<openvlsi::ObjectId, openvlsi::ObjectId>> &predecessor) {
+            std::vector<openvlsi::ObjectId> vias;
+            auto current = to;
+            while (current != from) {
+                const auto previous = predecessor.find(current);
+                if (previous == predecessor.end())
+                    return std::vector<openvlsi::ObjectId>{};
+                vias.push_back(previous->second.second);
+                current = previous->second.first;
+            }
+            std::reverse(vias.begin(), vias.end());
+            return vias;
+        };
     const auto layerAvailable = [&](openvlsi::ObjectId layer) {
         const auto layerIt = project.layers.find(layer);
         return layerIt != project.layers.end() && layerAvailableForLayout(project, cellId, layerIt->second);
@@ -1038,9 +1044,9 @@ std::optional<AutoRouteGeometry> computeLayoutAutoRoute(const openvlsi::Project 
     });
 
     const openvlsi::LayoutPoint sourceCenter{source->rect.x + source->rect.width / 2,
-                                        source->rect.y + source->rect.height / 2};
+                                             source->rect.y + source->rect.height / 2};
     const openvlsi::LayoutPoint targetCenter{target->rect.x + target->rect.width / 2,
-                                        target->rect.y + target->rect.height / 2};
+                                             target->rect.y + target->rect.height / 2};
     const auto start = portRoutePoint(source->rect, targetCenter, connection.fromSide);
     const auto end = portRoutePoint(target->rect, sourceCenter, connection.toSide);
     if (start.point.x == end.point.x && start.point.y == end.point.y)
@@ -1583,8 +1589,7 @@ class DocumentWindow : public QMainWindow {
     // exposes the model and canvas state that a QWidget tree cannot describe.
     QJsonObject handleUiCommand(const QString &command, const QJsonObject &params) {
         const auto error = [](const QString &message) {
-            return QJsonObject{{"error", QJsonObject{{"code", QStringLiteral("ui.command")},
-                                                    {"message", message}}}};
+            return QJsonObject{{"error", QJsonObject{{"code", QStringLiteral("ui.command")}, {"message", message}}}};
         };
         const auto toolName = [](LayoutCanvas::Tool tool) -> QString {
             switch (tool) {
@@ -1633,21 +1638,21 @@ class DocumentWindow : public QMainWindow {
             const auto state = layoutCanvas_ ? layoutCanvas_->selectionState() : LayoutSelectionState{};
             for (const auto id : state.figureIds)
                 selection.append(static_cast<qint64>(id));
-            return QJsonObject{{"id", static_cast<qint64>(activeLayoutId_)},
-                               {"name", QString::fromStdString(cell->second.name)},
-                               {"shapes", static_cast<int>(cell->second.shapes.size())},
-                               {"ports", static_cast<int>(cell->second.ports.size())},
-                               {"instances", static_cast<int>(cell->second.instances.size())},
-                               {"plannedDevices", static_cast<int>(cell->second.plannedDevices.size())},
-                               {"plannedConnections", static_cast<int>(cell->second.plannedConnections.size())},
-                               {"selection", selection},
-                               {"selectedInstance",
-                                static_cast<qint64>(layoutCanvas_ ? layoutCanvas_->selectedLayoutInstance() : 0)},
-                               {"zoom", state.zoom},
-                               {"centerX", state.center.x()},
-                               {"centerY", state.center.y()},
-                               {"tool", layoutCanvas_ ? toolName(layoutCanvas_->currentTool()) : QString{}},
-                               {"onlyPorts", layoutOnlyPorts_}};
+            return QJsonObject{
+                {"id", static_cast<qint64>(activeLayoutId_)},
+                {"name", QString::fromStdString(cell->second.name)},
+                {"shapes", static_cast<int>(cell->second.shapes.size())},
+                {"ports", static_cast<int>(cell->second.ports.size())},
+                {"instances", static_cast<int>(cell->second.instances.size())},
+                {"plannedDevices", static_cast<int>(cell->second.plannedDevices.size())},
+                {"plannedConnections", static_cast<int>(cell->second.plannedConnections.size())},
+                {"selection", selection},
+                {"selectedInstance", static_cast<qint64>(layoutCanvas_ ? layoutCanvas_->selectedLayoutInstance() : 0)},
+                {"zoom", state.zoom},
+                {"centerX", state.center.x()},
+                {"centerY", state.center.y()},
+                {"tool", layoutCanvas_ ? toolName(layoutCanvas_->currentTool()) : QString{}},
+                {"onlyPorts", layoutOnlyPorts_}};
         };
         const auto schematicState = [&]() -> QJsonObject {
             if (!project_)
@@ -1676,8 +1681,7 @@ class DocumentWindow : public QMainWindow {
         const auto pointsJson = [](const std::vector<openvlsi::LayoutPoint> &points) {
             QJsonArray result;
             for (const auto &point : points)
-                result.append(QJsonObject{{"x", static_cast<qint64>(point.x)},
-                                          {"y", static_cast<qint64>(point.y)}});
+                result.append(QJsonObject{{"x", static_cast<qint64>(point.x)}, {"y", static_cast<qint64>(point.y)}});
             return result;
         };
         const auto numbersJson = [](const std::vector<openvlsi::Coordinate> &values) {
@@ -1750,13 +1754,13 @@ class DocumentWindow : public QMainWindow {
                                {"routed", connection.routed}};
         };
         const auto instanceJson = [&](openvlsi::ObjectId id, const openvlsi::LayoutInstance &instance) {
-            return QJsonObject{{"id", static_cast<qint64>(id)},
-                               {"cell", static_cast<qint64>(instance.cell)},
-                               {"name", QString::fromStdString(instance.name)},
-                               {"x", static_cast<qint64>(instance.x)},
-                               {"y", static_cast<qint64>(instance.y)},
-                               {"orientation",
-                                QString::fromStdString(openvlsi::orientationName(instance.orientation))}};
+            return QJsonObject{
+                {"id", static_cast<qint64>(id)},
+                {"cell", static_cast<qint64>(instance.cell)},
+                {"name", QString::fromStdString(instance.name)},
+                {"x", static_cast<qint64>(instance.x)},
+                {"y", static_cast<qint64>(instance.y)},
+                {"orientation", QString::fromStdString(openvlsi::orientationName(instance.orientation))}};
         };
 
         if (command == QStringLiteral("project.info"))
@@ -1835,7 +1839,7 @@ class DocumentWindow : public QMainWindow {
             const auto y = params.value(QStringLiteral("y")).toDouble();
             const auto point = layoutCanvas_->mapFromScene(QPointF(x, -y));
             QTest::mouseClick(layoutCanvas_->viewport(), Qt::LeftButton, Qt::NoModifier, point);
-            return QJsonObject{{"x", x}, {"y", y}, {"viewportX", point.x()}, {"viewportY", point.y()}};
+            return QJsonObject{{"x", x}, {"y", y}, {"viewportX", point.x()}, { "viewportY", point.y() }};
 #else
             return error(QStringLiteral("UI test server is not built"));
 #endif
@@ -1884,22 +1888,20 @@ class DocumentWindow : public QMainWindow {
             const bool layout = command.startsWith(QStringLiteral("layout."));
             if ((layout && !layoutCanvas_) || (!layout && !schematicCanvas_))
                 return error(QStringLiteral("Canvas is not available"));
-            auto *view = layout ? static_cast<QGraphicsView *>(layoutCanvas_)
-                                : static_cast<QGraphicsView *>(schematicCanvas_);
+            auto *view =
+                layout ? static_cast<QGraphicsView *>(layoutCanvas_) : static_cast<QGraphicsView *>(schematicCanvas_);
             const auto bounds = view->scene()->itemsBoundingRect();
             if (!bounds.isValid() || bounds.width() <= 0.0 || bounds.height() <= 0.0)
                 return error(QStringLiteral("Canvas has no content"));
             const auto available = view->viewport()->size();
-            const auto zoom = std::clamp(
-                std::min(available.width() / bounds.width(), available.height() / bounds.height()) * 0.9,
-                qreal(1.0e-6), qreal(1.0e6));
+            const auto zoom =
+                std::clamp(std::min(available.width() / bounds.width(), available.height() / bounds.height()) * 0.9,
+                           qreal(1.0e-6), qreal(1.0e6));
             if (layout)
                 layoutCanvas_->setView(zoom, bounds.center());
             else
                 schematicCanvas_->setView(zoom, bounds.center());
-            return QJsonObject{{"zoom", zoom},
-                               {"centerX", bounds.center().x()},
-                               {"centerY", bounds.center().y()}};
+            return QJsonObject{{"zoom", zoom}, {"centerX", bounds.center().x()}, {"centerY", bounds.center().y()}};
         }
 
         if (command == QStringLiteral("layout.zoom") || command == QStringLiteral("schematic.zoom")) {
@@ -1958,7 +1960,7 @@ class DocumentWindow : public QMainWindow {
             const auto y = params.value(QStringLiteral("y")).toDouble();
             const auto point = schematicCanvas_->mapFromScene(QPointF(x, -y));
             QTest::mouseClick(schematicCanvas_->viewport(), Qt::LeftButton, Qt::NoModifier, point);
-            return QJsonObject{{"x", x}, {"y", y}, {"viewportX", point.x()}, {"viewportY", point.y()}};
+            return QJsonObject{{"x", x}, {"y", y}, {"viewportX", point.x()}, { "viewportY", point.y() }};
 #else
             return error(QStringLiteral("UI test server is not built"));
 #endif
@@ -2388,9 +2390,9 @@ class DocumentWindow : public QMainWindow {
 
         auto path = projectPath_;
         if (path.isEmpty())
-            path =
-                QFileDialog::getSaveFileName(this, QStringLiteral("Save OpenVLSI Project"), QStringLiteral("project.ovpro"),
-                                             QStringLiteral("OpenVLSI projects (*.ovpro);;All files (*)"));
+            path = QFileDialog::getSaveFileName(this, QStringLiteral("Save OpenVLSI Project"),
+                                                QStringLiteral("project.ovpro"),
+                                                QStringLiteral("OpenVLSI projects (*.ovpro);;All files (*)"));
         if (path.isEmpty())
             return;
         suppressProjectWatcher_ = true;
@@ -2451,8 +2453,8 @@ class DocumentWindow : public QMainWindow {
                    currentDigitalTestbenchEditor()) {
             const auto index = digitalTestbenchEditorTabs_->currentIndex();
             if (index >= 0) {
-                const auto cellId =
-                    static_cast<openvlsi::ObjectId>(digitalTestbenchEditorTabs_->tabBar()->tabData(index).toULongLong());
+                const auto cellId = static_cast<openvlsi::ObjectId>(
+                    digitalTestbenchEditorTabs_->tabBar()->tabData(index).toULongLong());
                 if (cellId != 0 && project_->project().schematicCells.contains(cellId)) {
                     kind = Kind::schematic;
                     id = cellId;
@@ -3173,8 +3175,9 @@ class DocumentWindow : public QMainWindow {
             return true;
         const auto installDirectory = configuredPackageInstallDirectory();
         const auto packages = installedPackages(installDirectory);
-        const auto package = std::find_if(packages.begin(), packages.end(),
-                                          [&](const auto &entry) { return openvlsi::packageMatchesPdk(entry.spec, pdk); });
+        const auto package = std::find_if(packages.begin(), packages.end(), [&](const auto &entry) {
+            return openvlsi::packageMatchesPdk(entry.spec, pdk);
+        });
         if (package == packages.end()) {
             QMessageBox::critical(
                 this, QStringLiteral("Create Schematic"),
@@ -3380,7 +3383,8 @@ class DocumentWindow : public QMainWindow {
                     auto &run = project.implementationRuns.at(runId);
                     run.currentStage = openvlsi::ImplementationStage::elaboration;
                     run.status = openvlsi::ImplementationStatus::running;
-                    run.stages[openvlsi::ImplementationStage::elaboration].status = openvlsi::ImplementationStageStatus::running;
+                    run.stages[openvlsi::ImplementationStage::elaboration].status =
+                        openvlsi::ImplementationStageStatus::running;
                 });
             } catch (const openvlsi::ProjectError &error) {
                 finishImplementationJob(false, QString::fromStdString(error.what()));
@@ -3434,7 +3438,8 @@ class DocumentWindow : public QMainWindow {
                         run.config.stack.clear();
                     run.currentStage = openvlsi::ImplementationStage::synthesis;
                     run.status = openvlsi::ImplementationStatus::running;
-                    run.stages[openvlsi::ImplementationStage::synthesis].status = openvlsi::ImplementationStageStatus::running;
+                    run.stages[openvlsi::ImplementationStage::synthesis].status =
+                        openvlsi::ImplementationStageStatus::running;
                 });
             } catch (const openvlsi::ProjectError &error) {
                 finishImplementationJob(false, QString::fromStdString(error.what()));
@@ -3481,7 +3486,14 @@ class DocumentWindow : public QMainWindow {
                           openvlsi::ImplementationStage stage) {
         if (!project_ || projectPath_.isEmpty())
             return;
-        const auto diagnostics = openvlsi::validateImplementationConfig(project_->project(), config);
+        auto effective = config;
+        const auto stored = project_->project().implementationRuns.find(runId);
+        if (stored != project_->project().implementationRuns.end() &&
+            openvlsi::implementationPinPlacementsEqual(stored->second.config.pins, effective.pins))
+            // Semantically equal pins keep the stored order so an Apply that
+            // only reorders sides leaves the saved config and hash untouched.
+            effective.pins = stored->second.config.pins;
+        const auto diagnostics = openvlsi::validateImplementationConfig(project_->project(), effective);
         const auto fatal = std::find_if(diagnostics.begin(), diagnostics.end(), [](const auto &diagnostic) {
             return diagnostic.severity == openvlsi::Diagnostic::Severity::error;
         });
@@ -3489,10 +3501,24 @@ class DocumentWindow : public QMainWindow {
             QMessageBox::warning(this, QStringLiteral("Stage Settings"), QString::fromStdString(fatal->message));
             return;
         }
+        if (stored != project_->project().implementationRuns.end() &&
+            openvlsi::implementationConfigHash(stored->second.config) ==
+                openvlsi::implementationConfigHash(effective)) {
+            // Nothing in the form changed: do not rewrite the project or
+            // invalidate any checkpoints.
+            statusBar()->showMessage(QStringLiteral("Stage settings unchanged."), 5000);
+            return;
+        }
         try {
             project_->execute("update stage settings", [&](openvlsi::Project &project) {
                 auto &run = project.implementationRuns.at(runId);
-                openvlsi::updateImplementationConfig(run, config, stage);
+                auto invalidateFrom = stage;
+                // Pin placement is a floorplan input even when edited from the
+                // Placement pane, so pin changes must also invalidate floorplan.
+                if (static_cast<int>(invalidateFrom) > static_cast<int>(openvlsi::ImplementationStage::floorplan) &&
+                    !openvlsi::implementationPinPlacementsEqual(run.config.pins, effective.pins))
+                    invalidateFrom = openvlsi::ImplementationStage::floorplan;
+                openvlsi::updateImplementationConfig(run, effective, invalidateFrom);
             });
             project_->save(projectPath_.toStdString());
         } catch (const openvlsi::ProjectError &error) {
@@ -3577,7 +3603,7 @@ class DocumentWindow : public QMainWindow {
                     });
                 if (duplicate)
                     throw openvlsi::ProjectError("schematic.name",
-                                            "A schematic named '" + trimmed.toStdString() + "' already exists");
+                                                 "A schematic named '" + trimmed.toStdString() + "' already exists");
                 cell->second.name = trimmed.toStdString();
             });
             project_->setLastHistoryLabel("Renamed SystemVerilog block to " + trimmed.toStdString());
@@ -3606,7 +3632,7 @@ class DocumentWindow : public QMainWindow {
     }
 
     openvlsi::ObjectId createSystemVerilogCell(const QString &name, const std::string &pdk, bool testbench,
-                                          bool openInSchematicTab = true) {
+                                               bool openInSchematicTab = true) {
         if (!project_)
             return 0;
         const auto trimmedName = name.trimmed();
@@ -3622,8 +3648,9 @@ class DocumentWindow : public QMainWindow {
                 if (addDependency)
                     project.packageDependencies.push_back(pdk);
                 openvlsi::applyPdkDefaultGrid(project, pdk);
-                createdId = openvlsi::createSystemVerilogCell(project, trimmedName.toStdString(), pdk,
-                                                         systemVerilogTemplate(trimmedName, testbench).toStdString());
+                createdId =
+                    openvlsi::createSystemVerilogCell(project, trimmedName.toStdString(), pdk,
+                                                      systemVerilogTemplate(trimmedName, testbench).toStdString());
             });
             project_->setLastHistoryLabel("Created SystemVerilog cell " + trimmedName.toStdString());
             if (openInSchematicTab) {
@@ -3676,7 +3703,8 @@ class DocumentWindow : public QMainWindow {
                     QStringLiteral(
                         "* SPICE schematic: %1\n.title %1\n* Add SPICE devices and directives below.\n.end\n")
                         .arg(trimmedName);
-                createdId = openvlsi::createTextSchematicCell(project, trimmedName.toStdString(), pdk, text.toStdString());
+                createdId =
+                    openvlsi::createTextSchematicCell(project, trimmedName.toStdString(), pdk, text.toStdString());
             });
             project_->setLastHistoryLabel("Created text SPICE schematic " + trimmedName.toStdString());
             activeSchematicId_ = createdId;
@@ -3695,8 +3723,9 @@ class DocumentWindow : public QMainWindow {
         if (pdk == openvlsi::genericPdkId)
             return {};
         const auto packages = installedPackages(configuredPackageInstallDirectory());
-        const auto package = std::find_if(packages.begin(), packages.end(),
-                                          [&](const auto &entry) { return openvlsi::packageMatchesPdk(entry.spec, pdk); });
+        const auto package = std::find_if(packages.begin(), packages.end(), [&](const auto &entry) {
+            return openvlsi::packageMatchesPdk(entry.spec, pdk);
+        });
         if (package == packages.end() || !package->spec.pdk)
             return {};
         return package->spec.pdk->defaultStack;
@@ -3714,8 +3743,9 @@ class DocumentWindow : public QMainWindow {
             return true;
         const auto installDirectory = configuredPackageInstallDirectory();
         const auto packages = installedPackages(installDirectory);
-        const auto package = std::find_if(packages.begin(), packages.end(),
-                                          [&](const auto &entry) { return openvlsi::packageMatchesPdk(entry.spec, pdk); });
+        const auto package = std::find_if(packages.begin(), packages.end(), [&](const auto &entry) {
+            return openvlsi::packageMatchesPdk(entry.spec, pdk);
+        });
         if (package == packages.end()) {
             QMessageBox::critical(
                 this, QStringLiteral("Create Layout Cell"),
@@ -3858,9 +3888,9 @@ class DocumentWindow : public QMainWindow {
                     addPdkLayers(project, *selectedPdk, pdk, stack);
                 openvlsi::applyPdkDefaultGrid(project, pdk);
                 proceduralId = openvlsi::createProceduralLayout(project, name.trimmed().toStdString(), pdk,
-                                                           openvlsi::defaultProceduralLayoutScript(), stack);
-                const auto run = openvlsi::regenerateProceduralLayout(project, proceduralId,
-                                                                 QCoreApplication::applicationFilePath().toStdString());
+                                                                openvlsi::defaultProceduralLayoutScript(), stack);
+                const auto run = openvlsi::regenerateProceduralLayout(
+                    project, proceduralId, QCoreApplication::applicationFilePath().toStdString());
                 generated = run.ok;
                 if (!run.ok)
                     generationError = QString::fromStdString(run.error);
@@ -3898,8 +3928,8 @@ class DocumentWindow : public QMainWindow {
         QString error;
         try {
             project_->execute("regenerate procedural layout", [&](openvlsi::Project &project) {
-                const auto run = openvlsi::regenerateProceduralLayout(project, proceduralId,
-                                                                 QCoreApplication::applicationFilePath().toStdString());
+                const auto run = openvlsi::regenerateProceduralLayout(
+                    project, proceduralId, QCoreApplication::applicationFilePath().toStdString());
                 if (!run.ok)
                     throw openvlsi::ProjectError("layout.procedural.generate", run.error);
             });
@@ -4100,7 +4130,8 @@ class DocumentWindow : public QMainWindow {
         const auto parentCellId = activeSchematicId_;
         try {
             project_->execute("wrap schematic instances", [&](openvlsi::Project &project) {
-                result = openvlsi::wrapSchematicInstances(project, parentCellId, instanceIds, name.trimmed().toStdString());
+                result =
+                    openvlsi::wrapSchematicInstances(project, parentCellId, instanceIds, name.trimmed().toStdString());
             });
         } catch (const openvlsi::ProjectError &error) {
             QMessageBox::warning(this, QStringLiteral("Wrap into Symbol"), QString::fromStdString(error.what()));
@@ -4253,9 +4284,11 @@ class DocumentWindow : public QMainWindow {
         openvlsi::ObjectId nextId = 0;
         if (activeSchematicId_ == id) {
             if (index + 1 < schematicCellTabs_->count())
-                nextId = static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index + 1).toULongLong());
+                nextId =
+                    static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index + 1).toULongLong());
             else if (index > 0)
-                nextId = static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index - 1).toULongLong());
+                nextId =
+                    static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index - 1).toULongLong());
         }
         openSchematicTabs_.erase(id);
         if (activeSchematicId_ == id)
@@ -4351,9 +4384,9 @@ class DocumentWindow : public QMainWindow {
     }
 
     openvlsi::ObjectId ensureLayoutDeviceCell(openvlsi::Project &project, const openvlsi::LayoutDeviceCell &device,
-                                         const openvlsi::LayoutDeviceLibrary &library,
-                                         const std::map<std::string, std::string> *values = nullptr,
-                                         const openvlsi::LayoutDeviceGeometry *geometry = nullptr) const {
+                                              const openvlsi::LayoutDeviceLibrary &library,
+                                              const std::map<std::string, std::string> *values = nullptr,
+                                              const openvlsi::LayoutDeviceGeometry *geometry = nullptr) const {
         const auto stack = activeLayoutId_ != 0 && project.layoutCells.contains(activeLayoutId_)
                                ? project.layoutCells.at(activeLayoutId_).stack
                                : std::string{};
@@ -4448,9 +4481,9 @@ class DocumentWindow : public QMainWindow {
         if (projectDevice && selectedProjectDevicePreview_.bounds.isValid()) {
             const auto modelBounds = selectedProjectDevicePreview_.bounds;
             bounds = openvlsi::Rect{static_cast<openvlsi::Coordinate>(std::lround(modelBounds.x())),
-                               static_cast<openvlsi::Coordinate>(std::lround(modelBounds.y())),
-                               static_cast<openvlsi::Coordinate>(std::lround(modelBounds.width())),
-                               static_cast<openvlsi::Coordinate>(std::lround(modelBounds.height()))};
+                                    static_cast<openvlsi::Coordinate>(std::lround(modelBounds.y())),
+                                    static_cast<openvlsi::Coordinate>(std::lround(modelBounds.width())),
+                                    static_cast<openvlsi::Coordinate>(std::lround(modelBounds.height()))};
         }
         const qreal centerX = bounds.valid() ? bounds.x + bounds.width / 2.0 : 0.0;
         const qreal centerY = bounds.valid() ? bounds.y + bounds.height / 2.0 : 0.0;
@@ -4476,8 +4509,8 @@ class DocumentWindow : public QMainWindow {
                         break;
                 }
                 const auto instanceId = project.nextId();
-                cell.instances.emplace(instanceId,
-                                       openvlsi::LayoutInstance{instanceId, childId, name, x, y, openvlsi::Orientation::r0});
+                cell.instances.emplace(
+                    instanceId, openvlsi::LayoutInstance{instanceId, childId, name, x, y, openvlsi::Orientation::r0});
                 placedName = name;
                 placed = true;
             });
@@ -4692,8 +4725,7 @@ class DocumentWindow : public QMainWindow {
                             if (element == 'G')
                                 base = "GND";
                             else if (!planned.name.empty())
-                                base = planned.name +
-                                       (terminal.pin.empty() ? std::string{} : "_" + terminal.pin);
+                                base = planned.name + (terminal.pin.empty() ? std::string{} : "_" + terminal.pin);
                             else
                                 base = terminal.pin.empty() ? "PORT" : terminal.pin;
                         }
@@ -4782,10 +4814,9 @@ class DocumentWindow : public QMainWindow {
         project_->setLastHistoryLabel("Converted layout planned device " + planned.name + " to ports");
         refreshProject();
         QTimer::singleShot(0, this, [this, ids = createdPorts] { selectLayoutShapeItems(ids); });
-        statusBar()->showMessage(
-            QStringLiteral("Converted %1 to %2 layout port(s).")
-                .arg(QString::fromStdString(planned.name))
-                .arg(createdPorts.size()));
+        statusBar()->showMessage(QStringLiteral("Converted %1 to %2 layout port(s).")
+                                     .arg(QString::fromStdString(planned.name))
+                                     .arg(createdPorts.size()));
     }
 
     void placeLayoutDeviceForPlanned(openvlsi::ObjectId deviceId) {
@@ -4878,7 +4909,8 @@ class DocumentWindow : public QMainWindow {
                     name = baseName + "_" + std::to_string(suffix);
                 }
                 instanceId = project.nextId();
-                openvlsi::LayoutInstance instance{instanceId, childId, name, instanceX, instanceY, openvlsi::Orientation::r0};
+                openvlsi::LayoutInstance instance{instanceId, childId,   name,
+                                                  instanceX,  instanceY, openvlsi::Orientation::r0};
                 instance.schematicInstance = schematicInstance;
                 layout.instances.emplace(instanceId, instance);
                 const auto &childCell = project.layoutCells.at(childId);
@@ -5117,8 +5149,8 @@ class DocumentWindow : public QMainWindow {
         const auto &project = project_->project();
         const auto layers = layoutLayers(project, activeLayoutId_);
         const auto cell = project.layoutCells.find(activeLayoutId_);
-        const auto connectivity =
-            openvlsi::inferLayoutConnectivity(project, cell == project.layoutCells.end() ? std::string{} : cell->second.pdk);
+        const auto connectivity = openvlsi::inferLayoutConnectivity(
+            project, cell == project.layoutCells.end() ? std::string{} : cell->second.pdk);
 
         LayoutPathConfig config;
         config.width = 0;
@@ -5250,8 +5282,9 @@ class DocumentWindow : public QMainWindow {
                 }
                 std::string error;
                 const auto pathShape = cell.shapes.find(path->second);
-                auto routeWidth = pathShape != cell.shapes.end() ? std::max<openvlsi::Coordinate>(1, pathShape->second.width)
-                                                                 : std::max<openvlsi::Coordinate>(1, project.grid);
+                auto routeWidth = pathShape != cell.shapes.end()
+                                      ? std::max<openvlsi::Coordinate>(1, pathShape->second.width)
+                                      : std::max<openvlsi::Coordinate>(1, project.grid);
                 auto geometry = computeLayoutAutoRoute(project, cellId, connection, routeWidth, &error);
                 if (geometry) {
                     const auto minimum = layoutLayerMinimumWidth(project, geometry->layer);
@@ -5583,7 +5616,7 @@ class DocumentWindow : public QMainWindow {
 
         const auto toModelPoint = [](QPointF point) {
             return openvlsi::LayoutPoint{static_cast<openvlsi::Coordinate>(std::lround(point.x())),
-                                    static_cast<openvlsi::Coordinate>(std::lround(-point.y()))};
+                                         static_cast<openvlsi::Coordinate>(std::lround(-point.y()))};
         };
         try {
             project_->execute("draw layout path", [&](openvlsi::Project &project) {
@@ -6472,8 +6505,9 @@ class DocumentWindow : public QMainWindow {
                     for (const auto &point : points)
                         layoutPoints.push_back({point.x, point.y});
                     const auto shapeId = project.nextId();
-                    openvlsi::Shape shape{shapeId, layerId, std::nullopt, openvlsi::Rect{minX, minY, maxX - minX, maxY - minY},
-                                     std::move(layoutPoints)};
+                    openvlsi::Shape shape{shapeId, layerId, std::nullopt,
+                                          openvlsi::Rect{minX, minY, maxX - minX, maxY - minY},
+                                          std::move(layoutPoints)};
                     shape.name = groupName;
                     shape.textPolygon = true;
                     shape.textSource = groupText;
@@ -6537,7 +6571,7 @@ class DocumentWindow : public QMainWindow {
         try {
             project_->execute("create layout port", [&](openvlsi::Project &project) {
                 portId = openvlsi::addPort(project, activeLayoutId_, name, layerId, openvlsi::Rect{x, y, width, height},
-                                      openvlsi::PortDirection::inout, openvlsi::PortSide::left, 0, name);
+                                           openvlsi::PortDirection::inout, openvlsi::PortSide::left, 0, name);
             });
         } catch (const openvlsi::ProjectError &error) {
             QMessageBox::critical(this, QStringLiteral("Create Port"), QString::fromStdString(error.what()));
@@ -6582,7 +6616,7 @@ class DocumentWindow : public QMainWindow {
         const auto second = transform.apply(
             {childPort.rectangle.x + childPort.rectangle.width, childPort.rectangle.y + childPort.rectangle.height});
         const openvlsi::Rect rectangle{std::min(first.x, second.x), std::min(first.y, second.y),
-                                  std::abs(second.x - first.x), std::abs(second.y - first.y)};
+                                       std::abs(second.x - first.x), std::abs(second.y - first.y)};
         std::string name = childPort.name;
         for (int suffix = 2;; ++suffix) {
             const bool duplicate = std::any_of(parentIt->second.ports.begin(), parentIt->second.ports.end(),
@@ -6631,7 +6665,7 @@ class DocumentWindow : public QMainWindow {
         try {
             project_->execute("promote layout port", [&](openvlsi::Project &project) {
                 portId = openvlsi::addPort(project, activeLayoutId_, name, portLayer, rectangle, childPort.direction,
-                                      childPort.side, netId, childPort.label);
+                                           childPort.side, netId, childPort.label);
                 auto &port = project.layoutCells.at(activeLayoutId_).ports.at(portId);
                 port.sourceInstance = instanceId;
                 port.sourcePort = childPortId;
@@ -6669,15 +6703,16 @@ class DocumentWindow : public QMainWindow {
                                   QStringLiteral("Remove schematic '%1'?").arg(name),
                                   QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes)
             return;
-        project_->execute("remove schematic", [&](openvlsi::Project &project) { project.schematicCells.erase(cellId); });
+        project_->execute("remove schematic",
+                          [&](openvlsi::Project &project) { project.schematicCells.erase(cellId); });
         if (activeSchematicId_ == cellId)
             activeSchematicId_ = 0;
         refreshProject();
         statusBar()->showMessage(QStringLiteral("Schematic '%1' removed").arg(name));
     }
 
-    static bool layoutNameExists(const openvlsi::Project &project, const std::string &name, openvlsi::ObjectId exceptCell,
-                                 openvlsi::ObjectId exceptProcedural) {
+    static bool layoutNameExists(const openvlsi::Project &project, const std::string &name,
+                                 openvlsi::ObjectId exceptCell, openvlsi::ObjectId exceptProcedural) {
         for (const auto &[id, cell] : project.layoutCells)
             if (id != exceptCell && cell.name == name)
                 return true;
@@ -6738,7 +6773,8 @@ class DocumentWindow : public QMainWindow {
                     return;
                 for (const auto &[id, instance] : cellIt->second.instances)
                     if (id != instanceId && instance.name == name)
-                        throw openvlsi::ProjectError("layout.instance.name", "An instance with this name already exists");
+                        throw openvlsi::ProjectError("layout.instance.name",
+                                                     "An instance with this name already exists");
                 instanceIt->second.name = name;
             });
         } catch (const openvlsi::ProjectError &error) {
@@ -7147,7 +7183,8 @@ class DocumentWindow : public QMainWindow {
         if (referencePreviewKey_ == keyText)
             return;
         referencePreviewKey_ = keyText;
-        auto loaded = openvlsi::loadLayoutReferencePreview(*cell.reference, project_->project(), cell.pdk, cell.stack, root);
+        auto loaded =
+            openvlsi::loadLayoutReferencePreview(*cell.reference, project_->project(), cell.pdk, cell.stack, root);
         if (loaded.model.empty()) {
             referencePreviewModel_.reset();
             referencePreviewError_ =
@@ -7236,14 +7273,14 @@ class DocumentWindow : public QMainWindow {
         const auto styles = layerStylesFor(project);
         layoutCanvas_->setLayerStyles(styles);
         const auto deviceStyles =
-            layoutDevicesPanel_ ? openvlsi::LayoutRenderer::deviceStylesFor(project, layoutDevicesPanel_->library(), styles)
-                                : openvlsi::LayoutRenderer::DeviceStyleMap{};
+            layoutDevicesPanel_
+                ? openvlsi::LayoutRenderer::deviceStylesFor(project, layoutDevicesPanel_->library(), styles)
+                : openvlsi::LayoutRenderer::DeviceStyleMap{};
         layoutCanvas_->setDeviceLayerStyles(deviceStyles);
         // Filled primitives go through the tile renderer. Text and routed paths
         // stay as interactive items until their editing overlays are migrated.
         if (!layoutOnlyPorts_) {
-            auto tiledModel =
-                openvlsi::buildLayoutCellPreviewModel(project, cellIt->second, false, false, false);
+            auto tiledModel = openvlsi::buildLayoutCellPreviewModel(project, cellIt->second, false, false, false);
             std::erase_if(tiledModel.shapes, [](const openvlsi::LayoutPreviewShape &shape) {
                 return shape.kind != openvlsi::LayoutPreviewShape::Kind::polygon || shape.textGroup != 0;
             });
@@ -7347,9 +7384,10 @@ class DocumentWindow : public QMainWindow {
                 for (const auto &[memberId, member] : cellIt->second.shapes) {
                     if (member.textGroup != shape.textGroup || !layerVisible(member.layer) || member.polygon.size() < 3)
                         continue;
-                    const auto memberStyle = styles.contains(member.layer)
-                                                 ? styles.at(member.layer)
-                                                 : LayerStyle{openvlsi::uiColor(openvlsi::UiColor::Border1), Qt::SolidPattern};
+                    const auto memberStyle =
+                        styles.contains(member.layer)
+                            ? styles.at(member.layer)
+                            : LayerStyle{openvlsi::uiColor(openvlsi::UiColor::Border1), Qt::SolidPattern};
                     QPolygonF polygon;
                     polygon.reserve(static_cast<int>(member.polygon.size()));
                     for (const auto &point : member.polygon)
@@ -7384,11 +7422,10 @@ class DocumentWindow : public QMainWindow {
             }
             QGraphicsItem *item = nullptr;
             if (shape.isText()) {
-                item = createLayoutTextProxy(
-                    id, QString::fromStdString(shape.text),
-                    QRectF(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height, shape.rectangle.width,
-                           shape.rectangle.height),
-                    style, readOnly);
+                item = createLayoutTextProxy(id, QString::fromStdString(shape.text),
+                                             QRectF(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height,
+                                                    shape.rectangle.width, shape.rectangle.height),
+                                             style, readOnly);
                 item->setZValue(2.0);
                 layoutCanvas_->scene()->addItem(item);
             } else if (shape.isPath()) {
@@ -7455,11 +7492,10 @@ class DocumentWindow : public QMainWindow {
                 item = createLayoutShapePolygonProxy(id, polygon, style, readOnly);
                 layoutCanvas_->scene()->addItem(item);
             } else {
-                item = createLayoutShapeRectProxy(
-                    id,
-                    QRectF(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height, shape.rectangle.width,
-                           shape.rectangle.height),
-                    style, readOnly);
+                item = createLayoutShapeRectProxy(id,
+                                                  QRectF(shape.rectangle.x, -shape.rectangle.y - shape.rectangle.height,
+                                                         shape.rectangle.width, shape.rectangle.height),
+                                                  style, readOnly);
                 layoutCanvas_->scene()->addItem(item);
             }
             item->setData(0, QVariant::fromValue<qulonglong>(id));
@@ -7573,10 +7609,11 @@ class DocumentWindow : public QMainWindow {
                 openvlsi::LayoutCell wrapper;
                 wrapper.id = 0;
                 wrapper.instances.emplace(0, openvlsi::LayoutInstance{0, childIt->first, instance.name, instance.x,
-                                                                 instance.y, instance.orientation});
-                childModel = openvlsi::buildLayoutCellPreviewModel(
-                    project, wrapper, true, false, false, {},
-                    [this](const openvlsi::LayoutCell &referenceCell) { return referencePreviewForCell(referenceCell); });
+                                                                      instance.y, instance.orientation});
+                childModel = openvlsi::buildLayoutCellPreviewModel(project, wrapper, true, false, false, {},
+                                                                   [this](const openvlsi::LayoutCell &referenceCell) {
+                                                                       return referencePreviewForCell(referenceCell);
+                                                                   });
             } else {
                 childModel =
                     openvlsi::buildLayoutCellPreviewModel(project, childIt->second, true, false, false, {transform});
@@ -7663,8 +7700,8 @@ class DocumentWindow : public QMainWindow {
                 layoutConnectionSceneLine(project_->project(), cellIt->second, connection, plannedPins);
             if (!segment)
                 continue;
-            auto *item =
-                createLayoutPlannedConnectionItem(connectionId, *segment, openvlsi::uiColor(openvlsi::UiColor::Accent4));
+            auto *item = createLayoutPlannedConnectionItem(connectionId, *segment,
+                                                           openvlsi::uiColor(openvlsi::UiColor::Accent4));
             layoutCanvas_->scene()->addItem(item);
             if (const auto net = cellIt->second.nets.find(connection.net);
                 net != cellIt->second.nets.end() && !net->second.name.empty()) {
@@ -8036,7 +8073,7 @@ class DocumentWindow : public QMainWindow {
                         openvlsi::addPolygon(project, cellId, shape.layer, points, shape.net);
                     } else if (shape.isText()) {
                         openvlsi::addText(project, cellId, shape.layer, shape.rectangle.x + dx, shape.rectangle.y + dy,
-                                     shape.text, shape.rectangle.height, shape.net);
+                                          shape.text, shape.rectangle.height, shape.net);
                     } else {
                         auto rectangle = shape.rectangle;
                         rectangle.x += dx;
@@ -8156,7 +8193,7 @@ class DocumentWindow : public QMainWindow {
         try {
             project_->execute("create layout array", [&](openvlsi::Project &project) {
                 created = openvlsi::arrayLayoutShapes(project, activeLayoutId_, ids, rows->value(), columns->value(),
-                                                 pitchX->value(), pitchY->value());
+                                                      pitchX->value(), pitchY->value());
             });
         } catch (const openvlsi::ProjectError &error) {
             statusBar()->showMessage(
@@ -8408,9 +8445,9 @@ class DocumentWindow : public QMainWindow {
             auto model = cell.reference
                              ? projectLayoutDevicePreviewModel(cell)
                              : openvlsi::buildLayoutCellPreviewModel(project_->project(), cell, true, true, true, {},
-                                                                [this](const openvlsi::LayoutCell &referenceCell) {
-                                                                    return referencePreviewForCell(referenceCell);
-                                                                });
+                                                                     [this](const openvlsi::LayoutCell &referenceCell) {
+                                                                         return referencePreviewForCell(referenceCell);
+                                                                     });
             const auto layerVisible = [&](openvlsi::ObjectId layerId) {
                 const auto layer = project_->project().layers.find(layerId);
                 return layer == project_->project().layers.end() || layer->second.visible;
@@ -8526,20 +8563,18 @@ class DocumentWindow : public QMainWindow {
                                 schematicCellId = binding.schematicCell;
                                 schematicInstanceId = binding.schematicInstance;
                                 schematicInstance = QString::fromStdString(binding.schematicName);
-                                if (const auto cell =
-                                        project_->project().schematicCells.find(binding.schematicCell);
+                                if (const auto cell = project_->project().schematicCells.find(binding.schematicCell);
                                     cell != project_->project().schematicCells.end())
                                     schematicCell = QString::fromStdString(cell->second.name);
                                 break;
                             }
                         }
                         const auto element = plannedDeviceSpiceElement(project_->project(), planned);
-                        const auto elementName = element != 0
-                                                     ? QStringLiteral("SPICE element %1").arg(QChar(element))
-                                                     : QStringLiteral("Planned device");
-                        layoutPropertiesPanel_->setLayoutPlannedDevice(
-                            planned, schematicCellId, schematicInstanceId, schematicCell, schematicInstance, symbolName,
-                            elementName);
+                        const auto elementName = element != 0 ? QStringLiteral("SPICE element %1").arg(QChar(element))
+                                                              : QStringLiteral("Planned device");
+                        layoutPropertiesPanel_->setLayoutPlannedDevice(planned, schematicCellId, schematicInstanceId,
+                                                                       schematicCell, schematicInstance, symbolName,
+                                                                       elementName);
                         if (layoutRightTabs_)
                             layoutRightTabs_->setCurrentWidget(layoutPropertiesPanel_);
                         return;
@@ -8681,8 +8716,8 @@ class DocumentWindow : public QMainWindow {
             auto &cell = project.schematicCells.at(cellId);
             const auto id = project.nextId();
             cell.comments.emplace(id, openvlsi::SchematicComment{id, text.trimmed().toStdString(),
-                                                            static_cast<openvlsi::Coordinate>(position.x()),
-                                                            static_cast<openvlsi::Coordinate>(-position.y())});
+                                                                 static_cast<openvlsi::Coordinate>(position.x()),
+                                                                 static_cast<openvlsi::Coordinate>(-position.y())});
         });
         refreshProject();
     }
@@ -8737,10 +8772,10 @@ class DocumentWindow : public QMainWindow {
             auto &cell = project.schematicCells.at(cellId);
             const auto id = project.nextId();
             cell.nets.emplace(id, openvlsi::Net{id,
-                                           name.trimmed().toStdString(),
-                                           {},
-                                           static_cast<openvlsi::Coordinate>(position.x()),
-                                           static_cast<openvlsi::Coordinate>(-position.y())});
+                                                name.trimmed().toStdString(),
+                                                {},
+                                                static_cast<openvlsi::Coordinate>(position.x()),
+                                                static_cast<openvlsi::Coordinate>(-position.y())});
         });
         refreshProject();
     }
@@ -8896,9 +8931,9 @@ class DocumentWindow : public QMainWindow {
                 const auto instanceName =
                     nextInstanceName(project.schematicCells.at(cellId), definition.name.toStdString());
                 placedName = instanceName;
-                const auto instanceId = openvlsi::addSchematicInstance(project, cellId, symbolId, instanceName,
-                                                                  static_cast<openvlsi::Coordinate>(position.x()),
-                                                                  static_cast<openvlsi::Coordinate>(-position.y()));
+                const auto instanceId = openvlsi::addSchematicInstance(
+                    project, cellId, symbolId, instanceName, static_cast<openvlsi::Coordinate>(position.x()),
+                    static_cast<openvlsi::Coordinate>(-position.y()));
                 // Seed the symbol's default parameters (resistance, capacitance,
                 // ...) so they are editable in the properties panel right away.
                 auto &placedInstance = project.schematicCells.at(cellId).instances.at(instanceId);
@@ -8932,21 +8967,21 @@ class DocumentWindow : public QMainWindow {
                     continue;
                 return LayoutCounterpart{cell.id, id, openvlsi::LvsObjectKind::plannedDevice,
                                          QStringLiteral("%1 / %2").arg(QString::fromStdString(cell.name),
-                                                                        QString::fromStdString(device.name))};
+                                                                       QString::fromStdString(device.name))};
             }
             for (const auto &[id, instance] : cell.instances) {
                 if (instance.schematicInstance != instanceId)
                     continue;
                 return LayoutCounterpart{cell.id, id, openvlsi::LvsObjectKind::instance,
                                          QStringLiteral("%1 / %2").arg(QString::fromStdString(cell.name),
-                                                                        QString::fromStdString(instance.name))};
+                                                                       QString::fromStdString(instance.name))};
             }
             for (const auto &[id, port] : cell.ports) {
                 if (port.schematicInstance != instanceId)
                     continue;
                 return LayoutCounterpart{cell.id, id, openvlsi::LvsObjectKind::port,
                                          QStringLiteral("%1 / %2").arg(QString::fromStdString(cell.name),
-                                                                        QString::fromStdString(port.name))};
+                                                                       QString::fromStdString(port.name))};
             }
             return std::nullopt;
         };
@@ -9024,8 +9059,8 @@ class DocumentWindow : public QMainWindow {
                 QStringLiteral("Selection: %1 (%2)").arg(QString::fromStdString(instance->second.name), type));
             schematicPropertiesPanel_->setInstance(instance->second, symbolName, symbolSvg, iconEditable);
             if (const auto counterpart = findLayoutCounterpart(cellId, instanceId)) {
-                schematicPropertiesPanel_->setLayoutLink(counterpart->cell, counterpart->object,
-                                                         counterpart->kind, counterpart->label);
+                schematicPropertiesPanel_->setLayoutLink(counterpart->cell, counterpart->object, counterpart->kind,
+                                                         counterpart->label);
             }
             return;
         }
@@ -9372,7 +9407,8 @@ class DocumentWindow : public QMainWindow {
                                      .arg(QString::fromStdString(deviceName)));
     }
 
-    void renameInstanceParameter(openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name) {
+    void renameInstanceParameter(openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId,
+                                 const std::string &name) {
         if (!project_ || instanceId == 0 || parameterId == 0 || name.empty())
             return;
         try {
@@ -9669,8 +9705,9 @@ class DocumentWindow : public QMainWindow {
         const auto simulation = project_->project().simulations.find(simId);
         if (simulation == project_->project().simulations.end() || graphId == 0)
             return;
-        const auto graphIt = std::find_if(simulation->second.graphs.begin(), simulation->second.graphs.end(),
-                                          [graphId](const openvlsi::SimulationGraph &graph) { return graph.id == graphId; });
+        const auto graphIt =
+            std::find_if(simulation->second.graphs.begin(), simulation->second.graphs.end(),
+                         [graphId](const openvlsi::SimulationGraph &graph) { return graph.id == graphId; });
         if (graphIt == simulation->second.graphs.end())
             return;
         const auto root = projectPath_.isEmpty()
@@ -10186,7 +10223,7 @@ class DocumentWindow : public QMainWindow {
         try {
             project_->execute("add SystemVerilog testbench", [&](openvlsi::Project &project) {
                 testbenchId = openvlsi::createSystemVerilogCell(project, name.trimmed().toStdString(), pdk,
-                                                           systemVerilogTemplate(name, true).toStdString());
+                                                                systemVerilogTemplate(name, true).toStdString());
                 const auto baseName = name.toStdString() + " Simulation";
                 auto simulationName = baseName;
                 const auto simulationNameExists = [&project](const std::string &candidate) {
@@ -10718,7 +10755,8 @@ class DocumentWindow : public QMainWindow {
         try {
             project_->execute("add simulation script", [&](openvlsi::Project &project) {
                 newId = project.nextId();
-                project.reports.emplace(newId, openvlsi::ProjectReport{newId, name.toStdString(), relative.toStdString()});
+                project.reports.emplace(newId,
+                                        openvlsi::ProjectReport{newId, name.toStdString(), relative.toStdString()});
             });
             project_->setLastHistoryLabel("Added simulation script " + name.toStdString());
             activeReportId_ = newId;
@@ -11126,7 +11164,8 @@ class DocumentWindow : public QMainWindow {
         statusBar()->showMessage(QStringLiteral("Simulation experiment settings saved"));
     }
 
-    openvlsi::SimulationRequest buildSimulationRequest(const openvlsi::SimulationItem &sim, QStringList &netlistNotes) const {
+    openvlsi::SimulationRequest buildSimulationRequest(const openvlsi::SimulationItem &sim,
+                                                       QStringList &netlistNotes) const {
         const auto root = projectPath_.isEmpty()
                               ? std::filesystem::path{}
                               : std::filesystem::path(QFileInfo(projectPath_).absolutePath().toStdString());
@@ -11392,10 +11431,10 @@ class DocumentWindow : public QMainWindow {
         const auto &project = project_->project();
         if (digitalTestbenchList_) {
             QSignalBlocker blocker(digitalTestbenchList_);
-            const auto previous =
-                digitalTestbenchList_->currentItem()
-                    ? static_cast<openvlsi::ObjectId>(digitalTestbenchList_->currentItem()->data(Qt::UserRole).toULongLong())
-                    : openvlsi::ObjectId{0};
+            const auto previous = digitalTestbenchList_->currentItem()
+                                      ? static_cast<openvlsi::ObjectId>(
+                                            digitalTestbenchList_->currentItem()->data(Qt::UserRole).toULongLong())
+                                      : openvlsi::ObjectId{0};
             digitalTestbenchList_->clear();
             std::vector<std::pair<std::string, openvlsi::ObjectId>> entries;
             for (const auto &[id, simulation] : project.simulations) {
@@ -11547,7 +11586,7 @@ class DocumentWindow : public QMainWindow {
             for (const auto &port : parsed.module.ports) {
                 QString direction = port.direction == openvlsi::HdlPortDirection::input    ? QStringLiteral("input")
                                     : port.direction == openvlsi::HdlPortDirection::output ? QStringLiteral("output")
-                                                                                      : QStringLiteral("inout");
+                                                                                           : QStringLiteral("inout");
                 QString text = direction;
                 if (port.real)
                     text += QStringLiteral(" real");
@@ -11899,10 +11938,12 @@ class DocumentWindow : public QMainWindow {
             return;
         }
         const auto timeout = request.simulator == "mixed" ? std::chrono::seconds(120) : std::chrono::seconds(10);
-        auto result = openvlsi::SimulationRunner().run(request, timeout, [this](const openvlsi::SimulationProgress &progress) {
-            if (!progress.message.empty())
-                logMessage(openvlsi::logging::simulation, spdlog::level::info, QString::fromStdString(progress.message));
-        });
+        auto result =
+            openvlsi::SimulationRunner().run(request, timeout, [this](const openvlsi::SimulationProgress &progress) {
+                if (!progress.message.empty())
+                    logMessage(openvlsi::logging::simulation, spdlog::level::info,
+                               QString::fromStdString(progress.message));
+            });
 
         // Populate empty capture and graph fields from the generated traces so
         // the first run produces a usable plot, including for digital VCDs.
@@ -12065,7 +12106,7 @@ class DocumentWindow : public QMainWindow {
         drcLog_.clear();
         const auto topCell = flattened ? std::string{"TOP"} : openvlsi::LayoutInterchange::gdsStructureName(cell.name);
         const openvlsi::GdsCheckOptions options{gdsPath.toStdString(), reportPath.toStdString(), processName, topCell,
-                                           "main"};
+                                                "main"};
         QStringList arguments;
         for (const auto &argument : openvlsi::gdsCheckArguments(options))
             arguments << QString::fromStdString(argument);
@@ -12209,8 +12250,8 @@ class DocumentWindow : public QMainWindow {
                 layoutCanvas_->setTool(LayoutCanvas::Tool::select);
                 if (ref.kind == openvlsi::LvsObjectKind::instance && cell.instances.contains(ref.id)) {
                     layoutCanvas_->selectLayoutInstance(ref.id);
-                } else if (ref.kind == openvlsi::LvsObjectKind::plannedDevice || ref.kind == openvlsi::LvsObjectKind::shape ||
-                           ref.kind == openvlsi::LvsObjectKind::port) {
+                } else if (ref.kind == openvlsi::LvsObjectKind::plannedDevice ||
+                           ref.kind == openvlsi::LvsObjectKind::shape || ref.kind == openvlsi::LvsObjectKind::port) {
                     selectLayoutShapeItem(ref.id);
                 } else if (ref.id != 0 && (cell.shapes.contains(ref.id) || cell.ports.contains(ref.id))) {
                     selectLayoutShapeItem(ref.id);
@@ -12355,8 +12396,9 @@ class DocumentWindow : public QMainWindow {
         if (!project.layoutCells.contains(layoutCellId))
             return;
         try {
-            project_->execute("unbind layout device",
-                              [&](openvlsi::Project &p) { openvlsi::unbindLayoutDevice(p, layoutCellId, match.layout->id); });
+            project_->execute("unbind layout device", [&](openvlsi::Project &p) {
+                openvlsi::unbindLayoutDevice(p, layoutCellId, match.layout->id);
+            });
         } catch (const openvlsi::ProjectError &error) {
             statusBar()->showMessage(
                 QStringLiteral("Clear binding failed: %1").arg(QString::fromStdString(error.what())), 5000);
@@ -12396,7 +12438,8 @@ class DocumentWindow : public QMainWindow {
                 .arg(QString::fromStdString(match.schematic->name), QString::fromStdString(match.layout->name)));
     }
 
-    std::optional<openvlsi::LvsObjectRef> lvsLayoutObjectRef(openvlsi::ObjectId layoutCellId, openvlsi::ObjectId objectId) {
+    std::optional<openvlsi::LvsObjectRef> lvsLayoutObjectRef(openvlsi::ObjectId layoutCellId,
+                                                             openvlsi::ObjectId objectId) {
         if (!project_)
             return std::nullopt;
         const auto cell = project_->project().layoutCells.find(layoutCellId);
@@ -12417,13 +12460,15 @@ class DocumentWindow : public QMainWindow {
             ref.cell = layoutCellId;
             ref.id = objectId;
             ref.name = planned->second.name;
-            ref.bounds = openvlsi::Rect{planned->second.x, planned->second.y, planned->second.width, planned->second.height};
+            ref.bounds =
+                openvlsi::Rect{planned->second.x, planned->second.y, planned->second.width, planned->second.height};
             return ref;
         }
         return std::nullopt;
     }
 
-    std::optional<openvlsi::LvsDeviceMatch> lvsMatchForLayoutObject(openvlsi::ObjectId layoutCellId, openvlsi::ObjectId objectId) {
+    std::optional<openvlsi::LvsDeviceMatch> lvsMatchForLayoutObject(openvlsi::ObjectId layoutCellId,
+                                                                    openvlsi::ObjectId objectId) {
         if (!lastLvsReport_)
             return std::nullopt;
         for (const auto &match : lastLvsReport_->devices) {
@@ -12488,11 +12533,12 @@ class DocumentWindow : public QMainWindow {
     }
 
     std::optional<openvlsi::LayoutDeviceBinding> bindingForSchematicInstance(openvlsi::ObjectId schematicInstance,
-                                                                        openvlsi::ObjectId &layoutCell) {
+                                                                             openvlsi::ObjectId &layoutCell) {
         if (!project_)
             return std::nullopt;
         for (const auto &[layoutId, __] : project_->project().layoutCells) {
-            for (const auto &binding : openvlsi::layoutDeviceBindings(project_->project(), layoutId, activeSchematicId_)) {
+            for (const auto &binding :
+                 openvlsi::layoutDeviceBindings(project_->project(), layoutId, activeSchematicId_)) {
                 if (binding.schematicInstance == schematicInstance) {
                     layoutCell = layoutId;
                     return binding;
@@ -12519,15 +12565,15 @@ class DocumentWindow : public QMainWindow {
             const auto &cell = project_->project().layoutCells.at(layoutCell);
             openvlsi::LvsObjectRef ref;
             ref.kind = binding->kind == openvlsi::LayoutDeviceKind::instance ? openvlsi::LvsObjectKind::instance
-                                                                        : openvlsi::LvsObjectKind::plannedDevice;
+                                                                             : openvlsi::LvsObjectKind::plannedDevice;
             ref.cell = layoutCell;
             ref.id = binding->layoutObject;
             ref.name = binding->layoutName;
             if (binding->kind == openvlsi::LayoutDeviceKind::plannedDevice) {
                 if (const auto planned = cell.plannedDevices.find(binding->layoutObject);
                     planned != cell.plannedDevices.end())
-                    ref.bounds =
-                        openvlsi::Rect{planned->second.x, planned->second.y, planned->second.width, planned->second.height};
+                    ref.bounds = openvlsi::Rect{planned->second.x, planned->second.y, planned->second.width,
+                                                planned->second.height};
             }
             focusLvsObject(ref);
             return;
@@ -12546,8 +12592,9 @@ class DocumentWindow : public QMainWindow {
             return;
         }
         try {
-            project_->execute("clear layout device link",
-                              [&](openvlsi::Project &p) { openvlsi::unbindLayoutDevice(p, layoutCell, binding->layoutObject); });
+            project_->execute("clear layout device link", [&](openvlsi::Project &p) {
+                openvlsi::unbindLayoutDevice(p, layoutCell, binding->layoutObject);
+            });
         } catch (const openvlsi::ProjectError &error) {
             statusBar()->showMessage(
                 QStringLiteral("Clear binding failed: %1").arg(QString::fromStdString(error.what())), 5000);
@@ -12619,8 +12666,8 @@ class DocumentWindow : public QMainWindow {
             return;
         try {
             project_->execute("bind schematic device", [&](openvlsi::Project &p) {
-                openvlsi::bindLayoutDevice(p, layoutCell, choices[static_cast<std::size_t>(index)].id, activeSchematicId_,
-                                      schematicInstance);
+                openvlsi::bindLayoutDevice(p, layoutCell, choices[static_cast<std::size_t>(index)].id,
+                                           activeSchematicId_, schematicInstance);
             });
         } catch (const openvlsi::ProjectError &error) {
             statusBar()->showMessage(QStringLiteral("Bind failed: %1").arg(QString::fromStdString(error.what())), 5000);
@@ -12837,8 +12884,9 @@ class DocumentWindow : public QMainWindow {
 
         try {
             openvlsi::PexReport report;
-            project_->execute("extract layout parasitics",
-                              [&](openvlsi::Project &mutableProject) { report = openvlsi::runPex(mutableProject, layoutId); });
+            project_->execute("extract layout parasitics", [&](openvlsi::Project &mutableProject) {
+                report = openvlsi::runPex(mutableProject, layoutId);
+            });
             project_->setLastHistoryLabel("Extracted parasitics from " + report.layout);
             activeSchematicId_ = report.schematicCell;
             refreshProject();
@@ -12951,6 +12999,10 @@ class DocumentWindow : public QMainWindow {
             restored.proceduralLayouts = entries[position].project.proceduralLayouts;
         }
         project_->replaceProject(std::move(restored));
+        // replaceProject clears the global history and resets its position to 0; re-base the sync
+        // counter so syncSectionHistories does not mistake it for a history rewind and wipe both
+        // section histories.
+        syncedGlobalHistoryPosition_ = project_->historyPosition();
         schematicRouteCache_.clear();
         if (schematic)
             schematicHistoryPosition_ = position;
@@ -13143,7 +13195,8 @@ class DocumentWindow : public QMainWindow {
             return;
         if (schematicCellTabs_) {
             for (int index = 0; index < schematicCellTabs_->count(); ++index) {
-                const auto id = static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index).toULongLong());
+                const auto id =
+                    static_cast<openvlsi::ObjectId>(schematicCellTabs_->tabBar()->tabData(index).toULongLong());
                 const auto cell = project_->project().schematicCells.find(id);
                 if (cell == project_->project().schematicCells.end())
                     continue;
@@ -13155,7 +13208,8 @@ class DocumentWindow : public QMainWindow {
         }
         if (layoutCellTabs_) {
             for (int index = 0; index < layoutCellTabs_->count(); ++index) {
-                const auto id = static_cast<openvlsi::ObjectId>(layoutCellTabs_->tabBar()->tabData(index).toULongLong());
+                const auto id =
+                    static_cast<openvlsi::ObjectId>(layoutCellTabs_->tabBar()->tabData(index).toULongLong());
                 const auto procedural = project_->project().proceduralLayouts.find(id);
                 if (procedural != project_->project().proceduralLayouts.end()) {
                     const bool conflict = conflictedProceduralFiles_.contains(id);
@@ -13256,8 +13310,9 @@ class DocumentWindow : public QMainWindow {
                     new QWidget, fileTabLabel(QString::fromStdString(cell.name), schematicFileExtension(cell),
                                               schematicFileDirty(id), conflictedSchematicFiles_.contains(id)));
                 schematicCellTabs_->tabBar()->setTabData(tab, QVariant::fromValue<qulonglong>(id));
-                const auto pdk = cell.pdk.empty() || cell.pdk == openvlsi::genericPdkId ? QStringLiteral("Generic PDK")
-                                                                                   : QString::fromStdString(cell.pdk);
+                const auto pdk = cell.pdk.empty() || cell.pdk == openvlsi::genericPdkId
+                                     ? QStringLiteral("Generic PDK")
+                                     : QString::fromStdString(cell.pdk);
                 const auto tooltip =
                     cell.systemVerilogSchematic
                         ? QStringLiteral("SystemVerilog · PDK: %1").arg(pdk)
@@ -13268,8 +13323,8 @@ class DocumentWindow : public QMainWindow {
             int iconTab = -1;
             if (iconEditorOpen_) {
                 iconTab = schematicCellTabs_->count();
-                schematicCellTabs_->addTab(new QWidget,
-                                           QStringLiteral("Icon — %1").arg(QString::fromStdString(iconEditorSymbolName_)));
+                schematicCellTabs_->addTab(
+                    new QWidget, QStringLiteral("Icon — %1").arg(QString::fromStdString(iconEditorSymbolName_)));
                 schematicCellTabs_->tabBar()->setTabData(iconTab, QVariant::fromValue<qulonglong>(0));
                 schematicCellTabs_->setTabIcon(iconTab, openvlsi::lucideIcon(QStringLiteral("image"), 16));
                 schematicCellTabs_->setTabToolTip(iconTab, QStringLiteral("Edit the icon of this schematic block"));
@@ -13574,7 +13629,8 @@ class DocumentWindow : public QMainWindow {
         bool onRight = false;
     };
 
-    static SchematicValueLabel schematicValueLabel(const openvlsi::Symbol &symbol, const openvlsi::SchematicInstance &instance) {
+    static SchematicValueLabel schematicValueLabel(const openvlsi::Symbol &symbol,
+                                                   const openvlsi::SchematicInstance &instance) {
         if (const auto value = instanceParameter(instance, {"resistance"}))
             return {QString::fromStdString(*value), false};
         if (const auto value = instanceParameter(instance, {"capacitance"}))
@@ -13939,7 +13995,8 @@ class DocumentWindow : public QMainWindow {
     }
 
     bool schematicBranchValid(const SchematicBranchRoute &branch,
-                              const std::map<openvlsi::ObjectId, SchematicPinView> &pinViews, QGraphicsScene *scene) const {
+                              const std::map<openvlsi::ObjectId, SchematicPinView> &pinViews,
+                              QGraphicsScene *scene) const {
         const auto from = pinViews.find(branch.fromPin);
         const auto to = pinViews.find(branch.toPin);
         if (from == pinViews.end() || to == pinViews.end() || branch.fromPin == branch.toPin)
@@ -14081,7 +14138,8 @@ class DocumentWindow : public QMainWindow {
     }
 
     void reconcileSchematicRoutes(openvlsi::ObjectId cellId, const openvlsi::SchematicCell &cell,
-                                  const std::map<openvlsi::ObjectId, SchematicPinView> &pinViews, QGraphicsScene *scene) {
+                                  const std::map<openvlsi::ObjectId, SchematicPinView> &pinViews,
+                                  QGraphicsScene *scene) {
         auto &cellCache = schematicRouteCache_[cellId];
         for (auto entry = cellCache.begin(); entry != cellCache.end();) {
             if (!cell.nets.contains(entry->first))
@@ -14567,8 +14625,7 @@ class DocumentWindow : public QMainWindow {
         // this parent menu, so those actions must be ignored or the submenu
         // would hide as soon as the cursor reaches a theme entry.
         connect(settingsMenu, &QMenu::hovered, settingsMenu, [appearanceMenu](QAction *action) {
-            if (!action || action == appearanceMenu->menuAction() ||
-                appearanceMenu->actions().contains(action))
+            if (!action || action == appearanceMenu->menuAction() || appearanceMenu->actions().contains(action))
                 return;
             if (appearanceMenu->isVisible())
                 appearanceMenu->hide();
@@ -14584,7 +14641,8 @@ class DocumentWindow : public QMainWindow {
         helpMenu->addAction(shortcutsAction);
         auto *aboutAction = addCommand(QStringLiteral("About OpenVLSI"));
         helpMenu->addAction(aboutAction);
-        connect(shortcutsAction, &QAction::triggered, this, [this] { openvlsi::showShortcutSettings(this, shortcuts_); });
+        connect(shortcutsAction, &QAction::triggered, this,
+                [this] { openvlsi::showShortcutSettings(this, shortcuts_); });
         connect(aboutAction, &QAction::triggered, this, [this] {
             const auto info = openvlsi::buildInfo();
             QMessageBox::about(this, QStringLiteral("About OpenVLSI"),
@@ -14687,7 +14745,8 @@ class DocumentWindow : public QMainWindow {
         activityPanel_->setOnLvsObjectActivated([this](const openvlsi::LvsObjectRef &ref) { focusLvsObject(ref); });
         activityPanel_->setOnLvsBindDevice([this](const openvlsi::LvsDeviceMatch &match) { bindLvsDevice(match); });
         activityPanel_->setOnLvsUnbindDevice([this](const openvlsi::LvsDeviceMatch &match) { unbindLvsDevice(match); });
-        activityPanel_->setOnLvsPromoteDevice([this](const openvlsi::LvsDeviceMatch &match) { promoteLvsDevice(match); });
+        activityPanel_->setOnLvsPromoteDevice(
+            [this](const openvlsi::LvsDeviceMatch &match) { promoteLvsDevice(match); });
         activityPanel_->setOnGenerateTimingReport([this] {
             if (!implementationController_ || !physicalDesignPage_)
                 return;
@@ -14943,9 +15002,9 @@ class DocumentWindow : public QMainWindow {
                     }
                     for (const auto &[id, cell] : project_->project().layoutCells) {
                         layoutsExist = true;
-                        candidates.emplace_back(id, fileTabLabel(QString::fromStdString(cell.name),
-                                                                 QStringLiteral("ovlay"), layoutFileDirty(id),
-                                                                 conflictedLayoutFiles_.contains(id)));
+                        candidates.emplace_back(id,
+                                                fileTabLabel(QString::fromStdString(cell.name), QStringLiteral("ovlay"),
+                                                             layoutFileDirty(id), conflictedLayoutFiles_.contains(id)));
                     }
                 }
                 layoutEmptyPanel_->setOpenCandidates(candidates, layoutsExist);
@@ -14982,8 +15041,10 @@ class DocumentWindow : public QMainWindow {
         schematicHierarchy_->setHideSystemVerilog(true);
         schematicHierarchy_->setOnAddClicked([this] { showAddSchematicMenu(); });
         schematicHierarchy_->setOnRemoveClicked([this](openvlsi::ObjectId id) { removeSchematic(id); });
-        schematicHierarchy_->setOnMakeLayoutFromSchematic([this](openvlsi::ObjectId id) { makeLayoutFromSchematic(id); });
-        schematicHierarchy_->setOnLinkSchematicToLayout([this](openvlsi::ObjectId id) { linkSchematicToLayoutDialog(id); });
+        schematicHierarchy_->setOnMakeLayoutFromSchematic(
+            [this](openvlsi::ObjectId id) { makeLayoutFromSchematic(id); });
+        schematicHierarchy_->setOnLinkSchematicToLayout(
+            [this](openvlsi::ObjectId id) { linkSchematicToLayoutDialog(id); });
         schematicHierarchy_->setOnActivateSchematic([this](openvlsi::ObjectId id) { selectSchematicTab(id); });
         schematicSymbolsPanel_ = new SymbolsPanel;
         schematicSymbolsPanel_->setOnSelectionChanged([this] {
@@ -15078,9 +15139,8 @@ class DocumentWindow : public QMainWindow {
             [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name,
                    const std::string &value) { updateInstanceParameter(instanceId, parameterId, name, value); });
         schematicPropertiesPanel_->setOnCellParameterChanged(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name, const std::string &value) {
-                updateSchematicParameter(cellId, parameterId, name, value);
-            });
+            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name,
+                   const std::string &value) { updateSchematicParameter(cellId, parameterId, name, value); });
         schematicPropertiesPanel_->setOnParameterRenamed(
             [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name) {
                 renameInstanceParameter(instanceId, parameterId, name);
@@ -15129,7 +15189,8 @@ class DocumentWindow : public QMainWindow {
             activeLayoutId_ = id;
             runPex();
         });
-        layoutHierarchy_->setOnLinkLayoutToSchematic([this](openvlsi::ObjectId id) { linkLayoutToSchematicDialog(id); });
+        layoutHierarchy_->setOnLinkLayoutToSchematic(
+            [this](openvlsi::ObjectId id) { linkLayoutToSchematicDialog(id); });
         layoutHierarchy_->setOnUnlinkLayoutFromSchematic([this](openvlsi::ObjectId id) { unlinkLayoutSchematic(id); });
         layoutHierarchy_->setOnInstanceSelected([this](openvlsi::ObjectId ownerId, openvlsi::ObjectId instanceId) {
             selectLayoutInstanceFromHierarchy(ownerId, instanceId);
@@ -15140,10 +15201,12 @@ class DocumentWindow : public QMainWindow {
         layoutHierarchy_->setOnActivatePort([this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId) {
             QTimer::singleShot(0, this, [this, cellId, portId] { selectLayoutPort(cellId, portId); });
         });
-        layoutHierarchy_->setOnPortVisibilityChanged([this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId, bool visible) {
-            setLayoutPortVisible(cellId, portId, visible);
-        });
-        layoutHierarchy_->setOnRegenerateProceduralLayout([this](openvlsi::ObjectId id) { regenerateProceduralLayout(id); });
+        layoutHierarchy_->setOnPortVisibilityChanged(
+            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId, bool visible) {
+                setLayoutPortVisible(cellId, portId, visible);
+            });
+        layoutHierarchy_->setOnRegenerateProceduralLayout(
+            [this](openvlsi::ObjectId id) { regenerateProceduralLayout(id); });
         layoutHierarchy_->setOnRenameLayout(
             [this](openvlsi::ObjectId id, const std::string &name) { renameLayoutCell(id, name); });
         layoutHierarchy_->setOnRenameProceduralLayout(
@@ -15248,9 +15311,8 @@ class DocumentWindow : public QMainWindow {
                 focusLvsObject(ref);
             });
         layoutPropertiesPanel_->setOnLayoutCellParameterChanged(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name, const std::string &value) {
-                updateLayoutCellParameter(cellId, parameterId, name, value);
-            });
+            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name,
+                   const std::string &value) { updateLayoutCellParameter(cellId, parameterId, name, value); });
         layoutPropertiesPanel_->setOnLayoutDeviceParameterChanged(
             [this](const std::string &deviceName, const std::string &name, const std::string &value) {
                 updateLayoutDeviceParameter(deviceName, name, value);
@@ -15266,8 +15328,9 @@ class DocumentWindow : public QMainWindow {
             if (gridStatusLabel_)
                 gridStatusLabel_->setText(QStringLiteral("Grid: %1").arg(spacing));
         });
-        layoutPropertiesPanel_->setOnLayoutShapeSizeChanged(
-            [this](openvlsi::ObjectId shapeId, int width, int height) { resizeLayoutRectangle(shapeId, width, height); });
+        layoutPropertiesPanel_->setOnLayoutShapeSizeChanged([this](openvlsi::ObjectId shapeId, int width, int height) {
+            resizeLayoutRectangle(shapeId, width, height);
+        });
         layoutPropertiesPanel_->setOnLayoutPathPointChanged(
             [this](openvlsi::ObjectId shapeId, int pointIndex, int x, int y) {
                 moveLayoutPathPoints(shapeId, {pointIndex}, {QPointF(static_cast<qreal>(x), static_cast<qreal>(-y))});
@@ -15682,7 +15745,8 @@ class DocumentWindow : public QMainWindow {
             QStringLiteral("Select a SystemVerilog testbench file in the Explorer, or create a new testbench to "
                            "edit its source and run its simulation."));
         emptyDescription->setWordWrap(true);
-        emptyDescription->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+        emptyDescription->setStyleSheet(
+            QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
         emptyLayout->addWidget(emptyDescription);
         auto *createRow = new QHBoxLayout;
         auto *createTestbenchButton = new QPushButton(QStringLiteral("SystemVerilog Testbench"));
@@ -16075,9 +16139,10 @@ class DocumentWindow : public QMainWindow {
         physicalDesignPage_ = new PhysicalDesignPage(implementationController_);
         for (auto *page : physicalDesignPage_->pages()) {
             const auto pageStage = page->stage();
-            page->setApplyConfigCallback([this, pageStage](openvlsi::ObjectId id, const openvlsi::ImplementationConfig &config) {
-                applyStageConfig(id, config, pageStage);
-            });
+            page->setApplyConfigCallback(
+                [this, pageStage](openvlsi::ObjectId id, const openvlsi::ImplementationConfig &config) {
+                    applyStageConfig(id, config, pageStage);
+                });
             page->setDrcReportCallback([this](const openvlsi::VerificationReport &report, const QString &stageLabel) {
                 if (drcProcess_ && drcProcess_->state() != QProcess::NotRunning)
                     return;
@@ -16345,7 +16410,8 @@ class DocumentWindow : public QMainWindow {
                         if (first == 0 && second == 0) {
                             finalNet = project.nextId();
                             cell.nets.emplace(
-                                finalNet, openvlsi::Net{finalNet, "N" + std::to_string(finalNet), {firstPin, secondPin}});
+                                finalNet,
+                                openvlsi::Net{finalNet, "N" + std::to_string(finalNet), {firstPin, secondPin}});
                         } else if (first != 0 && second == 0) {
                             finalNet = first;
                             auto &pins = cell.nets.at(first).pins;
@@ -16462,6 +16528,104 @@ class DocumentWindow : public QMainWindow {
                 if (changed)
                     refreshProject();
             });
+            schematicCanvas_->setCutConnectionCallback([this](openvlsi::ObjectId netId, openvlsi::ObjectId fromPin,
+                                                              openvlsi::ObjectId toPin) {
+                if (!project_)
+                    return false;
+                auto cellIt = project_->project().schematicCells.find(activeSchematicId_);
+                if (cellIt == project_->project().schematicCells.end())
+                    cellIt = project_->project().schematicCells.begin();
+                if (cellIt == project_->project().schematicCells.end()) {
+                    statusBar()->showMessage(QStringLiteral("Cut connection failed: no schematic is open"), 5000);
+                    return false;
+                }
+                const auto cellId = cellIt->first;
+                const auto netIt = cellIt->second.nets.find(netId);
+                if (netIt == cellIt->second.nets.end()) {
+                    statusBar()->showMessage(
+                        QStringLiteral("Cut connection failed: the wire is no longer part of this net"), 5000);
+                    return false;
+                }
+                const auto originalName = QString::fromStdString(netIt->second.name);
+                std::vector<openvlsi::SchematicNetBranch> branches;
+                std::optional<SchematicNetRoute> oldRoute;
+                if (const auto cellRoutes = schematicRouteCache_.find(cellId);
+                    cellRoutes != schematicRouteCache_.end()) {
+                    if (const auto netRoute = cellRoutes->second.find(netId); netRoute != cellRoutes->second.end()) {
+                        oldRoute = netRoute->second;
+                        for (const auto &branch : netRoute->second.branches)
+                            branches.push_back({branch.fromPin, branch.toPin});
+                    }
+                }
+                openvlsi::SchematicNetSplitResult split;
+                bool changed = false;
+                try {
+                    project_->execute("cut schematic connection", [&](openvlsi::Project &project) {
+                        split = openvlsi::splitSchematicNet(project, cellId, netId, fromPin, toPin, branches);
+                        if (!split.changed)
+                            return;
+                        changed = true;
+                        updateAutomaticNetLabelPositions(project);
+                    });
+                } catch (const openvlsi::ProjectError &error) {
+                    statusBar()->showMessage(
+                        QStringLiteral("Cut connection failed: %1").arg(QString::fromStdString(error.what())), 5000);
+                    return false;
+                }
+                if (!changed) {
+                    statusBar()->showMessage(
+                        QStringLiteral("Cut connection failed: the wire branch is no longer part of this net"), 5000);
+                    return false;
+                }
+                const auto routeMatches = [](const SchematicBranchRoute &route,
+                                             const std::vector<openvlsi::SchematicNetBranch> &kept) {
+                    for (const auto &branch : kept) {
+                        if ((route.fromPin == branch.fromPin && route.toPin == branch.toPin) ||
+                            (route.fromPin == branch.toPin && route.toPin == branch.fromPin))
+                            return true;
+                    }
+                    return false;
+                };
+                if (oldRoute) {
+                    std::vector<SchematicBranchRoute> originalRoutes;
+                    std::vector<SchematicBranchRoute> newRoutes;
+                    for (const auto &route : oldRoute->branches) {
+                        if (routeMatches(route, split.originalBranches))
+                            originalRoutes.push_back(route);
+                        else if (routeMatches(route, split.newBranches))
+                            newRoutes.push_back(route);
+                    }
+                    if (split.originalRemoved)
+                        schematicRouteCache_[cellId].erase(netId);
+                    else
+                        schematicRouteCache_[cellId][netId].branches = std::move(originalRoutes);
+                    if (split.newNetId != 0)
+                        schematicRouteCache_[cellId][split.newNetId].branches = std::move(newRoutes);
+                }
+                const auto &updatedCell = project_->project().schematicCells.at(cellId);
+                if (split.newNetId != 0) {
+                    const auto newName = QString::fromStdString(updatedCell.nets.at(split.newNetId).name);
+                    statusBar()->showMessage(
+                        QStringLiteral("Cut connection: split net into %1 (%2 pins) and %3 (%4 pins)")
+                            .arg(originalName)
+                            .arg(static_cast<int>(split.originalPins.size()))
+                            .arg(newName)
+                            .arg(static_cast<int>(split.newPins.size())),
+                        5000);
+                } else if (split.originalRemoved) {
+                    statusBar()->showMessage(QStringLiteral("Cut connection: net %1 disconnected (%2 pins unconnected)")
+                                                 .arg(originalName)
+                                                 .arg(static_cast<int>(split.disconnectedPins.size())),
+                                             5000);
+                } else {
+                    statusBar()->showMessage(QStringLiteral("Cut connection: %1 pin(s) disconnected; %2 remains")
+                                                 .arg(static_cast<int>(split.disconnectedPins.size()))
+                                                 .arg(originalName),
+                                             5000);
+                }
+                refreshProject();
+                return true;
+            });
             schematicCanvas_->setNetLabelMovedCallback(
                 [this](openvlsi::ObjectId netId, const openvlsi::NetLabelAnchor &anchor, QPointF position) {
                     if (!project_)
@@ -16496,7 +16660,8 @@ class DocumentWindow : public QMainWindow {
                     else
                         refreshSchematic();
                 });
-            schematicCanvas_->setNetLabelActivatedCallback([this](openvlsi::ObjectId netId) { renameSchematicNet(netId); });
+            schematicCanvas_->setNetLabelActivatedCallback(
+                [this](openvlsi::ObjectId netId) { renameSchematicNet(netId); });
             schematicCanvas_->setFlipCallback([this](openvlsi::ObjectId id) {
                 if (!project_)
                     return;
@@ -16513,7 +16678,8 @@ class DocumentWindow : public QMainWindow {
                 project_->execute("flip symbol", [&](openvlsi::Project &project) {
                     for (auto &[_, cell] : project.schematicCells)
                         if (auto it = cell.instances.find(id); it != cell.instances.end()) {
-                            it->second.orientation = composeOrientation(it->second.orientation, openvlsi::Orientation::my);
+                            it->second.orientation =
+                                composeOrientation(it->second.orientation, openvlsi::Orientation::my);
                             updateAutomaticNetLabelPositions(project);
                             return;
                         }
@@ -16540,8 +16706,9 @@ class DocumentWindow : public QMainWindow {
             schematicCanvas_->setToolEscapeCallback([this] { selectSchematicTool(); });
             schematicCanvas_->setEmptyContextMenuCallback(
                 [this](const QPoint &globalPos) { showSchematicEmptyContextMenu(globalPos); });
-            schematicCanvas_->setSymbolContextMenuCallback(
-                [this](openvlsi::ObjectId id, const QPoint &globalPos) { showSchematicSymbolContextMenu(id, globalPos); });
+            schematicCanvas_->setSymbolContextMenuCallback([this](openvlsi::ObjectId id, const QPoint &globalPos) {
+                showSchematicSymbolContextMenu(id, globalPos);
+            });
             schematicCanvas_->setSignalPickedCallback(
                 [this](openvlsi::ObjectId netId) { finishSimulationSignalPick(netId); });
             schematicCanvas_->setSignalPickCancelledCallback([this] { cancelSimulationSignalPick(); });
@@ -16634,8 +16801,9 @@ class DocumentWindow : public QMainWindow {
                 [this](openvlsi::ObjectId instance, openvlsi::ObjectId port) { promoteInstancePort(instance, port); });
             layoutCanvas_->setPolygonCreatedCallback(
                 [this](const std::vector<QPointF> &points) { addLayoutPolygon(points); });
-            layoutCanvas_->setPolygonPointMovedCallback(
-                [this](openvlsi::ObjectId id, int index, QPointF position) { moveLayoutPolygonPoint(id, index, position); });
+            layoutCanvas_->setPolygonPointMovedCallback([this](openvlsi::ObjectId id, int index, QPointF position) {
+                moveLayoutPolygonPoint(id, index, position);
+            });
             layoutCanvas_->setShapeActivatedCallback([this](openvlsi::ObjectId id) { highlightLayoutNet(id); });
             layoutCanvas_->setFigureContextActionCallback(
                 [this](openvlsi::ObjectId id, LayoutCanvas::FigureContextAction action) {
@@ -16681,10 +16849,10 @@ class DocumentWindow : public QMainWindow {
                     const auto layerId = activeLayoutLayerId_ != 0 ? activeLayoutLayerId_ : available.front().get().id;
                     project_->execute("create layout rectangle", [&](openvlsi::Project &project) {
                         openvlsi::addRectangle(project, cellId, layerId,
-                                          {static_cast<openvlsi::Coordinate>(rectangle.left()),
-                                           static_cast<openvlsi::Coordinate>(-rectangle.bottom()),
-                                           static_cast<openvlsi::Coordinate>(rectangle.width()),
-                                           static_cast<openvlsi::Coordinate>(rectangle.height())});
+                                               {static_cast<openvlsi::Coordinate>(rectangle.left()),
+                                                static_cast<openvlsi::Coordinate>(-rectangle.bottom()),
+                                                static_cast<openvlsi::Coordinate>(rectangle.width()),
+                                                static_cast<openvlsi::Coordinate>(rectangle.height())});
                     });
                     refreshProject();
                 },
@@ -16711,8 +16879,9 @@ class DocumentWindow : public QMainWindow {
                             return;
                         }
                         if (cellIt->second.ports.contains(objectId)) {
-                            openvlsi::movePort(project, activeLayoutId_, objectId, static_cast<openvlsi::Coordinate>(delta.x()),
-                                          static_cast<openvlsi::Coordinate>(-delta.y()));
+                            openvlsi::movePort(project, activeLayoutId_, objectId,
+                                               static_cast<openvlsi::Coordinate>(delta.x()),
+                                               static_cast<openvlsi::Coordinate>(-delta.y()));
                             updateRoutedConnectionPaths(project);
                             return;
                         }
@@ -16736,9 +16905,9 @@ class DocumentWindow : public QMainWindow {
                     if (!project_)
                         return;
                     const auto rect = openvlsi::Rect{static_cast<openvlsi::Coordinate>(sceneRect.left()),
-                                                static_cast<openvlsi::Coordinate>(-sceneRect.bottom()),
-                                                static_cast<openvlsi::Coordinate>(sceneRect.width()),
-                                                static_cast<openvlsi::Coordinate>(sceneRect.height())};
+                                                     static_cast<openvlsi::Coordinate>(-sceneRect.bottom()),
+                                                     static_cast<openvlsi::Coordinate>(sceneRect.width()),
+                                                     static_cast<openvlsi::Coordinate>(sceneRect.height())};
                     project_->execute("resize layout object", [&](openvlsi::Project &project) {
                         auto &cell = project.layoutCells.at(activeLayoutId_);
                         if (cell.ports.contains(objectId))
@@ -17365,7 +17534,8 @@ class DocumentWindow : public QMainWindow {
             QStringLiteral("Union selected rectangles and polygons (requires two shapes on one layer)"));
         unionTool->setStatusTip(unionTool->toolTip());
         layoutUnionTool_ = unionTool;
-        connect(unionTool, &QAction::triggered, this, [this] { applyLayoutBoolean(openvlsi::BooleanOperation::union_); });
+        connect(unionTool, &QAction::triggered, this,
+                [this] { applyLayoutBoolean(openvlsi::BooleanOperation::union_); });
         addShortcut(unionTool, QStringLiteral("layout.union"), QKeySequence(QStringLiteral("U")));
 
         auto *intersectionTool = addTool(QStringLiteral("squares-intersect"), QStringLiteral("Intersection"));

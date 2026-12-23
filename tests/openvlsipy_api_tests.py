@@ -4,10 +4,13 @@
 import tempfile
 from pathlib import Path
 
-import openvlsipy
+from _support import load_openvlsipy
 
 
 def main() -> int:
+    openvlsipy = load_openvlsipy("openvlsipy API tests")
+    if openvlsipy is None:
+        return 0
     project = openvlsipy.new_project("openvlsipy-api")
     schematic = project.create_schematic_cell("top")
     resistor_symbol = schematic.symbol("resistor")
@@ -133,6 +136,67 @@ def main() -> int:
         round_trip = openvlsipy.PackageManager.read_lockfile(lock_path)
         assert round_trip.packages[0].name == "openvlsipy.test", round_trip
         assert openvlsipy.resolve_pdk_stack("openvlsipy-test", "") == ""
+
+    sv = project.create_systemverilog_cell(
+        "pin_top",
+        "module pin_top(input clk, input [1:0] bus, output done); endmodule\n",
+        "example.pdk",
+    )
+    impl_config = openvlsipy.ImplementationConfig()
+    impl_config.name = "pin_impl"
+    impl_config.top = "pin_top"
+    impl_config.pdk = "example.pdk"
+    impl_config.source_cells = [sv.id]
+    pins = []
+    # Cross-side order in the assignment is normalized on save; order within
+    # each side is preserved.
+    for pin_name, side in (("done", "bottom"), ("clk", "left"), ("bus[0]", "right")):
+        pin = openvlsipy.ImplementationPinPlacement()
+        pin.pin = pin_name
+        pin.side = side
+        pins.append(pin)
+    impl_config.pins = pins
+    macros = []
+    for macro_cell in ("sram_b", "sram_a"):
+        macro = openvlsipy.ImplementationMacroPlacement()
+        macro.cell = macro_cell
+        macro.x = 100
+        macro.y = 200
+        macros.append(macro)
+    impl_config.macros = macros
+    run = project.create_implementation(impl_config)
+    assert [(pin.pin, pin.side) for pin in run.config.pins] == [
+        ("clk", "left"),
+        ("bus[0]", "right"),
+        ("done", "bottom"),
+    ], run.config.pins
+    assert [macro.cell for macro in run.config.macros] == [
+        "sram_b",
+        "sram_a",
+    ], run.config.macros
+    restored = openvlsipy.Project.deserialize(project.serialize())
+    restored_run = restored.implementation_run("pin_impl")
+    assert [(pin.pin, pin.side) for pin in restored_run.config.pins] == [
+        ("clk", "left"),
+        ("bus[0]", "right"),
+        ("done", "bottom"),
+    ], restored_run.config.pins
+
+    top_pins = project.implementation_top_level_pins(run.id)
+    assert top_pins.ok is True, top_pins.error
+    assert list(top_pins.pins) == ["clk", "bus[0]", "bus[1]", "done"], top_pins.pins
+    assert top_pins.error == "", top_pins.error
+
+    missing_top_config = openvlsipy.ImplementationConfig()
+    missing_top_config.name = "pin_impl_missing_top"
+    missing_top_config.top = "missing_top"
+    missing_top_config.pdk = "example.pdk"
+    missing_top_config.source_cells = [sv.id]
+    missing_top_run = project.create_implementation(missing_top_config)
+    missing_pins = project.implementation_top_level_pins(missing_top_run.id)
+    assert missing_pins.ok is False
+    assert list(missing_pins.pins) == []
+    assert "missing_top" in missing_pins.error, missing_pins.error
 
     project.remove_simulation("rc_tran")
     assert not project.simulations

@@ -18,7 +18,7 @@ center, and stage settings, display filters, and reports on the right.
 | Stage | What it does | Main settings |
 | --- | --- | --- |
 | **Floorplan** | Creates the die/core and places IO pins. | Utilization, aspect ratio, die/core area, placement site, IO layers. |
-| **Placement** | Places standard cells. | Density, timing driven, routability driven. |
+| **Placement** | Places standard cells. | Density, timing driven, routability driven, pin positions. |
 | **CTS** | Builds the clock tree. | Enable CTS, root buffer, clock buffers. |
 | **Routing** | Routes signal nets and repairs antennas. | Min/max routing layer, antenna repair. |
 | **Final** | Finishes the design and writes the final stream. | Shared threads and timeout. |
@@ -34,6 +34,29 @@ center, and stage settings, display filters, and reports on the right.
 5. Watch progress and logs in **Jobs**. Cancel with the **x** button.
 6. Inspect **Metrics**, **Timing**, **DRC**, **LVS**, and the heat maps as each
    stage completes.
+
+Stage settings notes:
+
+- The Placement pane's **Pin positions** section lists the top-level pins from
+  the mapped netlist or RTL sources with an `Auto`/`Left`/`Right`/`Top`/`Bottom`
+  selector per pin, **Move up**/**Move down** buttons for per-side ordering,
+  and **Reset** to restore the saved run pin placements before applying.
+  Rows keep die-edge order: bottom-to-top on `left`/`right` edges and
+  left-to-right on `top`/`bottom` edges. Configured pins missing from the
+  current pin list are marked with a warning. If the pin list cannot be read
+  or parsed, the section shows `Pin list unavailable: <reason>`, stays
+  read-only, and preserves existing configured pin placements. Applying pins
+  writes them grouped by side in `left`, `right`, `top`, `bottom` order with
+  visible row order within each side (within-side order is the placement order;
+  cross-side order is normalized). Pin lists that only differ in cross-side
+  order are treated as unchanged, so applying the Placement pane without
+  editing pins keeps the saved `pins` order and `config_hash` and does not
+  rewrite the project.
+- Pressing Apply with no changed setting leaves the run, its checkpoints, and
+  the project file untouched and reports `Stage settings unchanged.`; otherwise
+  applying settings invalidates that stage and every later checkpoint, and a
+  changed pin placement also invalidates the floorplan checkpoint from the
+  Placement pane.
 
 The preview reads the stage ODB/DEF checkpoint. **Settings** on a heat map
 configures its scale, range, and legend. **Open in OpenROAD GUI** opens the

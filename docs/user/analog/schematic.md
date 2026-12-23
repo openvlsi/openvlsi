@@ -59,7 +59,18 @@ cycle through the library.
 - **Undo / redo:** `Ctrl+Z` / `Ctrl+Y`.
 - **Values:** select a symbol and edit its parameters in **Properties**.
 - **Net labels:** double-click a net label to rename it. Labels follow the wire
-  when it moves or re-routes.
+  when it moves or re-routes. Hovering a net highlights its wires and label.
+- **Select / cut a wire:** in the Select tool, click a wire branch to select it
+  (thick highlight plus net highlight) and replace any symbol selection. Click
+  the selected branch again to cut it. A cut keeps the larger connected
+  component on the original net (ties favor the clicked branch's start pin),
+  moves a second component of at least two pins to a new net, and leaves a
+  one-pin component unconnected; the original net label anchor is cleared if
+  its branch was cut or moved to the new net. A quick double-click on a wire
+  selects it on the first click and cuts it on the second, a double-click on an
+  already selected wire cuts only once, and dragging more than 4 pixels cancels
+  a pending cut. Clicking empty canvas or pressing Esc clears the selection,
+  and undo restores the pre-cut connection in one step.
 
 ## Hierarchy
 

@@ -143,7 +143,8 @@ class SchematicCanvasImpl : public SchematicCanvas {
         applyNavigationTransform();
     }
 
-    void setCallbacks(std::function<void(openvlsi::ObjectId, QPointF)> moved, std::function<void(openvlsi::ObjectId)> rotated,
+    void setCallbacks(std::function<void(openvlsi::ObjectId, QPointF)> moved,
+                      std::function<void(openvlsi::ObjectId)> rotated,
                       std::function<void(openvlsi::ObjectId, openvlsi::ObjectId)> connected,
                       std::function<void(QPointF)> commentPlaced, std::function<void()> changed,
                       std::function<void(openvlsi::ObjectId)> symbolSelected = {},
@@ -163,6 +164,11 @@ class SchematicCanvasImpl : public SchematicCanvas {
 
     void setDisconnectCallback(std::function<void(openvlsi::ObjectId)> callback) override {
         disconnected_ = std::move(callback);
+    }
+
+    void setCutConnectionCallback(
+        std::function<bool(openvlsi::ObjectId, openvlsi::ObjectId, openvlsi::ObjectId)> callback) override {
+        cutConnection_ = std::move(callback);
     }
 
     void setNetLabelMovedCallback(
@@ -247,7 +253,8 @@ class SchematicCanvasImpl : public SchematicCanvas {
         emptyContextMenu_ = std::move(callback);
     }
 
-    void setSymbolContextMenuCallback(std::function<void(openvlsi::ObjectId, const QPoint &globalPos)> callback) override {
+    void
+    setSymbolContextMenuCallback(std::function<void(openvlsi::ObjectId, const QPoint &globalPos)> callback) override {
         symbolContextMenu_ = std::move(callback);
     }
 
@@ -274,7 +281,10 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 ++it;
         }
         applySelection(selectedInstances_);
-        applyNetState(activeNetId_);
+        if (hasSelectedWire() && !wireExists(selectedWire()))
+            clearSelectedWire();
+        else
+            refreshWireStyles();
         if (symbolSelected_)
             symbolSelected_(selectedInstanceId());
     }
@@ -282,12 +292,21 @@ class SchematicCanvasImpl : public SchematicCanvas {
     void clearSelection() override {
         setActiveNet(0);
         selectedInstances_.clear();
+        suppressDoubleClickCut_ = false;
+        clearSelectedWire();
         applySelection({});
         if (symbolSelected_)
             symbolSelected_(0);
     }
 
-    void selectInstance(openvlsi::ObjectId instanceId) override { selectSymbol(itemById(instanceId), false); }
+    void selectInstance(openvlsi::ObjectId instanceId) override {
+        auto *symbol = itemById(instanceId);
+        if (!symbol) {
+            clearSelectedWire();
+            return;
+        }
+        selectSymbol(symbol, false);
+    }
 
     void focusOnInstance(openvlsi::ObjectId instanceId) override {
         auto *item = itemById(instanceId);
@@ -490,6 +509,8 @@ class SchematicCanvasImpl : public SchematicCanvas {
             return;
         }
         if (event->button() == Qt::LeftButton) {
+            suppressDoubleClickCut_ = false;
+            pendingWireCut_ = false;
             auto *item = itemAt(event->pos());
             const auto kind = item ? item->data(0).toString() : QString();
             if (commentMode_ && kind != QStringLiteral("pin") && kind != QStringLiteral("net-label")) {
@@ -498,20 +519,8 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 event->accept();
                 return;
             }
-            openvlsi::ObjectId clickedNetId = 0;
-            if (kind == QStringLiteral("wire"))
-                clickedNetId = item->data(1).toULongLong();
-            else if (!item || kind.isEmpty())
-                clickedNetId = netIdAtPosition(event->pos());
-            if (clickedNetId != 0) {
-                clearSelection();
-                pressedNetId_ = clickedNetId;
-                setActiveNet(clickedNetId);
-                event->accept();
-                return;
-            }
-            setActiveNet(0);
             if (kind == QStringLiteral("pin")) {
+                setActiveNet(0);
                 wireStart_ = item;
                 setPinHighlights(item);
                 updatePinVisibility();
@@ -522,6 +531,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 clearSelection();
                 pressedNetId_ = item->data(1).toULongLong();
                 setActiveNet(pressedNetId_);
+                applyNetState(pressedNetId_);
                 netLabelDrag_ = item;
                 netLabelDragNetId_ = item->data(1).toULongLong();
                 netLabelDragOriginScene_ = mapToScene(event->pos());
@@ -531,6 +541,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 return;
             }
             if (auto *target = schematicItemOwner(item)) {
+                setActiveNet(0);
                 const auto targetId = target->data(1).toULongLong();
                 target->setData(6, true);
                 const bool additive =
@@ -552,9 +563,18 @@ class SchematicCanvasImpl : public SchematicCanvas {
                 event->accept();
                 return;
             }
+            if (const auto wire = wireHitAt(event->pos())) {
+                setActiveNet(0);
+                pressWire(*wire, event->pos(), false);
+                pressedNetId_ = wire->netId;
+                applyNetState(wire->netId);
+                event->accept();
+                return;
+            }
+            setActiveNet(0);
             // A press on empty background clears the selection and starts a rubber-band drag
             if (!event->modifiers().testFlag(Qt::ControlModifier) && !event->modifiers().testFlag(Qt::ShiftModifier)) {
-                if (!selectedInstances_.empty())
+                if (!selectedInstances_.empty() || hasSelectedWire())
                     clearSelection();
             }
         }
@@ -576,6 +596,8 @@ class SchematicCanvasImpl : public SchematicCanvas {
             event->accept();
             return;
         }
+        if (pendingWireCut_ && QLineF(QPointF(event->pos()), QPointF(wirePressPosition_)).length() > 4.0)
+            pendingWireCut_ = false;
         if (wireStart_) {
             auto *candidate = itemAt(event->pos());
             highlightCandidate(candidate);
@@ -610,6 +632,11 @@ class SchematicCanvasImpl : public SchematicCanvas {
 
     void mouseDoubleClickEvent(QMouseEvent *event) override {
         if (event->button() == Qt::LeftButton) {
+            if (suppressDoubleClickCut_) {
+                suppressDoubleClickCut_ = false;
+                event->accept();
+                return;
+            }
             if (auto *item = itemAt(event->pos()); item && item->data(0).toString() == QStringLiteral("net-label")) {
                 if (netLabelActivated_)
                     netLabelActivated_(item->data(1).toULongLong());
@@ -621,6 +648,13 @@ class SchematicCanvasImpl : public SchematicCanvas {
                     symbolActivated_(item->data(1).toULongLong());
                 event->accept();
                 return;
+            }
+            if (!placeSymbolMode_ && !signalPickMode_ && !commentMode_) {
+                if (const auto wire = wireHitAt(event->pos())) {
+                    pressWire(*wire, event->pos(), true);
+                    event->accept();
+                    return;
+                }
             }
         }
         QGraphicsView::mouseDoubleClickEvent(event);
@@ -700,6 +734,20 @@ class SchematicCanvasImpl : public SchematicCanvas {
             netLabelDragNetId_ = 0;
             event->accept();
             return;
+        }
+        if (pendingWireCut_) {
+            if (event->button() == Qt::LeftButton) {
+                const bool cancelled = QLineF(QPointF(event->pos()), QPointF(wirePressPosition_)).length() > 4.0;
+                pendingWireCut_ = false;
+                // Only suppress the follow-up double-click when this release
+                // actually cut; a failed cut keeps selection and feedback so
+                // the next double-click can retry.
+                if (!cancelled)
+                    suppressDoubleClickCut_ = cutSelectedWire();
+                event->accept();
+                return;
+            }
+            pendingWireCut_ = false;
         }
         if (wireStart_) {
             if (event->button() == Qt::LeftButton && itemIsInScene(wireStart_)) {
@@ -787,7 +835,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
             event->accept();
             return;
         }
-        if (event->key() == Qt::Key_Escape && !selectedInstances_.empty()) {
+        if (event->key() == Qt::Key_Escape && (!selectedInstances_.empty() || hasSelectedWire() || activeNetId_ != 0)) {
             clearSelection();
             event->accept();
             return;
@@ -823,8 +871,9 @@ class SchematicCanvasImpl : public SchematicCanvas {
             auto *pin = dynamic_cast<QGraphicsEllipseItem *>(item);
             if (!pin)
                 continue;
-            pin->setBrush(item == candidate && item != wireStart_ ? QBrush(openvlsi::uiColor(openvlsi::UiColor::Accent3))
-                                                                  : QBrush(openvlsi::uiColor(openvlsi::UiColor::Accent1)));
+            pin->setBrush(item == candidate && item != wireStart_
+                              ? QBrush(openvlsi::uiColor(openvlsi::UiColor::Accent3))
+                              : QBrush(openvlsi::uiColor(openvlsi::UiColor::Accent1)));
         }
         if (auto *pin = dynamic_cast<QGraphicsEllipseItem *>(wireStart_))
             pin->setBrush(QBrush(openvlsi::uiColor(openvlsi::UiColor::Accent5)));
@@ -858,30 +907,44 @@ class SchematicCanvasImpl : public SchematicCanvas {
     openvlsi::ItemState netState(openvlsi::ObjectId netId) const {
         if (netId != 0 && netId == pressedNetId_)
             return openvlsi::ItemState::Pressed;
-        if (netId != 0 && netId == activeNetId_)
+        if (netId != 0 && (netId == activeNetId_ || netId == selectedWireNetId_))
             return openvlsi::ItemState::Active;
         if (netId != 0 && netId == hoveredNetId_)
             return openvlsi::ItemState::Hover;
         return openvlsi::ItemState::Inactive;
     }
 
+    void applyNetItemStyle(QGraphicsItem *item, openvlsi::ObjectId netId) {
+        const auto kind = item->data(0).toString();
+        if (kind == QStringLiteral("wire")) {
+            if (auto *wire = dynamic_cast<QGraphicsPathItem *>(item)) {
+                const bool isSelected = hasSelectedWire() && wireMatches(wire, selectedWire());
+                const auto color = isSelected ? openvlsi::uiColor(openvlsi::UiColor::Accent5)
+                                              : openvlsi::itemStateColor(netState(netId), true);
+                wire->setPen(QPen(color, isSelected ? 4.0 : 2.0));
+            }
+        } else if (kind == QStringLiteral("net-label")) {
+            if (auto *label = dynamic_cast<QGraphicsTextItem *>(item))
+                label->setDefaultTextColor(openvlsi::netLabelColor(netState(netId)));
+        }
+    }
+
     void applyNetState(openvlsi::ObjectId netId) {
         if (netId == 0 || !scene())
             return;
-        const auto state = netState(netId);
-        const auto wireColor = openvlsi::itemStateColor(state, true);
-        const auto labelColor = openvlsi::netLabelColor(state);
         for (auto *item : scene()->items()) {
-            if (item->data(1).toULongLong() != netId)
-                continue;
+            if (item->data(1).toULongLong() == netId)
+                applyNetItemStyle(item, netId);
+        }
+    }
+
+    void refreshWireStyles() {
+        if (!scene())
+            return;
+        for (auto *item : scene()->items()) {
             const auto kind = item->data(0).toString();
-            if (kind == QStringLiteral("wire")) {
-                if (auto *wire = dynamic_cast<QGraphicsPathItem *>(item))
-                    wire->setPen(QPen(wireColor, 2));
-            } else if (kind == QStringLiteral("net-label")) {
-                if (auto *label = dynamic_cast<QGraphicsTextItem *>(item))
-                    label->setDefaultTextColor(labelColor);
-            }
+            if (kind == QStringLiteral("wire") || kind == QStringLiteral("net-label"))
+                applyNetItemStyle(item, item->data(1).toULongLong());
         }
     }
 
@@ -932,6 +995,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
     void selectSymbol(QGraphicsItem *symbol, bool additive) {
         if (!symbol)
             return;
+        clearSelectedWire();
         const auto id = symbol->data(1).toULongLong();
         if (additive) {
             if (selectedInstances_.contains(id)) {
@@ -982,6 +1046,93 @@ class SchematicCanvasImpl : public SchematicCanvas {
         updatingSelection_ = false;
     }
 
+    struct WireHit {
+        openvlsi::ObjectId netId = 0;
+        openvlsi::ObjectId fromPin = 0;
+        openvlsi::ObjectId toPin = 0;
+    };
+
+    static bool sameWire(const WireHit &left, const WireHit &right) {
+        if (left.netId != right.netId || left.netId == 0)
+            return false;
+        return (left.fromPin == right.fromPin && left.toPin == right.toPin) ||
+               (left.fromPin == right.toPin && left.toPin == right.fromPin);
+    }
+
+    static bool wireMatches(const QGraphicsItem *wire, const WireHit &target) {
+        if (!wire || target.netId == 0)
+            return false;
+        const WireHit candidate{wire->data(1).toULongLong(), wire->data(4).toULongLong(), wire->data(5).toULongLong()};
+        return sameWire(candidate, target);
+    }
+
+    WireHit selectedWire() const { return {selectedWireNetId_, selectedWireFromPin_, selectedWireToPin_}; }
+
+    bool hasSelectedWire() const {
+        return selectedWireNetId_ != 0 && selectedWireFromPin_ != 0 && selectedWireFromPin_ != selectedWireToPin_ &&
+               selectedWireToPin_ != 0;
+    }
+
+    bool wireExists(const WireHit &target) const {
+        if (!scene())
+            return false;
+        for (auto *item : scene()->items())
+            if (item->data(0).toString() == QStringLiteral("wire") && wireMatches(item, target))
+                return true;
+        return false;
+    }
+
+    void clearSelectedWire() {
+        const bool hadSelection = hasSelectedWire();
+        selectedWireNetId_ = 0;
+        selectedWireFromPin_ = 0;
+        selectedWireToPin_ = 0;
+        pendingWireCut_ = false;
+        if (hadSelection)
+            refreshWireStyles();
+    }
+
+    // Shared by mouse press and double-click so a fast second click on the
+    // selected wire cuts it instead of silently selecting it again.
+    void pressWire(const WireHit &hit, const QPoint &position, bool doubleClick) {
+        setActiveNet(0);
+        if (!selectedInstances_.empty()) {
+            selectedInstances_.clear();
+            applySelection({});
+            if (symbolSelected_)
+                symbolSelected_(0);
+        }
+        if (hasSelectedWire() && sameWire(selectedWire(), hit)) {
+            if (doubleClick) {
+                cutSelectedWire();
+            } else {
+                pendingWireCut_ = true;
+                wirePressPosition_ = position;
+            }
+            return;
+        }
+        pendingWireCut_ = false;
+        selectedWireNetId_ = hit.netId;
+        selectedWireFromPin_ = hit.fromPin;
+        selectedWireToPin_ = hit.toPin;
+        refreshWireStyles();
+    }
+
+    bool cutSelectedWire() {
+        if (!hasSelectedWire()) {
+            pendingWireCut_ = false;
+            return false;
+        }
+        const auto target = selectedWire();
+        pendingWireCut_ = false;
+        const bool applied = cutConnection_ && cutConnection_(target.netId, target.fromPin, target.toPin);
+        if (applied)
+            clearSelectedWire();
+        else
+            refreshWireStyles();
+        return applied;
+    }
+
     // Graphics items are rebuilt whenever the scene is refreshed, so every
     // item captured by an in-flight interaction is validated before use.
     bool itemIsInScene(QGraphicsItem *item) const {
@@ -1000,18 +1151,25 @@ class SchematicCanvasImpl : public SchematicCanvas {
         return {std::round(position.x() / step) * step, std::round(position.y() / step) * step};
     }
 
-    // Resolve the net under the cursor. Clicking a wire only needs to be near
-    // its stroke, not exactly on the two-pixel line.
-    openvlsi::ObjectId netIdAtPosition(const QPoint &position) const {
+    // Wire hit testing only needs to be near the stroke, not exactly on the
+    // two-pixel line. Exact item hits win; otherwise search by stroke tolerance.
+    std::optional<WireHit> wireHitAt(const QPoint &position) const {
+        if (!scene())
+            return std::nullopt;
+        const auto fromWire = [](QGraphicsItem *item) -> std::optional<WireHit> {
+            if (!item || item->data(0).toString() != QStringLiteral("wire"))
+                return std::nullopt;
+            const WireHit hit{item->data(1).toULongLong(), item->data(4).toULongLong(), item->data(5).toULongLong()};
+            if (hit.netId == 0 || hit.fromPin == 0 || hit.toPin == 0 || hit.fromPin == hit.toPin)
+                return std::nullopt;
+            return hit;
+        };
         if (auto *item = itemAt(position)) {
-            const auto kind = item->data(0).toString();
-            if (kind == QStringLiteral("wire") || kind == QStringLiteral("net-label"))
-                return item->data(1).toULongLong();
-            if (kind == QStringLiteral("pin"))
-                return item->data(3).toULongLong();
+            if (const auto exact = fromWire(item))
+                return exact;
         }
         const auto scenePosition = mapToScene(position);
-        const qreal tolerance = std::max(6.0 / std::max(zoom_, qreal(0.0001)), 3.0);
+        const qreal tolerance = 6.0 / std::max(zoom_, qreal(0.0001));
         const QRectF searchArea(scenePosition.x() - tolerance, scenePosition.y() - tolerance, tolerance * 2.0,
                                 tolerance * 2.0);
         for (auto *candidate : scene()->items(searchArea)) {
@@ -1023,9 +1181,25 @@ class SchematicCanvasImpl : public SchematicCanvas {
             QPainterPathStroker stroker;
             stroker.setWidth(tolerance * 2.0);
             const auto hitArea = stroker.createStroke(wire->path());
-            if (hitArea.contains(wire->mapFromScene(scenePosition)))
-                return wire->data(1).toULongLong();
+            if (hitArea.contains(wire->mapFromScene(scenePosition))) {
+                if (const auto hit = fromWire(wire))
+                    return hit;
+            }
         }
+        return std::nullopt;
+    }
+
+    // Resolve the net under the cursor.
+    openvlsi::ObjectId netIdAtPosition(const QPoint &position) const {
+        if (auto *item = itemAt(position)) {
+            const auto kind = item->data(0).toString();
+            if (kind == QStringLiteral("wire") || kind == QStringLiteral("net-label"))
+                return item->data(1).toULongLong();
+            if (kind == QStringLiteral("pin"))
+                return item->data(3).toULongLong();
+        }
+        if (const auto hit = wireHitAt(position))
+            return hit->netId;
         return 0;
     }
 
@@ -1096,17 +1270,18 @@ class SchematicCanvasImpl : public SchematicCanvas {
                     continue;
                 bestDistance = distance;
                 best = NetLabelProjection{
-                    anchored,
-                    openvlsi::NetLabelAnchor{static_cast<openvlsi::ObjectId>(fromPin), static_cast<openvlsi::ObjectId>(toPin),
-                                        std::clamp((cumulative[index - 1] + length * segmentFraction) / totalLength,
-                                                   qreal(0.0), qreal(1.0)),
-                                        side > 0.0}};
+                    anchored, openvlsi::NetLabelAnchor{
+                                  static_cast<openvlsi::ObjectId>(fromPin), static_cast<openvlsi::ObjectId>(toPin),
+                                  std::clamp((cumulative[index - 1] + length * segmentFraction) / totalLength,
+                                             qreal(0.0), qreal(1.0)),
+                                  side > 0.0}};
             }
         }
         return best;
     }
 
-    QPointF clampNetLabelPosition(openvlsi::ObjectId netId, const QGraphicsItem *label, const QPointF &candidate) const {
+    QPointF clampNetLabelPosition(openvlsi::ObjectId netId, const QGraphicsItem *label,
+                                  const QPointF &candidate) const {
         if (const auto projection = projectNetLabel(netId, label, candidate))
             return projection->position;
         return candidate;
@@ -1144,6 +1319,7 @@ class SchematicCanvasImpl : public SchematicCanvas {
     std::function<void(openvlsi::ObjectId)> flipped_;
     std::function<void(openvlsi::ObjectId, openvlsi::ObjectId)> connected_;
     std::function<void(openvlsi::ObjectId)> disconnected_;
+    std::function<bool(openvlsi::ObjectId, openvlsi::ObjectId, openvlsi::ObjectId)> cutConnection_;
     std::function<void(openvlsi::ObjectId, const openvlsi::NetLabelAnchor &, QPointF)> netLabelMoved_;
     std::function<void(openvlsi::ObjectId)> netLabelActivated_;
     std::function<void(QPointF)> commentPlaced_;
@@ -1169,6 +1345,12 @@ class SchematicCanvasImpl : public SchematicCanvas {
     openvlsi::ObjectId hoveredNetId_ = 0;
     openvlsi::ObjectId activeNetId_ = 0;
     openvlsi::ObjectId pressedNetId_ = 0;
+    openvlsi::ObjectId selectedWireNetId_ = 0;
+    openvlsi::ObjectId selectedWireFromPin_ = 0;
+    openvlsi::ObjectId selectedWireToPin_ = 0;
+    QPoint wirePressPosition_;
+    bool pendingWireCut_ = false;
+    bool suppressDoubleClickCut_ = false;
     bool updatingSelection_ = false;
     bool viewInitialized_ = false;
     qreal zoom_ = 1.0;

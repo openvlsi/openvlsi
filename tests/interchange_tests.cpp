@@ -2,6 +2,8 @@
 #include "openvlsilib/operations.hpp"
 #include "openvlsilib/process.hpp"
 
+#include "test_support.hpp"
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -43,35 +45,8 @@ std::filesystem::path temporaryPath(const std::string &name) {
     return std::filesystem::temp_directory_path() / ("openvlsi-" + name);
 }
 
-std::optional<std::filesystem::path> findTool(const std::string &name) {
-    const auto check = [](const std::filesystem::path &path) -> std::optional<std::filesystem::path> {
-        std::error_code status;
-        if (std::filesystem::is_regular_file(path, status) && !status)
-            return path;
-        return std::nullopt;
-    };
-    std::string environmentName = "OPENVLSI_";
-    for (const char character : name)
-        environmentName.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(character))));
-    if (const auto *overridePath = std::getenv(environmentName.c_str()); overridePath && *overridePath) {
-        if (const auto found = check(overridePath))
-            return found;
-    }
-    if (const auto *path = std::getenv("PATH"); path && *path) {
-        std::stringstream entries(path);
-        std::string entry;
-        while (std::getline(entries, entry, ':')) {
-            if (entry.empty())
-                entry = ".";
-            if (const auto found = check(std::filesystem::path(entry) / name))
-                return found;
-        }
-    }
-    return std::nullopt;
-}
-
 bool runKlayoutScript(const std::filesystem::path &script) {
-    const auto klayout = findTool("klayout");
+    const auto klayout = testsupport::findExecutable("klayout");
     if (!klayout)
         return false;
     openvlsi::ProcessOptions options;
@@ -253,7 +228,7 @@ TEST_CASE("GDS import recovers pin labels when a label layer is configured") {
 }
 
 TEST_CASE("GDS import preserves paths, boxes, SREF, and AREF hierarchy") {
-    if (!findTool("klayout"))
+    if (!testsupport::requireExecutables({"klayout"}))
         return;
     const auto gds = temporaryPath("external-hierarchy.gds");
     std::ostringstream body;
@@ -303,7 +278,7 @@ TEST_CASE("GDS import preserves paths, boxes, SREF, and AREF hierarchy") {
 }
 
 TEST_CASE("GDS import scales database units to nanometres") {
-    if (!findTool("klayout"))
+    if (!testsupport::requireExecutables({"klayout"}))
         return;
     const auto gds = temporaryPath("units.gds");
     std::ostringstream body;

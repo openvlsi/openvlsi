@@ -56,6 +56,11 @@ If the source has no `$dumpfile`/`$dumpvars`, OpenVLSI adds a wrapper that dumps
 the design. A testbench that never calls `$finish` is stopped after 10 seconds
 and the partial VCD is kept.
 
+Both Icarus executables are resolved before any file is written or process is
+spawned (using `OPENVLSI_IVERILOG`/`OPENVLSI_VVP` overrides or `PATH`). When one
+is missing the run fails with a tool-not-found error naming the tool, an install
+hint, and `openvlsi-cli doctor`/`openvlsi_doctor` instead of a compile error.
+
 Captured signal names may be full hierarchy paths or unique suffixes such as
 `clk`. When the capture list is empty, every trace in the VCD is returned.
 `x` and `z` values are plotted as 0 so the waveform remains readable; OpenVLSI
@@ -78,7 +83,7 @@ design, OpenVLSI compiles the referenced project cells and adds the VCD wrapper.
 
 | Symptom | Check |
 | --- | --- |
-| `iverilog` not found | Install Icarus Verilog and put it on `PATH`. |
+| `iverilog` not found | Install Icarus Verilog and put it on `PATH`, set `OPENVLSI_IVERILOG`/`OPENVLSI_VVP`, and check `openvlsi-cli doctor`. |
 | No traces | Check the module hierarchy and the capture list; empty selects all. |
 | Simulation never ends | Add `$finish`; otherwise it stops at the 10-second limit. |
 | Unknown module | Define it in another project source cell or add the file to the run. |

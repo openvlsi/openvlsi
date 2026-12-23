@@ -1,5 +1,6 @@
 #include "openvlsilib/simulation.hpp"
 
+#include "openvlsilib/diagnostics.hpp"
 #include "openvlsilib/measure.hpp"
 #include "openvlsilib/operations.hpp"
 #include "openvlsilib/pdk.hpp"
@@ -1158,6 +1159,21 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
         result.error = "simulation cancelled";
         return result;
     }
+    // Resolve both Icarus executables before writing any files or spawning a
+    // process so a missing tool is reported as a tool error, not a compile
+    // failure with empty diagnostics.
+    const auto iverilogExecutable = resolveExternalToolExecutable("iverilog");
+    if (!iverilogExecutable) {
+        result.state = JobState::failed;
+        result.error = missingExternalToolError("iverilog", externalToolInstallHint("iverilog"));
+        return result;
+    }
+    const auto vvpExecutable = resolveExternalToolExecutable("vvp");
+    if (!vvpExecutable) {
+        result.state = JobState::failed;
+        result.error = missingExternalToolError("vvp", externalToolInstallHint("vvp"));
+        return result;
+    }
 
     static std::atomic<std::uint64_t> counter{0};
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -1235,7 +1251,8 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
     if (progress)
         progress({0.1, "compiling SystemVerilog testbench"});
     ProcessOptions compileOptions;
-    compileOptions.arguments = {"iverilog", "-g2012", "-s", compileTop, "-o", executablePath.string()};
+    compileOptions.arguments = {iverilogExecutable->generic_string(), "-g2012", "-s", compileTop, "-o",
+                                executablePath.string()};
     for (const auto &sourcePath : sourcePaths)
         compileOptions.arguments.push_back(sourcePath);
     compileOptions.workingDirectory = compileDirectory;
@@ -1262,7 +1279,7 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
     if (progress)
         progress({0.45, "running SystemVerilog testbench"});
     ProcessOptions runOptions;
-    runOptions.arguments = {"vvp", executablePath.string()};
+    runOptions.arguments = {vvpExecutable->generic_string(), executablePath.string()};
     runOptions.workingDirectory = temp;
     runOptions.logPath = runLogPath;
     runOptions.timeoutSeconds = request.wallTimeoutSeconds > 0 ? request.wallTimeoutSeconds : 10;
@@ -1722,7 +1739,7 @@ std::string serializeSimulationResult(const SimulationResult &result) {
     }
     return output.dump(2) + "\n";
 }
-bool ngspiceLibraryAvailable() {
+std::optional<std::filesystem::path> ngspiceLibraryPath() {
     const auto check = [](const std::filesystem::path &path) {
         std::error_code status;
         return !path.empty() && std::filesystem::is_regular_file(path, status) && !status;
@@ -1753,7 +1770,13 @@ bool ngspiceLibraryAvailable() {
     candidates.insert(candidates.end(), {"/usr/lib/libngspice.so.0", "/usr/lib64/libngspice.so.0",
                                          "/usr/lib/x86_64-linux-gnu/libngspice.so.0", "/usr/lib/libngspice.so"});
 #endif
-    return std::any_of(candidates.begin(), candidates.end(), check);
+    for (const auto &candidate : candidates) {
+        if (check(candidate))
+            return candidate;
+    }
+    return std::nullopt;
 }
+
+bool ngspiceLibraryAvailable() { return ngspiceLibraryPath().has_value(); }
 
 } // namespace openvlsi

@@ -150,13 +150,20 @@ if not build_time then
     for _, pattern in ipairs(fingerprint_files) do
         for _, file in ipairs(os.files(pattern)) do
             local mtime = os.mtime(file)
-            if mtime and mtime > latest_mtime then
-                latest_mtime = mtime
+            if mtime then
+                -- xmake 3.1.3+ returns fractional seconds (mtime + nsec/1e9)
+                -- while Lua's os.date rejects non-integer timestamps. Truncate
+                -- to whole seconds so configure works on 3.1.2 and 3.1.3+ and
+                -- sub-second edits do not change the fingerprint.
+                mtime = math.floor(mtime)
+                if mtime > latest_mtime then
+                    latest_mtime = mtime
+                end
             end
         end
     end
     if latest_mtime == 0 then
-        latest_mtime = os.time()
+        latest_mtime = math.floor(os.time())
     end
     build_time = os.date("!%Y-%m-%dT%H:%M:%SZ", latest_mtime)
 end
@@ -344,10 +351,39 @@ elseif build_gui then
     end
 end
 if build_gui and not has_qt then
-    print("warning: Qt 6 (Widgets, Svg, SvgWidgets) was not found; skipping the openvlsi GUI target")
+    print("warning: Qt 6 (Widgets, Svg, SvgWidgets) was not found; skipping the openvlsi GUI target " ..
+              "(install Qt 6 or set OPENVLSI_QT_PREFIX to a Qt SDK; set OPENVLSI_BUILD_GUI=0 to silence)")
     build_gui = false
 end
 
+-- Optional Python bindings. Set OPENVLSI_PYTHON_VERSION, OPENVLSI_PYTHON_INCLUDE,
+-- OPENVLSI_PYTHON_LIBDIR, OPENVLSI_PYTHON_LIB, and NANOBIND_ROOT (or install
+-- nanobind into the selected Python) to enable this target on macOS/Windows as well.
+local python_version = os.getenv("OPENVLSI_PYTHON_VERSION") or "3.14"
+local python_include = os.getenv("OPENVLSI_PYTHON_INCLUDE") or ("/usr/include/python" .. python_version)
+local python_libdir = os.getenv("OPENVLSI_PYTHON_LIBDIR")
+local python_lib = os.getenv("OPENVLSI_PYTHON_LIB") or
+                       (is_windows and ("python" .. python_version:gsub("%.", "")) or ("python" .. python_version))
+local nanobind_root = os.getenv("NANOBIND_ROOT") or
+                          ("/usr/lib/python" .. python_version .. "/site-packages/nanobind")
+local has_python = os.isdir(python_include) and os.isdir(path.join(nanobind_root, "include")) and
+                       os.isdir(path.join(nanobind_root, "src"))
+local python_toggle = os.getenv("OPENVLSI_BUILD_PYTHON")
+local build_python = env_bool("OPENVLSI_BUILD_PYTHON", has_python)
+if not has_python and (build_python or python_toggle == nil or python_toggle == "") then
+    print("warning: Python " .. python_version .. " headers or nanobind sources were not found at '" ..
+              python_include .. "' / '" .. nanobind_root ..
+              "'; skipping the openvlsipy target (set OPENVLSI_PYTHON_VERSION, OPENVLSI_PYTHON_INCLUDE, " ..
+              "OPENVLSI_PYTHON_LIBDIR, OPENVLSI_PYTHON_LIB, or NANOBIND_ROOT; set OPENVLSI_BUILD_PYTHON=0 to silence)")
+    build_python = false
+end
+
+-- Bake the optional-target decision into the build fingerprint consumers so a
+-- skipped GUI/Python/OpenROAD target is visible at runtime, not only in the
+-- configure log.
+table.insert(build_defines, "OPENVLSI_BUILD_HAS_GUI=" .. (build_gui and "1" or "0"))
+table.insert(build_defines, "OPENVLSI_BUILD_HAS_PYTHON=" .. (build_python and "1" or "0"))
+table.insert(build_defines, "OPENVLSI_BUILD_HAS_OPENROAD=" .. (enable_openroad and "1" or "0"))
 for _, package in ipairs(core_packages) do
     add_requires(package)
 end
@@ -583,32 +619,17 @@ if not is_windows then
     target("doctest")
         set_kind("binary")
         add_files("tests/*.cpp")
+        -- The openvlsi-openroad stage argument parser is pure (types.hpp only),
+        -- so its contract tests run in the fast suite without the OpenROAD SDK.
+        add_files("openroad_sdk/src/worker_args.cpp")
         add_deps("openvlsilib")
         add_cxxflags(first_party_warnings)
-        add_includedirs("include")
+        add_includedirs("include", "openroad_sdk/include")
         add_defines(source_define)
         apply_fallbacks()
         for _, package in ipairs(core_packages) do
             add_packages(package)
         end
-end
-
--- Optional Python bindings. Set OPENVLSI_PYTHON_INCLUDE, OPENVLSI_PYTHON_LIBDIR,
--- OPENVLSI_PYTHON_LIB, and NANOBIND_ROOT (or install nanobind into the selected
--- Python) to enable this target on macOS/Windows as well.
-local python_version = os.getenv("OPENVLSI_PYTHON_VERSION") or "3.14"
-local python_include = os.getenv("OPENVLSI_PYTHON_INCLUDE") or ("/usr/include/python" .. python_version)
-local python_libdir = os.getenv("OPENVLSI_PYTHON_LIBDIR")
-local python_lib = os.getenv("OPENVLSI_PYTHON_LIB") or
-                       (is_windows and ("python" .. python_version:gsub("%.", "")) or ("python" .. python_version))
-local nanobind_root = os.getenv("NANOBIND_ROOT") or
-                          ("/usr/lib/python" .. python_version .. "/site-packages/nanobind")
-local has_python = os.isdir(python_include) and os.isdir(path.join(nanobind_root, "include")) and
-                       os.isdir(path.join(nanobind_root, "src"))
-local build_python = env_bool("OPENVLSI_BUILD_PYTHON", has_python)
-if build_python and not has_python then
-    print("warning: Python/nanobind headers were not found; skipping the openvlsipy target")
-    build_python = false
 end
 
 if build_python then
@@ -618,7 +639,8 @@ if build_python then
         add_files("src/openvlsipy/module.cpp", path.join(nanobind_root, "src", "nb_combined.cpp"))
         add_deps("openvlsilib")
         add_defines(source_define)
-        add_includedirs("include", python_include, path.join(nanobind_root, "include"), path.join(nanobind_root, "src"))
+        add_includedirs("include", python_include, path.join(nanobind_root, "include"), path.join(nanobind_root, "src"),
+                        path.join(nanobind_root, "ext", "robin_map", "include"))
         apply_toolchain_flags()
         apply_fallbacks()
         for _, package in ipairs(core_packages) do
@@ -631,6 +653,35 @@ if build_python then
         if is_linux then
             add_links("dl")
         end
+        if not is_windows then
+            -- Embed the same link directories the target uses so the extension
+            -- imports without LD_LIBRARY_PATH for xmake package libs and a
+            -- non-system Python shared library. "@loader_path"/$ORIGIN covers
+            -- sibling libraries next to the extension.
+            local loader_rpath = is_macos and "@loader_path" or "$ORIGIN"
+            before_link(function (target)
+                local seen = {}
+                local function add_rpath(dir)
+                    if dir and dir ~= "" and not seen[dir] then
+                        seen[dir] = true
+                        target:add("rpathdirs", dir)
+                    end
+                end
+                local pkgs = target:pkgs()
+                local names = {}
+                for name in pairs(pkgs) do
+                    table.insert(names, name)
+                end
+                table.sort(names)
+                for _, name in ipairs(names) do
+                    for _, dir in ipairs(table.wrap(pkgs[name]:get("linkdirs") or {})) do
+                        add_rpath(dir)
+                    end
+                end
+                add_rpath(python_libdir)
+                add_rpath(loader_rpath)
+            end)
+        end
         add_installfiles("python/openvlsipy_pcells.py", {prefixdir = "share/openvlsi/python"})
         add_installfiles("python/openvlsipy_sim.py", {prefixdir = "share/openvlsi/python"})
         add_installfiles("assets/simulation/report_runner.py", {prefixdir = "share/openvlsi/assets/simulation"})
@@ -638,26 +689,47 @@ if build_python then
         add_installfiles("assets/layout/generators/*.py", {prefixdir = "share/openvlsi/assets/layout/generators"})
 end
 
-task("test")
-    on_run(function ()
-        if is_plat("windows", "mingw") then
-            print("the doctest suite is not available on Windows")
-            return
-        end
-        os.exec("xmake build doctest")
+local function run_fast_tests()
+    if not is_plat("windows", "mingw") then
+        os.exec("xmake build -y doctest")
         os.exec("xmake run doctest")
+    else
+        print("the doctest suite is not available on Windows; running Python smoke tests only")
+    end
+    local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
+    os.exec("xmake build -y openvlsi-cli openvlsi-mcp")
+    os.exec(python .. " tests/mcp_tools_smoke.py --suite fast")
+    os.exec(python .. " tests/docs_parity_test.py")
+    os.exec(python .. " tests/openvlsipy_sim_tests.py")
+    os.exec(python .. " tests/openvlsipy_report_runner_tests.py")
+    os.exec(python .. " tests/procedural_composition_test.py")
+    os.exec(python .. " tests/procedural_router_test.py")
+end
+
+task("test")
+    on_run(run_fast_tests)
+    set_menu {usage = "Run the fast test suite (doctest + headless Python smoke tests, no external tools)"}
+
+task("test-fast")
+    on_run(run_fast_tests)
+    set_menu {usage = "Alias for xmake test (fast test suite)"}
+
+task("test-external")
+    on_run(function ()
+        local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
+        os.exec(python .. " tests/mcp_tools_smoke.py --suite external")
     end)
-    set_menu {usage = "Run the doctest-compatible openvlsilib test target"}
+    set_menu {usage = "Run external-tool simulation smoke tests (iverilog, vvp, ngspice)"}
 
 task("test-python")
     on_run(function ()
         local python = os.getenv("OPENVLSI_PYTHON") or (is_host("windows") and "python" or "python3")
-        local builddir = path.join(os.projectdir(), "build", os.host(), os.arch(), "release")
-        os.exec(python .. " tests/mcp_tools_smoke.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/openvlsipy_api_tests.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/openvlsipy_smoke.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/openvlsipy_sim_tests.py")
-        os.exec("env PYTHONPATH=" .. builddir .. ":python " .. python .. " tests/package_pcells_test.py")
+        os.exec(python .. " tests/mcp_tools_smoke.py --suite all")
+        os.exec(python .. " tests/openvlsipy_api_tests.py")
+        os.exec(python .. " tests/openvlsipy_smoke.py")
+        os.exec(python .. " tests/openvlsipy_sim_tests.py")
+        os.exec(python .. " tests/package_pcells_test.py")
+        os.exec(python .. " tests/openvlsipy_report_runner_tests.py")
         os.exec(python .. " tests/procedural_composition_test.py")
         os.exec(python .. " tests/procedural_router_test.py")
     end)
@@ -669,6 +741,13 @@ task("format")
             os.exec("clang-format -i " .. file)
         end
     end)
+
+task("build-fingerprint")
+    on_run(function ()
+        print("OPENVLSI_BUILD_COMMIT=" .. build_commit)
+        print("OPENVLSI_BUILD_TIME=" .. build_time)
+    end)
+    set_menu {usage = "Print the computed build commit and timestamp fingerprint"}
 
 task("docs")
     on_run(function ()

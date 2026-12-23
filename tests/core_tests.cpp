@@ -158,6 +158,512 @@ TEST_CASE("implementation runs serialize and persist with the project") {
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("implementation pin placements validate serialize and hash") {
+    openvlsi::Project project;
+    project.identity = "implementation-pins";
+    project.name = "implementation-pins";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-pins";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    const auto plainId = openvlsi::createImplementationRun(project, config);
+    const auto plainText = openvlsi::serializeImplementationRun(project.implementationRuns.at(plainId));
+    CHECK(plainText.find("\"pins\"") == std::string::npos);
+
+    config.name = "counter-pinned";
+    config.pins = {{"clk", "left"}, {"bus[1]", "left"}, {"done", "top"}};
+    const auto pinnedId = openvlsi::createImplementationRun(project, config);
+    const auto &pinned = project.implementationRuns.at(pinnedId);
+    const auto serialized = openvlsi::serializeImplementationRun(pinned);
+    CHECK(serialized.find("\"pins\"") != std::string::npos);
+    const auto parsed = openvlsi::deserializeImplementationRun(serialized);
+    REQUIRE(parsed.config.pins.size() == 3);
+    CHECK(parsed.config.pins[0].pin == "clk");
+    CHECK(parsed.config.pins[0].side == "left");
+    CHECK(parsed.config.pins[1].pin == "bus[1]");
+    CHECK(parsed.config.pins[1].side == "left");
+    CHECK(parsed.config.pins[2].pin == "done");
+    CHECK(parsed.config.pins[2].side == "top");
+
+    auto moved = config;
+    moved.pins[2].side = "bottom";
+    CHECK(openvlsi::implementationConfigHash(moved) != openvlsi::implementationConfigHash(config));
+
+    const auto hasPinError = [&](const openvlsi::ImplementationConfig &candidate) {
+        const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
+        return std::any_of(diagnostics.begin(), diagnostics.end(),
+                           [](const openvlsi::Diagnostic &diagnostic) {
+                               return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                                      diagnostic.code == "implementation.pin";
+                           });
+    };
+    auto invalid = config;
+    invalid.name = "invalid-empty-pin";
+    invalid.pins = {{"", "left"}};
+    CHECK(hasPinError(invalid));
+    invalid.name = "invalid-side";
+    invalid.pins = {{"clk", "middle"}};
+    CHECK(hasPinError(invalid));
+    invalid.name = "invalid-duplicate";
+    invalid.pins = {{"clk", "left"}, {"clk", "top"}};
+    CHECK(hasPinError(invalid));
+
+    const auto roundTrip = openvlsi::Project::deserialize(project.serialize());
+    REQUIRE(roundTrip.implementationRuns.at(pinnedId).config.pins.size() == 3);
+    CHECK(roundTrip.implementationRuns.at(pinnedId).config.pins[1].pin == "bus[1]");
+}
+
+TEST_CASE("implementation macro placements validate serialize and hash") {
+    openvlsi::Project project;
+    project.identity = "implementation-macros";
+    project.name = "implementation-macros";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-macros";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    config.macros = {{"sram_256x16", 2000, 3000, "r90"}, {"pll", -1000, 5000, "mx90"}};
+
+    const auto hasMacroError = [&](const openvlsi::ImplementationConfig &candidate) {
+        const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
+        return std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+            return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                   diagnostic.code == "implementation.macro";
+        });
+    };
+    CHECK(!hasMacroError(config));
+
+    const auto runId = openvlsi::createImplementationRun(project, config);
+    const auto serialized = openvlsi::serializeImplementationRun(project.implementationRuns.at(runId));
+    const auto parsed = openvlsi::deserializeImplementationRun(serialized);
+    REQUIRE(parsed.config.macros.size() == 2);
+    CHECK(parsed.config.macros[0].cell == "sram_256x16");
+    CHECK(parsed.config.macros[0].x == 2000);
+    CHECK(parsed.config.macros[0].y == 3000);
+    CHECK(parsed.config.macros[0].orientation == "r90");
+    CHECK(parsed.config.macros[1].cell == "pll");
+    CHECK(parsed.config.macros[1].x == -1000);
+    CHECK(parsed.config.macros[1].y == 5000);
+    CHECK(parsed.config.macros[1].orientation == "mx90");
+
+    auto moved = config;
+    moved.macros[0].orientation = "MX90";
+    CHECK(openvlsi::implementationConfigHash(moved) != openvlsi::implementationConfigHash(config));
+    auto movedCoordinate = config;
+    movedCoordinate.macros[1].x += 100;
+    CHECK(openvlsi::implementationConfigHash(movedCoordinate) != openvlsi::implementationConfigHash(config));
+
+    for (const auto orientation : {"R0", "r90", "R180", "r270", "MX", "my", "Mx90", "mY90"}) {
+        auto accepted = config;
+        accepted.macros = {{"sram_256x16", 2000, 3000, orientation}};
+        CHECK(!hasMacroError(accepted));
+    }
+
+    auto invalid = config;
+    invalid.macros = {{"", 0, 0, "r0"}};
+    CHECK(hasMacroError(invalid));
+    invalid.macros = {{"sram_256x16", 0, 0, "r0"}, {"sram_256x16", 100, 100, "r90"}};
+    CHECK(hasMacroError(invalid));
+    invalid.macros = {{"sram_256x16", 0, 0, "r45"}};
+    CHECK(hasMacroError(invalid));
+    invalid.macros = {{"sram_256x16", 0, 0, "mxr90"}};
+    CHECK(hasMacroError(invalid));
+
+    bool rejected = false;
+    try {
+        openvlsi::ImplementationConfig bad = config;
+        bad.name = "counter-invalid-macros";
+        bad.macros = {{"sram_256x16", 0, 0, "r45"}};
+        openvlsi::createImplementationRun(project, bad);
+    } catch (const openvlsi::ProjectError &error) {
+        rejected = error.code() == "implementation.macro" &&
+                   std::string(error.what()).find("Unsupported macro orientation") != std::string::npos;
+    }
+    CHECK(rejected);
+
+    const auto roundTrip = openvlsi::Project::deserialize(project.serialize());
+    REQUIRE(roundTrip.implementationRuns.at(runId).config.macros.size() == 2);
+    CHECK(roundTrip.implementationRuns.at(runId).config.macros[0].orientation == "r90");
+    CHECK(roundTrip.implementationRuns.at(runId).config.macros[1].orientation == "mx90");
+}
+
+TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses") {
+    const auto root = std::filesystem::temp_directory_path() / "openvlsi-top-level-pins-test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    openvlsi::Project project;
+    project.identity = "top-level-pins";
+    project.name = "top-level-pins";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-pins";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    const auto runId = openvlsi::createImplementationRun(project, config);
+    auto &run = project.implementationRuns.at(runId);
+
+    const auto fromProject = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(fromProject.ok);
+    REQUIRE(fromProject.pins.size() == 4);
+    CHECK(fromProject.pins[0] == "clk");
+    CHECK(fromProject.pins[1] == "bus[0]");
+    CHECK(fromProject.pins[2] == "bus[1]");
+    CHECK(fromProject.pins[3] == "done");
+    CHECK(fromProject.error.empty());
+
+    std::filesystem::create_directories(root / "rtl");
+    std::ofstream(root / "rtl" / "counter.sv")
+        << "module counter(input [1:0] bus, output done); endmodule\n";
+
+    openvlsi::ImplementationConfig sourcesConfig;
+    sourcesConfig.name = "counter-sources-pins";
+    sourcesConfig.top = "counter";
+    sourcesConfig.pdk = "example.pdk";
+    sourcesConfig.stack = "base";
+    sourcesConfig.sources = {"rtl/counter.sv"};
+    const auto sourcesRunId = openvlsi::createImplementationRun(project, sourcesConfig);
+    const auto &sourcesRun = project.implementationRuns.at(sourcesRunId);
+    const auto fromSources = openvlsi::implementationTopLevelPins(project, sourcesRun, root);
+    REQUIRE(fromSources.ok);
+    REQUIRE(fromSources.pins.size() == 3);
+    CHECK(fromSources.pins[0] == "bus[0]");
+    CHECK(fromSources.pins[1] == "bus[1]");
+    CHECK(fromSources.pins[2] == "done");
+
+    std::ofstream(root / "rtl" / "broken.sv") << "not a SystemVerilog module\n";
+    auto brokenConfig = sourcesConfig;
+    brokenConfig.name = "counter-broken-pins";
+    brokenConfig.sources = {"rtl/broken.sv"};
+    const auto brokenRunId = openvlsi::createImplementationRun(project, brokenConfig);
+    const auto broken = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(brokenRunId),
+                                                             root);
+    CHECK(!broken.ok);
+    CHECK(broken.pins.empty());
+    CHECK(broken.error.find("SystemVerilog") != std::string::npos);
+
+    auto missingConfig = sourcesConfig;
+    missingConfig.name = "counter-missing-pins";
+    missingConfig.sources = {"rtl/missing.sv"};
+    const auto missingRunId = openvlsi::createImplementationRun(project, missingConfig);
+    const auto missing = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(missingRunId),
+                                                              root);
+    CHECK(!missing.ok);
+    CHECK(missing.pins.empty());
+    CHECK(missing.error.find("does not exist") != std::string::npos);
+
+    auto wrongTopConfig = sourcesConfig;
+    wrongTopConfig.name = "counter-wrong-top-pins";
+    wrongTopConfig.top = "missing_top";
+    const auto wrongTopRunId = openvlsi::createImplementationRun(project, wrongTopConfig);
+    const auto wrongTop = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(wrongTopRunId),
+                                                               root);
+    CHECK(!wrongTop.ok);
+    CHECK(wrongTop.pins.empty());
+    CHECK(wrongTop.error.find("missing_top") != std::string::npos);
+
+    const auto runDirectory = root / run.directory;
+    std::filesystem::create_directories(runDirectory / "rtl");
+    std::ofstream(runDirectory / "rtl" / "top.sv")
+        << "module counter(input [2:0] a, output b); endmodule\n";
+    const auto fromRtl = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(fromRtl.ok);
+    REQUIRE(fromRtl.pins.size() == 4);
+    CHECK(fromRtl.pins[0] == "a[0]");
+    CHECK(fromRtl.pins[1] == "a[1]");
+    CHECK(fromRtl.pins[2] == "a[2]");
+    CHECK(fromRtl.pins[3] == "b");
+
+    std::filesystem::create_directories(runDirectory / "synth");
+    std::ofstream(runDirectory / "synth" / "2_tech_map.v")
+        << "module counter(input clk, output q); endmodule\n";
+    const auto fromMapped = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(fromMapped.ok);
+    REQUIRE(fromMapped.pins.size() == 2);
+    CHECK(fromMapped.pins[0] == "clk");
+    CHECK(fromMapped.pins[1] == "q");
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("implementation top-level pins cache reuses results and invalidates on input changes") {
+    const auto root = std::filesystem::temp_directory_path() / "openvlsi-top-pins-cache-test";
+    const auto otherRoot = std::filesystem::temp_directory_path() / "openvlsi-top-pins-cache-test-other";
+    std::filesystem::remove_all(root);
+    std::filesystem::remove_all(otherRoot);
+    std::filesystem::create_directories(root);
+
+    openvlsi::Project project;
+    project.identity = "top-pins-cache";
+    project.name = "top-pins-cache";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "pins-cache";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    const auto runId = openvlsi::createImplementationRun(project, config);
+    auto &run = project.implementationRuns.at(runId);
+
+    openvlsi::ImplementationTopPinsCache cache;
+    const auto first = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!cache.key.empty());
+    REQUIRE(first.ok);
+    REQUIRE(first.pins.size() == 4);
+    CHECK(first.pins[0] == "clk");
+    CHECK(first.pins[1] == "bus[0]");
+    CHECK(first.pins[2] == "bus[1]");
+    CHECK(first.pins[3] == "done");
+    const auto second = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(second.ok);
+    CHECK(second.pins == first.pins);
+    CHECK(second.error == first.error);
+
+    // Editing the in-memory source cell text invalidates the cached result.
+    project.schematicCells.at(sourceId).systemVerilogText = "module counter(input clk, output done); endmodule\n";
+    const auto edited = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(edited.ok);
+    REQUIRE(edited.pins.size() == 2);
+    CHECK(edited.pins[0] == "clk");
+    CHECK(edited.pins[1] == "done");
+    const auto editedAgain = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(editedAgain.pins == edited.pins);
+
+    // Changing the configured top module invalidates and caches the failure.
+    run.config.top = "missing_top";
+    const auto wrongTop = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!wrongTop.ok);
+    CHECK(wrongTop.pins.empty());
+    CHECK(wrongTop.error.find("missing_top") != std::string::npos);
+    const auto wrongTopCached = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(!wrongTopCached.ok);
+    CHECK(wrongTopCached.error == wrongTop.error);
+    run.config.top = "counter";
+    const auto restoredTop = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(restoredTop.ok);
+
+    // A prepared rtl/ directory takes over from the source cells; a hit must
+    // not re-read the prepared file.
+    const auto rtlDirectory = root / run.directory / "rtl";
+    std::filesystem::create_directories(rtlDirectory);
+    const auto rtlFile = rtlDirectory / "top.sv";
+    const std::string originalRtl = "module counter(input [2:0] a, output b); endmodule\n";
+    const std::string rewrittenRtl = "module counter(input [2:0] x, output y); endmodule\n";
+    REQUIRE(originalRtl.size() == rewrittenRtl.size());
+    std::ofstream(rtlFile) << originalRtl;
+    const auto fromRtl = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fromRtl.ok);
+    REQUIRE(fromRtl.pins.size() == 4);
+    CHECK(fromRtl.pins[0] == "a[0]");
+    CHECK(fromRtl.pins[3] == "b");
+    const auto rtlHit = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(rtlHit.pins == fromRtl.pins);
+
+    // Rewriting the file with identical size and restored mtime keeps the
+    // cache key unchanged, so a hit returns the cached pins without re-reading.
+    const auto savedTime = std::filesystem::last_write_time(rtlFile);
+    std::ofstream(rtlFile) << rewrittenRtl;
+    std::filesystem::last_write_time(rtlFile, savedTime);
+    const auto staleHit = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(staleHit.pins == fromRtl.pins);
+
+    // A metadata change invalidates and returns the new pins.
+    std::filesystem::last_write_time(rtlFile, savedTime + std::chrono::seconds(5));
+    const auto rtlChanged = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(rtlChanged.ok);
+    REQUIRE(rtlChanged.pins.size() == 4);
+    CHECK(rtlChanged.pins[0] == "x[0]");
+    CHECK(rtlChanged.pins[3] == "y");
+    const auto uncached = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(uncached.ok);
+    CHECK(uncached.pins == rtlChanged.pins);
+
+    // Adding and removing a prepared RTL file changes the directory listing.
+    std::ofstream(rtlDirectory / "extra.sv") << "module extra(input z); endmodule\n";
+    openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    std::filesystem::remove(rtlDirectory / "extra.sv");
+    const auto removedExtra = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(removedExtra.ok);
+    CHECK(removedExtra.pins == rtlChanged.pins);
+
+    // The mapped netlist wins when present; edits to it invalidate.
+    const auto mappedNetlist = root / run.directory / openvlsi::implementationMappedNetlistRelativePath();
+    std::filesystem::create_directories(mappedNetlist.parent_path());
+    std::ofstream(mappedNetlist) << "module counter(input clk, output q); endmodule\n";
+    const auto fromMapped = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fromMapped.ok);
+    REQUIRE(fromMapped.pins.size() == 2);
+    CHECK(fromMapped.pins[0] == "clk");
+    CHECK(fromMapped.pins[1] == "q");
+    const auto mappedHit = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(mappedHit.pins == fromMapped.pins);
+    std::ofstream(mappedNetlist) << "module counter(input clk, input rst, output q); endmodule\n";
+    const auto mappedEdited = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(mappedEdited.ok);
+    REQUIRE(mappedEdited.pins.size() == 3);
+    CHECK(mappedEdited.pins[1] == "rst");
+
+    // Configured source files: top/source-list/root changes invalidate.
+    std::filesystem::create_directories(root / "rtl");
+    std::ofstream(root / "rtl" / "counter.sv") << "module counter(input clk, output done); endmodule\n";
+    openvlsi::ImplementationConfig sourceConfig;
+    sourceConfig.name = "pins-cache-sources";
+    sourceConfig.top = "counter";
+    sourceConfig.pdk = "example.pdk";
+    sourceConfig.stack = "base";
+    sourceConfig.sources = {"rtl/counter.sv"};
+    const auto sourceRunId = openvlsi::createImplementationRun(project, sourceConfig);
+    auto &sourceRun = project.implementationRuns.at(sourceRunId);
+    const auto fromSources = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fromSources.ok);
+    REQUIRE(fromSources.pins.size() == 2);
+    CHECK(fromSources.pins[0] == "clk");
+    const auto sourcesHit = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(cache.hit);
+    CHECK(sourcesHit.pins == fromSources.pins);
+
+    sourceRun.config.sources = {"rtl/counter.sv", "rtl/missing.sv"};
+    const auto missingSource = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!missingSource.ok);
+    CHECK(missingSource.pins.empty());
+    CHECK(missingSource.error.find("does not exist") != std::string::npos);
+    const auto missingSourceCached = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(cache.hit);
+    CHECK(missingSourceCached.error == missingSource.error);
+    sourceRun.config.sources = {"rtl/counter.sv"};
+    const auto restoredSources = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(restoredSources.ok);
+
+    // Changing the project root resolves against the new root and invalidates.
+    std::filesystem::create_directories(otherRoot / "rtl");
+    std::ofstream(otherRoot / "rtl" / "counter.sv") << "module counter(input [1:0] a, output b); endmodule\n";
+    const auto otherRootPins = openvlsi::implementationTopLevelPins(project, sourceRun, otherRoot, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(otherRootPins.ok);
+    REQUIRE(otherRootPins.pins.size() == 3);
+    CHECK(otherRootPins.pins[0] == "a[0]");
+    const auto otherRootHit = openvlsi::implementationTopLevelPins(project, sourceRun, otherRoot, &cache);
+    CHECK(cache.hit);
+    CHECK(otherRootHit.pins == otherRootPins.pins);
+    std::ofstream(otherRoot / "rtl" / "counter.sv") << "module counter(input a, output b, output c); endmodule\n";
+    const auto otherRootEdited = openvlsi::implementationTopLevelPins(project, sourceRun, otherRoot, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(otherRootEdited.ok);
+    REQUIRE(otherRootEdited.pins.size() == 3);
+    CHECK(otherRootEdited.pins[0] == "a");
+    CHECK(otherRootEdited.pins[1] == "b");
+    CHECK(otherRootEdited.pins[2] == "c");
+
+    // Parse failures are cached and invalidate when the source changes.
+    std::ofstream(root / "rtl" / "broken.sv") << "not a SystemVerilog module\n";
+    sourceRun.config.sources = {"rtl/broken.sv"};
+    const auto broken = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!broken.ok);
+    CHECK(!broken.error.empty());
+    const auto brokenCached = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(cache.hit);
+    CHECK(brokenCached.error == broken.error);
+    std::ofstream(root / "rtl" / "broken.sv") << "module counter(input clk, output q); endmodule\n";
+    const auto fixedSource = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fixedSource.ok);
+    REQUIRE(fixedSource.pins.size() == 2);
+
+    std::filesystem::remove_all(root);
+    std::filesystem::remove_all(otherRoot);
+}
+
+TEST_CASE("implementation pin placement rows build deterministic side order") {
+    const std::vector<openvlsi::ImplementationPinPlacement> rows = {
+        {"clk", "left"},
+        {"bus[0]", "right"},
+        {"done", "bottom"},
+        {"bus[1]", "left"},
+        {"auto_pin", ""},
+        {"reset", "top"},
+        {"duplicate", "right"},
+        {"duplicate", "left"},
+        {"invalid", "center"},
+        {"", "left"},
+    };
+    const auto ordered = openvlsi::orderImplementationPinPlacements(rows);
+    REQUIRE(ordered.size() == 6);
+    CHECK(ordered[0].pin == "clk");
+    CHECK(ordered[0].side == "left");
+    CHECK(ordered[1].pin == "bus[1]");
+    CHECK(ordered[1].side == "left");
+    CHECK(ordered[2].pin == "bus[0]");
+    CHECK(ordered[2].side == "right");
+    CHECK(ordered[3].pin == "duplicate");
+    CHECK(ordered[3].side == "right");
+    CHECK(ordered[4].pin == "reset");
+    CHECK(ordered[4].side == "top");
+    CHECK(ordered[5].pin == "done");
+    CHECK(ordered[5].side == "bottom");
+
+    CHECK(openvlsi::orderImplementationPinPlacements({}).empty());
+    CHECK(openvlsi::orderImplementationPinPlacements({{"only_auto", ""}}).empty());
+}
+
 TEST_CASE("implementation preparation generates backend scripts") {
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-implementation-prepare-test";
     std::filesystem::remove_all(root);
@@ -221,6 +727,9 @@ TEST_CASE("implementation preparation generates backend scripts") {
     config.ctsRootBuffer = "BUF_X4";
     config.ctsBuffers = {"BUF_X1", "BUF_X2"};
     config.utilization = 0.45;
+    config.pins = {{"clk", "bottom"}, {"a", "left"}, {"b", "left"}, {"c", "top"},
+                   {"bus$[0]", "right"}, {"a\"b\\c", "right"}};
+    config.macros = {{"sram_256x16", 2000, 3000, "mx90"}, {"pll", -1000, 5000, "r90"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
 
@@ -242,6 +751,35 @@ TEST_CASE("implementation preparation generates backend scripts") {
     CHECK(floorplanText.find("-utilization 45") != std::string::npos);
     CHECK(floorplanText.find("place_pins") != std::string::npos);
     CHECK(floorplanText.find("source") != std::string::npos);
+    const auto leftRegion = floorplanText.find("set_io_pin_constraint -region left:* -pin_names [list \"a\" \"b\"]");
+    const auto leftGroup = floorplanText.find("set_io_pin_constraint -group -order -pin_names [list \"a\" \"b\"]");
+    const auto topRegion = floorplanText.find("set_io_pin_constraint -region top:* -pin_names [list \"c\"]");
+    const auto bottomRegion = floorplanText.find("set_io_pin_constraint -region bottom:* -pin_names [list \"clk\"]");
+    const auto rightRegion = floorplanText.find(
+        "set_io_pin_constraint -region right:* -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
+    const auto rightGroup = floorplanText.find(
+        "set_io_pin_constraint -group -order -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
+    const auto placePins = floorplanText.find("place_pins");
+    CHECK(leftRegion != std::string::npos);
+    CHECK(leftGroup != std::string::npos);
+    CHECK(topRegion != std::string::npos);
+    CHECK(bottomRegion != std::string::npos);
+    CHECK(rightRegion != std::string::npos);
+    CHECK(rightGroup != std::string::npos);
+    CHECK(leftRegion < leftGroup);
+    CHECK(leftGroup < rightRegion);
+    CHECK(rightRegion < rightGroup);
+    CHECK(rightGroup < topRegion);
+    CHECK(topRegion < bottomRegion);
+    CHECK(bottomRegion < placePins);
+    const auto firstMacro =
+        floorplanText.find("place_macro -macro_name \"sram_256x16\" -location [list 2 3] -orientation \"MXR90\" -exact");
+    const auto secondMacro =
+        floorplanText.find("place_macro -macro_name \"pll\" -location [list -1 5] -orientation \"R90\" -exact");
+    CHECK(firstMacro != std::string::npos);
+    CHECK(secondMacro != std::string::npos);
+    CHECK(placePins < firstMacro);
+    CHECK(firstMacro < secondMacro);
     std::ifstream route(preparation.runDirectory / "scripts" / "04-route.tcl");
     const std::string routeText((std::istreambuf_iterator<char>(route)), {});
     CHECK(routeText.find("global_route") != std::string::npos);
@@ -420,6 +958,7 @@ if [ "$1" = "--version" ] || [ "$1" = "-version" ]; then
   exit 0
 fi
 stage="$1"
+printf '%s\n' "$@" > "args-$stage.txt"
 metrics=""
 log=""
 while [ $# -gt 0 ]; do
@@ -488,6 +1027,7 @@ exit 0
     config.stack = "base";
     config.sourceCells = {sourceId};
     config.threads = 2;
+    config.pins = {{"done", "top"}, {"clk", "left"}, {"rst", "bottom"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
     std::vector<openvlsi::Diagnostic> diagnostics;
@@ -528,6 +1068,16 @@ exit 0
     CHECK(!std::filesystem::is_regular_file(root / run.directory / "reports" / "synthesis-overview.dot"));
     CHECK(openvlsi::readImplementationLog(run, root, openvlsi::ImplementationStage::final)
               .find("fake openvlsi-openroad") != std::string::npos);
+    const auto readText = [](const std::filesystem::path &path) {
+        std::ifstream input(path);
+        return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    };
+    const auto floorplanArgs = readText(root / run.directory / "args-floorplan.txt");
+    // Saved pins are canonicalized to left, top, bottom order on create.
+    CHECK(floorplanArgs.find("--pin-placement\nleft\nclk\n--pin-placement\ntop\ndone\n"
+                             "--pin-placement\nbottom\nrst\n") != std::string::npos);
+    const auto placementArgs = readText(root / run.directory / "args-placement.txt");
+    CHECK(placementArgs.find("--pin-placement") == std::string::npos);
 
     // Rerunning one stage invalidates only that stage and later ones.
     openvlsi::ImplementationExecutionOptions placementOnly;
@@ -960,8 +1510,10 @@ TEST_CASE("DEF import is numeric-locale independent") {
         localeGuard.previous = current;
     // Qt installs the user's numeric locale; decimal commas must not break
     // LEF/DEF token parsing.
-    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8"))
+    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8")) {
+        WARN("SKIP: es_CL.UTF-8 numeric locale is not installed");
         return;
+    }
 
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-def-locale-test";
     std::filesystem::remove_all(root);
@@ -1636,8 +2188,10 @@ TEST_CASE("ngspice simulation is numeric-locale independent") {
         localeGuard.previous = current;
     // The GUI installs the user's numeric locale. ngspice parses netlist
     // numbers through strtod(), which would otherwise treat 1.5 as two tokens.
-    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8"))
+    if (!std::setlocale(LC_NUMERIC, "es_CL.UTF-8")) {
+        WARN("SKIP: es_CL.UTF-8 numeric locale is not installed");
         return;
+    }
 
     openvlsi::SimulationRequest request;
     request.analysis = "transient";
@@ -2915,8 +3469,10 @@ TEST_CASE("package layout device libraries load") {
     };
     for (const auto &package : packages) {
         const auto path = repositoryRoot / package.directory / "layout" / "devices" / "index.json";
-        if (!std::filesystem::is_regular_file(path))
+        if (!std::filesystem::is_regular_file(path)) {
+            WARN("SKIP: optional package repository " + std::string(package.directory) + " is not available");
             continue;
+        }
         const auto library = openvlsi::LayoutDeviceLibrary::load(path);
         CHECK(library.name == package.name);
         CHECK(library.pdk == package.pdk);
@@ -2973,8 +3529,10 @@ TEST_CASE("package layout device libraries load") {
 TEST_CASE("package IHP geometry library loads") {
     const auto repositoryRoot = std::filesystem::path(OPENVLSI_SOURCE_DIR).parent_path();
     const auto libraryPath = repositoryRoot / "openvlsi-pkg-ihp-sg13g2" / "layout" / "devices" / "ihp.sg13g2.json";
-    if (!std::filesystem::is_regular_file(libraryPath))
+    if (!std::filesystem::is_regular_file(libraryPath)) {
+        WARN("SKIP: optional package repository openvlsi-pkg-ihp-sg13g2 is not available");
         return;
+    }
     const auto library = openvlsi::LayoutDeviceLibrary::load(libraryPath);
     CHECK(library.name == "IHP SG13G2");
     CHECK(library.pdk == "ihp-sg13g2");
@@ -3513,6 +4071,21 @@ TEST_CASE("build info exposes a feature fingerprint") {
     CHECK(std::find(info.features.begin(), info.features.end(), "implementation_runs") != info.features.end());
     CHECK(std::find(info.features.begin(), info.features.end(), "implementation_openroad_plan") != info.features.end());
     CHECK(std::find(info.features.begin(), info.features.end(), "project_migrate") == info.features.end());
+#if defined(OPENVLSI_BUILD_HAS_GUI) && OPENVLSI_BUILD_HAS_GUI
+    CHECK(info.hasGui);
+#else
+    CHECK(!info.hasGui);
+#endif
+#if defined(OPENVLSI_BUILD_HAS_PYTHON) && OPENVLSI_BUILD_HAS_PYTHON
+    CHECK(info.hasPython);
+#else
+    CHECK(!info.hasPython);
+#endif
+#if defined(OPENVLSI_BUILD_HAS_OPENROAD) && OPENVLSI_BUILD_HAS_OPENROAD
+    CHECK(info.hasOpenroad);
+#else
+    CHECK(!info.hasOpenroad);
+#endif
 }
 
 TEST_CASE("generated AGENTS guidance is created once and preserved") {
@@ -4789,4 +5362,471 @@ TEST_CASE("replacing a session from disk leaves it clean") {
 
     session.replaceProject(openvlsi::Project::load(path), false);
     CHECK(!session.dirty());
+}
+
+TEST_CASE("schematic net split follows wire-cut domain rules") {
+    using openvlsi::ObjectId;
+    struct Fixture {
+        openvlsi::Project project;
+        ObjectId cellId = 0;
+        std::vector<ObjectId> pins;
+    };
+    const auto makeFixture = [](std::size_t pinCount) {
+        Fixture fixture;
+        fixture.project.identity = "schematic-net-split";
+        fixture.project.name = "schematic-net-split";
+        fixture.cellId = openvlsi::createSchematicCell(fixture.project, "top", "generic");
+        const auto symbolId = openvlsi::addSymbol(fixture.project, fixture.cellId, "Input");
+        auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        for (std::size_t index = 0; index < pinCount; ++index)
+            cell.symbols.at(symbolId).pins.push_back(
+                {fixture.project.nextId(), "P" + std::to_string(index), 0, 0});
+        for (const auto &pin : cell.symbols.at(symbolId).pins)
+            fixture.pins.push_back(pin.id);
+        return fixture;
+    };
+    const auto branch = [](ObjectId from, ObjectId to) { return openvlsi::SchematicNetBranch{from, to}; };
+    const auto netIdsOfPin = [](const openvlsi::Project &project, ObjectId cellId, ObjectId pin) {
+        std::vector<ObjectId> ids;
+        for (const auto &[netId, net] : project.schematicCells.at(cellId).nets)
+            if (std::find(net.pins.begin(), net.pins.end(), pin) != net.pins.end())
+                ids.push_back(netId);
+        return ids;
+    };
+
+    {
+        auto fixture = makeFixture(2);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        openvlsi::ProjectSession session(std::move(fixture.project));
+        const auto historyBefore = session.history().size();
+        openvlsi::SchematicNetSplitResult result;
+        session.execute("cut schematic connection", [&](openvlsi::Project &project) {
+            result = openvlsi::splitSchematicNet(project, fixture.cellId, netId, fixture.pins[0], fixture.pins[1],
+                                                 {branch(fixture.pins[0], fixture.pins[1])});
+        });
+        CHECK(result.changed);
+        CHECK(result.originalRemoved);
+        CHECK(!result.labelAnchorCleared);
+        CHECK(result.newNetId == 0);
+        CHECK(result.originalPins.empty());
+        CHECK(result.newPins.empty());
+        CHECK(result.disconnectedPins == fixture.pins);
+        CHECK(result.originalBranches.empty());
+        CHECK(result.newBranches.empty());
+        CHECK(session.project().schematicCells.at(fixture.cellId).nets.empty());
+        CHECK(session.history().size() == historyBefore + 1);
+        REQUIRE(session.undo());
+        const auto &restored = session.project().schematicCells.at(fixture.cellId).nets.at(netId);
+        CHECK(restored.name == "SIG");
+        CHECK(restored.pins == fixture.pins);
+        REQUIRE(session.redo());
+        CHECK(session.project().schematicCells.at(fixture.cellId).nets.empty());
+    }
+
+    {
+        auto fixture = makeFixture(3);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[1], fixture.pins[2], 0.5, false};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(!result.originalRemoved);
+        CHECK(result.newNetId == 0);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK(result.newPins.empty());
+        CHECK((result.disconnectedPins == std::vector<ObjectId>{fixture.pins[2]}));
+        CHECK((result.originalBranches ==
+               std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])}));
+        CHECK(result.newBranches.empty());
+        CHECK(result.labelAnchorCleared);
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.size() == 1);
+        CHECK(cell.nets.at(netId).name == "SIG");
+        CHECK((cell.nets.at(netId).pins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK(!cell.nets.at(netId).labelAnchor.has_value());
+        for (const auto &[netId, net] : cell.nets) {
+            CHECK(net.pins.size() >= 2);
+            for (const auto pin : net.pins)
+                CHECK((netIdsOfPin(fixture.project, fixture.cellId, pin) == std::vector<ObjectId>{netId}));
+        }
+        CHECK(netIdsOfPin(fixture.project, fixture.cellId, fixture.pins[2]).empty());
+    }
+
+    {
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[2], fixture.pins[3], 0.25, true};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(!result.originalRemoved);
+        CHECK(result.labelAnchorCleared);
+        CHECK(result.originalNetId == netId);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
+        CHECK(result.newNetId != 0);
+        CHECK(result.originalBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])});
+        CHECK(result.newBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[2], fixture.pins[3])});
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.size() == 2);
+        CHECK(cell.nets.at(netId).name == "SIG");
+        CHECK(cell.nets.at(netId).pins == result.originalPins);
+        CHECK(cell.nets.at(result.newNetId).name == "N" + std::to_string(result.newNetId));
+        CHECK(cell.nets.at(result.newNetId).pins == result.newPins);
+        for (const auto &[id, entry] : cell.nets) {
+            CHECK(entry.pins.size() >= 2);
+            for (const auto pin : entry.pins)
+                CHECK((netIdsOfPin(fixture.project, fixture.cellId, pin) == std::vector<ObjectId>{id}));
+        }
+    }
+
+    {
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[1], fixture.pins[0], 0.5, false};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[2],
+                                                       fixture.pins[1], branches);
+        CHECK(result.changed);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
+        CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK(result.newNetId != 0);
+        CHECK(result.originalBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[2], fixture.pins[3])});
+        CHECK(result.newBranches ==
+              std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])});
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.at(netId).pins == result.originalPins);
+        CHECK(cell.nets.at(result.newNetId).pins == result.newPins);
+        CHECK(!cell.nets.at(netId).name.empty());
+        CHECK(cell.nets.at(netId).name != cell.nets.at(result.newNetId).name);
+    }
+
+    {
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[0], fixture.pins[1], 0.5, false};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(!result.labelAnchorCleared);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1], fixture.pins[3]}));
+        CHECK((result.disconnectedPins == std::vector<ObjectId>{fixture.pins[2]}));
+        CHECK(result.newNetId == 0);
+        const auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        CHECK(cell.nets.at(netId).labelAnchor.has_value());
+        CHECK(cell.nets.at(netId).pins == result.originalPins);
+        CHECK(cell.nets.size() == 1);
+    }
+
+    {
+        // Undo/redo around a 4-pin 2+2 cut that creates a new net.
+        auto fixture = makeFixture(4);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
+        net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[2], fixture.pins[3], 0.25, true};
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        openvlsi::ProjectSession session(std::move(fixture.project));
+        const auto historyBefore = session.history().size();
+        openvlsi::SchematicNetSplitResult result;
+        session.execute("cut schematic connection", [&](openvlsi::Project &project) {
+            result = openvlsi::splitSchematicNet(project, fixture.cellId, netId, fixture.pins[1], fixture.pins[2],
+                                                 branches);
+        });
+        CHECK(result.changed);
+        CHECK(!result.originalRemoved);
+        CHECK(result.labelAnchorCleared);
+        CHECK(result.newNetId != 0);
+        CHECK(result.newNetId != netId);
+        CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
+        CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
+        CHECK(result.disconnectedPins.empty());
+        CHECK((result.originalBranches ==
+               std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[0], fixture.pins[1])}));
+        CHECK((result.newBranches ==
+               std::vector<openvlsi::SchematicNetBranch>{branch(fixture.pins[2], fixture.pins[3])}));
+        CHECK(session.history().size() == historyBefore + 1);
+        const auto newNetId = result.newNetId;
+        const auto newNetName = session.project().schematicCells.at(fixture.cellId).nets.at(newNetId).name;
+        CHECK(newNetName == "N" + std::to_string(newNetId));
+        {
+            const auto &cell = session.project().schematicCells.at(fixture.cellId);
+            CHECK(cell.nets.size() == 2);
+            CHECK(cell.nets.at(netId).name == "SIG");
+            CHECK(cell.nets.at(netId).pins == result.originalPins);
+            CHECK(!cell.nets.at(netId).labelAnchor.has_value());
+            CHECK(cell.nets.at(newNetId).pins == result.newPins);
+            for (const auto &[id, entry] : cell.nets) {
+                CHECK(entry.pins.size() == 2);
+                for (const auto pin : entry.pins)
+                    CHECK((netIdsOfPin(session.project(), fixture.cellId, pin) == std::vector<ObjectId>{id}));
+            }
+        }
+        CHECK(session.project().validate().empty());
+        REQUIRE(session.undo());
+        {
+            const auto &cell = session.project().schematicCells.at(fixture.cellId);
+            CHECK(cell.nets.size() == 1);
+            CHECK(cell.nets.contains(netId));
+            CHECK(!cell.nets.contains(newNetId));
+            const auto &restored = cell.nets.at(netId);
+            CHECK(restored.name == "SIG");
+            CHECK(restored.pins == fixture.pins);
+            REQUIRE(restored.labelAnchor.has_value());
+            CHECK(restored.labelAnchor->fromPin == fixture.pins[2]);
+            CHECK(restored.labelAnchor->toPin == fixture.pins[3]);
+            for (const auto pin : fixture.pins)
+                CHECK((netIdsOfPin(session.project(), fixture.cellId, pin) == std::vector<ObjectId>{netId}));
+        }
+        CHECK(session.project().validate().empty());
+        REQUIRE(session.redo());
+        {
+            const auto &cell = session.project().schematicCells.at(fixture.cellId);
+            CHECK(cell.nets.size() == 2);
+            CHECK(cell.nets.at(netId).pins == result.originalPins);
+            CHECK(!cell.nets.at(netId).labelAnchor.has_value());
+            CHECK(cell.nets.contains(newNetId));
+            CHECK(cell.nets.at(newNetId).pins == result.newPins);
+            CHECK(cell.nets.at(newNetId).name == newNetName);
+            for (const auto &[id, entry] : cell.nets) {
+                CHECK(entry.pins.size() == 2);
+                for (const auto pin : entry.pins)
+                    CHECK((netIdsOfPin(session.project(), fixture.cellId, pin) == std::vector<ObjectId>{id}));
+            }
+        }
+        CHECK(session.project().validate().empty());
+    }
+
+    {
+        auto fixture = makeFixture(3);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[0])};
+        const auto cycle = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
+                                                       fixture.pins[1], branches);
+        CHECK(!cycle.changed);
+        CHECK(fixture.project.schematicCells.at(fixture.cellId).nets.at(netId).pins == fixture.pins);
+        const auto missing = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
+                                                         fixture.pins[1], {branch(fixture.pins[1], fixture.pins[2])});
+        CHECK(!missing.changed);
+        const auto unknown = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
+                                                         netId + 1000, branches);
+        CHECK(!unknown.changed);
+        CHECK(fixture.project.schematicCells.at(fixture.cellId).nets.at(netId).pins == fixture.pins);
+    }
+
+    {
+        // A former manual rename must not make the automatic split name collide.
+        auto fixture = makeFixture(6);
+        const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG",
+                                            {fixture.pins[0], fixture.pins[1], fixture.pins[2], fixture.pins[3]});
+        const auto collisionId = openvlsi::addNet(fixture.project, fixture.cellId, "OTHER",
+                                                  {fixture.pins[4], fixture.pins[5]});
+        const auto candidate = fixture.project.nextId();
+        auto &cell = fixture.project.schematicCells.at(fixture.cellId);
+        const auto collidingName = "N" + std::to_string(candidate + 1);
+        cell.nets.at(collisionId).name = collidingName;
+        const std::vector<openvlsi::SchematicNetBranch> branches{
+            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
+            branch(fixture.pins[2], fixture.pins[3])};
+        const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
+                                                       fixture.pins[2], branches);
+        CHECK(result.changed);
+        CHECK(result.newNetId != 0);
+        CHECK(result.newNetId > candidate);
+        CHECK(cell.nets.at(result.newNetId).name == "N" + std::to_string(result.newNetId));
+        CHECK(cell.nets.at(result.newNetId).name != collidingName);
+    }
+}
+
+TEST_CASE("implementation pin helpers canonicalize compare merge and replace") {
+    using openvlsi::ImplementationPinPlacement;
+    const auto pinsEqual = [](const std::vector<ImplementationPinPlacement> &left,
+                              const std::vector<ImplementationPinPlacement> &right) {
+        if (left.size() != right.size())
+            return false;
+        for (std::size_t index = 0; index < left.size(); ++index)
+            if (left[index].pin != right[index].pin || left[index].side != right[index].side)
+                return false;
+        return true;
+    };
+
+    const std::vector<ImplementationPinPlacement> interleaved = {
+        {"done", "top"}, {"clk", "left"}, {"d", "right"}, {"bus[1]", "left"},
+        {"odd", "middle"}, {"a", "bottom"}, {"auto", ""}, {"clk", "left"},
+    };
+    const auto canonical = openvlsi::canonicalizeImplementationPinPlacements(interleaved);
+    const std::vector<ImplementationPinPlacement> expected = {
+        {"clk", "left"}, {"bus[1]", "left"}, {"clk", "left"}, {"d", "right"},
+        {"done", "top"}, {"a", "bottom"}, {"odd", "middle"}, {"auto", ""},
+    };
+    CHECK(pinsEqual(canonical, expected));
+    CHECK(pinsEqual(openvlsi::canonicalizeImplementationPinPlacements(canonical), canonical));
+    CHECK(openvlsi::canonicalizeImplementationPinPlacements({}).empty());
+
+    // Cross-side order is not significant; within-side order is.
+    CHECK(openvlsi::implementationPinPlacementsEqual({{"a", "top"}, {"b", "left"}}, {{"b", "left"}, {"a", "top"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"b", "left"}},
+                                                      {{"b", "left"}, {"a", "left"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}}, {{"a", "right"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"a", "left"}}, {{"a", "left"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"a", "middle"}}, {{"a", "left"}}));
+    CHECK(openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"b", ""}}, {{"b", ""}, {"a", "left"}}));
+    CHECK(openvlsi::implementationPinPlacementsEqual({}, {}));
+
+    openvlsi::ImplementationConfig config;
+    config.pins = {{"done", "top"}, {"clk", "left"}};
+    // CLI merge: existing pins update in place, new pins append, repeats are
+    // last-wins, and the stored list becomes canonical.
+    openvlsi::applyImplementationPinUpdates(config, {{"clk", "right"}, {"bus[0]", "bottom"}, {"clk", "top"}}, false);
+    CHECK(pinsEqual(config.pins, {{"done", "top"}, {"clk", "top"}, {"bus[0]", "bottom"}}));
+
+    // Clear runs before the supplied updates regardless of where the flag appears.
+    openvlsi::applyImplementationPinUpdates(config, {{"bus[0]", "bottom"}, {"bus[0]", "left"}}, true);
+    CHECK(pinsEqual(config.pins, {{"bus[0]", "left"}}));
+
+    // Existing pins keep their within-side position when only the side moves.
+    config.pins = {{"a", "left"}, {"b", "left"}};
+    openvlsi::applyImplementationPinUpdates(config, {{"a", "right"}}, false);
+    CHECK(pinsEqual(config.pins, {{"b", "left"}, {"a", "right"}}));
+    config.pins = {{"a", "left"}, {"b", "left"}};
+    openvlsi::applyImplementationPinUpdates(config, {{"b", "left"}}, false);
+    CHECK(pinsEqual(config.pins, {{"a", "left"}, {"b", "left"}}));
+
+    // Unknown sides and empty names are kept so validation can reject them.
+    config.pins = {{"ok", "left"}};
+    openvlsi::applyImplementationPinUpdates(config, {{"clk", "middle"}, {"", "left"}}, false);
+    CHECK(pinsEqual(config.pins, {{"ok", "left"}, {"", "left"}, {"clk", "middle"}}));
+
+    // Full replacement drops existing pins, preserves within-side order, and
+    // canonicalizes cross-side order.
+    openvlsi::replaceImplementationPinPlacements(config, {{"done", "top"}, {"clk", "left"}, {"bus[0]", "right"}});
+    CHECK(pinsEqual(config.pins, {{"clk", "left"}, {"bus[0]", "right"}, {"done", "top"}}));
+    openvlsi::replaceImplementationPinPlacements(config, {{"clk", "left"}, {"clk", "top"}});
+    CHECK(pinsEqual(config.pins, {{"clk", "left"}, {"clk", "top"}}));
+    openvlsi::replaceImplementationPinPlacements(config, {});
+    CHECK(config.pins.empty());
+
+    // Macro helpers keep supplied order (configuration order is significant).
+    config.macros = {{"sram_a", 10, 20, "r90"}};
+    openvlsi::applyImplementationMacroUpdates(config, {{"sram_b", 30, 40, "r0"}}, false);
+    CHECK(config.macros.size() == 2);
+    CHECK(config.macros[0].cell == "sram_a" && config.macros[1].cell == "sram_b");
+    openvlsi::applyImplementationMacroUpdates(config, {{"sram_c", 50, 60, "mx"}}, true);
+    CHECK(config.macros.size() == 1);
+    CHECK(config.macros[0].cell == "sram_c");
+    openvlsi::replaceImplementationMacros(config, {{"sram_d", 1, 2, "my"}, {"sram_e", 3, 4, "r180"}});
+    CHECK(config.macros.size() == 2);
+    CHECK(config.macros[0].cell == "sram_d" && config.macros[1].cell == "sram_e");
+    openvlsi::replaceImplementationMacros(config, {});
+    CHECK(config.macros.empty());
+}
+
+TEST_CASE("implementation pin canonicalization applies at run write boundaries") {
+    openvlsi::Project project;
+    project.identity = "implementation-pin-canonical";
+    project.name = "implementation-pin-canonical";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-canonical";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+
+    // createImplementationRun stores side-grouped pins and hashes the stored order.
+    config.pins = {{"done", "top"}, {"bus[0]", "right"}, {"clk", "left"}};
+    const auto createdId = openvlsi::createImplementationRun(project, config);
+    const auto &created = project.implementationRuns.at(createdId);
+    CHECK(created.config.pins.size() == 3);
+    CHECK(created.config.pins[0].pin == "clk" && created.config.pins[0].side == "left");
+    CHECK(created.config.pins[1].pin == "bus[0]" && created.config.pins[1].side == "right");
+    CHECK(created.config.pins[2].pin == "done" && created.config.pins[2].side == "top");
+    auto canonicalConfig = config;
+    canonicalConfig.pins = created.config.pins;
+    CHECK(created.configHash == openvlsi::implementationConfigHash(canonicalConfig));
+
+    // The hash is still computed over the persisted order as stored, so a
+    // legacy cross-side-interleaved run keeps a distinct hash and round-trips
+    // without being rewritten on load.
+    openvlsi::ImplementationRun legacy = created;
+    legacy.config.pins = config.pins;
+    legacy.configHash = openvlsi::implementationConfigHash(legacy.config);
+    CHECK(legacy.configHash != created.configHash);
+    const auto legacySerialized = openvlsi::serializeImplementationRun(legacy);
+    const auto legacyRestored = openvlsi::deserializeImplementationRun(legacySerialized);
+    CHECK(legacyRestored.config.pins.size() == 3);
+    CHECK(legacyRestored.config.pins[0].pin == "done" && legacyRestored.config.pins[0].side == "top");
+    CHECK(legacyRestored.configHash == legacy.configHash);
+
+    // updateImplementationConfig canonicalizes new writes.
+    openvlsi::updateImplementationConfig(legacy, config, openvlsi::ImplementationStage::floorplan);
+    CHECK(legacy.config.pins.size() == 3);
+    CHECK(legacy.config.pins[0].pin == "clk");
+    CHECK(legacy.configHash == openvlsi::implementationConfigHash(canonicalConfig));
+
+    // Invalid entries are preserved by the helpers and rejected by validation.
+    const auto hasPinError = [&](const openvlsi::ImplementationConfig &candidate) {
+        const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
+        return std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+            return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                   diagnostic.code == "implementation.pin";
+        });
+    };
+    auto invalid = config;
+    invalid.name = "counter-invalid";
+    invalid.pins.clear();
+    openvlsi::replaceImplementationPinPlacements(invalid, {{"clk", "middle"}, {"", "left"}});
+    CHECK(invalid.pins.size() == 2);
+    CHECK(hasPinError(invalid));
+    invalid.pins.clear();
+    openvlsi::replaceImplementationPinPlacements(invalid, {{"clk", "left"}, {"clk", "top"}});
+    CHECK(invalid.pins.size() == 2);
+    CHECK(hasPinError(invalid));
+    invalid.pins.clear();
+    openvlsi::applyImplementationPinUpdates(invalid, {{"clk", "left"}, {"clk", "top"}}, false);
+    CHECK(invalid.pins.size() == 1);
+    CHECK(!hasPinError(invalid));
+    invalid.pins.clear();
+    openvlsi::applyImplementationPinUpdates(invalid, {{"clk", "middle"}}, false);
+    CHECK(invalid.pins.size() == 1);
+    CHECK(hasPinError(invalid));
+    CHECK_THROWS_AS(openvlsi::createImplementationRun(project, invalid), openvlsi::ProjectError);
+
+    // Macro helpers keep invalid/duplicate macro entries for validation.
+    invalid.pins.clear();
+    invalid.name = "counter-invalid-macro";
+    openvlsi::replaceImplementationMacros(invalid, {{"sram", 0, 0, "r0"}, {"sram", 10, 10, "r90"}});
+    CHECK(invalid.macros.size() == 2);
+    const auto diagnostics = openvlsi::validateImplementationConfig(project, invalid);
+    CHECK(std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+        return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+               diagnostic.code == "implementation.macro";
+    }));
 }

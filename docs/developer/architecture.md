@@ -1527,7 +1527,15 @@ a mapping from relative path to object id:
 
 The inventory lets `Project::load` detect a missing cell file instead of
 silently opening a smaller project, and detect or quarantine stale files left by
-an interrupted save. Empty collections and default-valued fields are omitted
+an interrupted save. Implementation runs (`impl/*.ovimpl`) persist pin
+placements in the run's `pins` array: pins on the same side are stored in
+placement order, which is significant, while the relative order of pins on
+different sides is normalized to `left`, `right`, `top`, `bottom` whenever a run
+is written (CLI, MCP, GUI, and Python all share the core helpers). The run's
+`config_hash` is a hash of the persisted JSON as stored without reordering on
+read, so existing runs' stored hashes remain valid; unknown or empty sides,
+empty pin names, and duplicate pins are rejected by validation rather than
+silently dropped. Empty collections and default-valued fields are omitted
 from the files. Schematic symbol artwork is written to `sch/artwork/` and
 referenced by path, so `.ovsch` files stay small and the same SVG is stored once.
 Simulation scripts are project source files; generated simulation and

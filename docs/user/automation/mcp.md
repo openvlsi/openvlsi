@@ -7,24 +7,52 @@ the same `openvlsilib` operations as the GUI and CLI.
 ## Build and run
 
 ```sh
-xmake build openvlsi-mcp
+xmake f -m debug -y
+xmake build -y openvlsi-mcp
 ```
 
-Run without a project and open/create one through tools:
+The MCP server is always built (it is not an optional target). Both build
+modes work; run the binary from the matching output directory or from your
+install path:
+
+```sh
+build/linux/x86_64/debug/openvlsi-mcp --project design/project.ovpro
+build/linux/x86_64/release/openvlsi-mcp --project design/project.ovpro
+```
+
+Run without a project and open/create one through tools (the server also reads
+`OPENVLSI_PROJECT` when `--project` is omitted):
 
 ```sh
 openvlsi-mcp
 ```
 
-After building, run the MCP tool smoke test:
+Check what the configured build contains before launching a client:
+`openvlsi-mcp --version`, `openvlsi-cli --version`, and `openvlsi-cli doctor`
+report `build_targets` (`gui`, `python`, `openroad`), and the MCP
+`openvlsi_version` tool returns the same object. External-tool overrides
+(`OPENVLSI_IVERILOG`, `OPENVLSI_VVP`, `OPENVLSI_NGSPICE`, `OPENVLSI_YOSYS`,
+`OPENVLSI_KLAYOUT`, `OPENVLSI_OPENROAD`, `OPENVLSI_OPENROAD_HELPER`,
+`OPENVLSI_PYTHON`, `OPENVLSI_REPORT_RUNNER`) are read by the server's doctor
+and tool probes when a tool is not on `PATH`; set them in the environment that
+launches `openvlsi-mcp`.
+
+After building, run the MCP tool smoke test. It discovers the build directory
+from `OPENVLSI_BUILD_DIR` or `build/<host>/<arch>/{release,debug}`:
 
 ```sh
-python3 tests/mcp_tools_smoke.py
+python3 tests/mcp_tools_smoke.py --suite fast      # no external tools
+python3 tests/mcp_tools_smoke.py --suite all       # default: fast + external tools
+python3 tests/mcp_tools_smoke.py --suite external  # iverilog/vvp/ngspice sections only
 ```
 
-It exercises drawn-schematic creation with pins and nets, parameter editing,
-SystemVerilog source and port inspection, mixed-signal co-simulation, simulation
-diagnostics, and doctor/PDK discovery.
+`xmake test` runs the fast suite (doctest plus headless Python smoke);
+`xmake test-external` runs the external-tool simulation sections. Missing
+iverilog, vvp, or ngspice prints `SKIP: <section>: missing external tool(s): ...`
+and continues instead of failing the suite. It exercises drawn-schematic
+creation with pins and nets, parameter editing, SystemVerilog source and port
+inspection, mixed-signal co-simulation, simulation diagnostics, and doctor/PDK
+discovery.
 
 The MCP server exposes `simulation_create`, `simulation_update`,
 `simulation_run`, and `simulation_experiment`, so a client can create,
@@ -53,8 +81,9 @@ go to stderr.
 ## Build fingerprint and restarting
 
 `openvlsi_version` returns the version, git commit, build time, build type,
-executable path, and feature flags. The same fingerprint is included in the MCP
-instructions. Restart the MCP client after installing or rebuilding OpenVLSI:
+executable path, `build_targets` (`gui`, `python`, `openroad` booleans for the
+optional targets enabled at configure time), and feature flags. The same
+fingerprint is included in the MCP instructions. Restart the MCP client after installing or rebuilding OpenVLSI:
 a long-lived server keeps the binary code it loaded at process start, even when
 `~/.local/bin/openvlsi-mcp` has been replaced.
 
@@ -80,7 +109,7 @@ and ask the user to rebuild/restart OpenVLSI.
 | `project_set_package_trust` | Add or remove a project-local package trust entry. Trusted packages may execute package-owned code such as procedural-layout device generators. |
 | `project_repair` | Recover a project and save it after quarantining invalid files. |
 | `project_undo` / `project_redo` | Move through project history. |
-| `openvlsi_doctor` | Inspect Python, ngspice, PDK readiness, model libraries, and optional schematic/simulation model includes. |
+| `openvlsi_doctor` | Inspect external tools/capabilities (tools, capabilities, warnings, blocked_reasons, summary), Python, ngspice, PDK readiness, model libraries, and optional schematic/simulation model includes. |
 | `schematic_create` | Create a schematic cell; use `kind="text"` for SPICE text or `kind="systemverilog"` for a digital source cell. |
 | `schematic_list` | List schematic cells and their symbol/instance/net counts. |
 | `schematic_info` | Read cell parameters, symbols, pins, instances, instance parameters, and nets. |
@@ -152,10 +181,11 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `layout_export_lef` | Export ports as a minimal LEF macro. |
 | `layout_export_def` | Export ports and nets as a minimal DEF design. |
 | `layout_import_def` | Import a routed DEF into the open project as a layout cell. |
-| `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, and execution policy. |
-| `implementation_update` | Edit a run's configuration and invalidate the selected and later stage checkpoints. |
+| `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, macro placements (`macros`), pin placements (`pins`), and execution policy. |
+| `implementation_update` | Edit a run's configuration (including `macros`/`clear_macros`, `pins`, and `clear_pins`) and invalidate the selected and later stage checkpoints. |
 | `implementation_list` | List implementation runs with stage status and result layout ids. |
 | `implementation_status` | Return stage states, artifacts, tool versions, and metrics. |
+| `implementation_top_level_pins` | Resolve a run's top-level pin names from its mapped netlist, prepared RTL, or configured sources, flattening buses; read-only. |
 | `implementation_toolchain` | Report the resolved OpenROAD, Yosys, and KLayout executables. |
 | `implementation_prepare` | Prepare the run directory, copied RTL/SDC, Yosys scripts, and stage scripts. |
 | `implementation_run` | Execute Yosys/OpenROAD stages synchronously; supports `from`/`to` and a per-stage timeout. |
@@ -282,14 +312,27 @@ oscillator works.
 Simulation PDKs come from OpenVLSI packages only. Volare, CIEL, `PDK_ROOT`, `PDK`,
 and global `~/.spiceinit` files are not used.
 
-`openvlsi_doctor` now includes per-PDK readiness, and `pdk_info` returns the package
+`openvlsi_doctor` (same shared probe as `openvlsi-cli doctor`) returns `tools`
+entries for ngspice (executable and shared library), Python, the report runner,
+iverilog, vvp, yosys, klayout, openvlsi-openroad, and openroad with
+`found`/`path`/`version`/`purpose`/`capabilities`. `capabilities` maps
+`simulation_spice`, `simulation_digital`, `simulation_mixed`,
+`implementation_openroad`, `implementation_synthesis`, `layout_gds`, and
+`implementation_python` to `{ready, missing}`. `warnings`, `blocked_reasons`,
+and `summary` explain missing tools and PDKs; `report_runner` is null when
+unavailable and `report_runner_available` is the matching boolean. It also
+includes per-PDK readiness, and `pdk_info` returns the package
 name/version, exact ngspice model directory, `.lib` sections, OSDI files,
 OpenVAF availability, ordered `recommended_setup` lines, and example devices.
 `pdks_ready` is true when at least one installed PDK package is ready;
 `all_pdks_ready` is true only when every installed package is ready. When a
 project uses a PDK that is not simulation-ready, `openvlsi_doctor` returns `ok: false`
 with a `pdk_hint` naming the missing pieces. Pass `probe: true` to `openvlsi_doctor`
-to run a minimal transistor load check. Do not replace a transistor-level
+to run a minimal transistor load check. When a simulation run fails because an
+external tool is missing, the result error names the tool (for example
+`iverilog was not found` or `vvp was not found`), gives an install hint such as
+`OPENVLSI_IVERILOG`, and points at `openvlsi_doctor` and `openvlsi-cli doctor`
+instead of reporting a compile failure. Do not replace a transistor-level
 request with a behavioral model silently; report the blocker and ask the user.
 
 OSDI PDKs need a one-time local build:
@@ -409,6 +452,7 @@ implementation_status(run="top_impl")
 implementation_log(run="top_impl", stage="routing", tail=80)
 implementation_import_layout(run="top_impl")  # adds "top_impl device" under Layout > Devices
 implementation_export_gds(run="top_impl")
+implementation_top_level_pins(run="top_impl")
 # Create a layout and instance the device before running DRC.
 ```
 
@@ -418,6 +462,46 @@ automatically; `implementation_map` remains available for an explicit export.
 `implementation_status` returns stage states, artifacts, tool versions, and
 metrics, including OpenROAD timing and power keys. `implementation_update`
 edits a run and invalidates the selected `from` stage and every later stage.
+`implementation_top_level_pins(run="top_impl")` returns `{"ok": true,
+"pins": ["clk", "bus[0]", "bus[1]", "done"], "error": ""}` without changing or
+saving the project. Pin names come from the mapped netlist when present,
+otherwise prepared RTL under `build/impl/<run>/rtl`, otherwise the configured
+`sources` files, otherwise `source_cells` SystemVerilog text; multi-bit ports
+are flattened to `name[0]`, `name[1]`, ... in declaration order. When no
+source can be read or parsed, `ok` is `false`, `pins` is empty, and `error`
+explains why.
+Both tools accept `pins` as `[{"pin": "clk", "side": "left"}, ...]` with sides
+`left`, `right`, `top`, or `bottom`, and `clear_pins: true` to remove all
+configured pin placements (on `implementation_create` the new run has no
+placements to clear yet). Supplying `pins` replaces the entire configured pin
+list; supplying `clear_pins: true` alone empties it. When `pins` and
+`clear_pins: true` are both supplied, existing placements are cleared first and
+then replaced by the supplied pins. Stored placements are canonicalized to
+side order `left`, `right`, `top`, `bottom` with the supplied order preserved
+within each side: order within a side is the placement order and is
+significant, while cross-side order is normalized. Duplicate pins, empty names,
+and invalid sides are rejected with `implementation.pin` error diagnostics
+instead of being rewritten. Pin placements are floorplan inputs, so when
+changing them with `implementation_update` pass `from: "floorplan"` or an
+earlier stage so the floorplan checkpoint is rerun.
+Both tools also accept `macros` as `[{"cell": "sram_256x16", "x": 2000,
+"y": 3000, "orientation": "r90"}, ...]` with coordinates in project database
+units, and `clear_macros: true` to remove all configured macro placements.
+Supplying `macros` replaces the entire configured macro list in supplied order;
+`clear_macros: true` alone empties it, and when both are supplied existing
+placements are cleared first before the supplied macros are stored. Macro
+order is significant as supplied (floorplan fixes macros in configuration
+order). Orientation defaults to `r0` and accepts `r0`, `r90`, `r180`, `r270`,
+`mx`, `my`, `mx90`, or `my90` case-insensitively (the stored value is kept as
+entered). Empty cell names, duplicate cells, and unsupported orientations are
+rejected with `implementation.macro` error diagnostics. During floorplan the
+native OpenROAD backend fixes each macro instance at the requested location
+(DEF status `FIXED`) after pin placement, in configuration order; placement and
+later stages retain the fixed macro. A configured cell that is not a macro
+instance in the top module fails floorplan with an error naming the cell.
+Macro placements are floorplan inputs, so when changing them with
+`implementation_update` pass `from: "floorplan"` or an earlier stage so the
+floorplan checkpoint is rerun.
 The `final` stage attempts a KLayout merge of the routed DEF with the platform
 standard-cell GDS decks and records `final/6_final.gds`; the package
 `layer_map` keeps DEF geometry on the PDK's real GDS layers. Missing KLayout or
