@@ -451,16 +451,26 @@ explains why.
 Both tools accept `pins` as `[{"pin": "clk", "side": "left"}, ...]` with sides
 `left`, `right`, `top`, or `bottom`, and `clear_pins: true` to remove all
 configured pin placements (on `implementation_create` the new run has no
-placements to clear yet). When `pins` and `clear_pins: true` are both
-supplied, existing placements are cleared before the supplied pins are
-applied. Pin placements are floorplan inputs, so when changing them with
-`implementation_update` pass `from: "floorplan"` or an earlier stage so the
-floorplan checkpoint is rerun.
+placements to clear yet). Supplying `pins` replaces the entire configured pin
+list; supplying `clear_pins: true` alone empties it. When `pins` and
+`clear_pins: true` are both supplied, existing placements are cleared first and
+then replaced by the supplied pins. Stored placements are canonicalized to
+side order `left`, `right`, `top`, `bottom` with the supplied order preserved
+within each side: order within a side is the placement order and is
+significant, while cross-side order is normalized. Duplicate pins, empty names,
+and invalid sides are rejected with `implementation.pin` error diagnostics
+instead of being rewritten. Pin placements are floorplan inputs, so when
+changing them with `implementation_update` pass `from: "floorplan"` or an
+earlier stage so the floorplan checkpoint is rerun.
 Both tools also accept `macros` as `[{"cell": "sram_256x16", "x": 2000,
 "y": 3000, "orientation": "r90"}, ...]` with coordinates in project database
 units, and `clear_macros: true` to remove all configured macro placements.
-Orientation defaults to `r0` and accepts `r0`, `r90`, `r180`, `r270`, `mx`,
-`my`, `mx90`, or `my90` case-insensitively (the stored value is kept as
+Supplying `macros` replaces the entire configured macro list in supplied order;
+`clear_macros: true` alone empties it, and when both are supplied existing
+placements are cleared first before the supplied macros are stored. Macro
+order is significant as supplied (floorplan fixes macros in configuration
+order). Orientation defaults to `r0` and accepts `r0`, `r90`, `r180`, `r270`,
+`mx`, `my`, `mx90`, or `my90` case-insensitively (the stored value is kept as
 entered). Empty cell names, duplicate cells, and unsupported orientations are
 rejected with `implementation.macro` error diagnostics. During floorplan the
 native OpenROAD backend fixes each macro instance at the requested location

@@ -2866,7 +2866,14 @@ class DocumentWindow : public QMainWindow {
                           openvlsi::ImplementationStage stage) {
         if (!project_ || projectPath_.isEmpty())
             return;
-        const auto diagnostics = openvlsi::validateImplementationConfig(project_->project(), config);
+        auto effective = config;
+        const auto stored = project_->project().implementationRuns.find(runId);
+        if (stored != project_->project().implementationRuns.end() &&
+            openvlsi::implementationPinPlacementsEqual(stored->second.config.pins, effective.pins))
+            // Semantically equal pins keep the stored order so an Apply that
+            // only reorders sides leaves the saved config and hash untouched.
+            effective.pins = stored->second.config.pins;
+        const auto diagnostics = openvlsi::validateImplementationConfig(project_->project(), effective);
         const auto fatal = std::find_if(diagnostics.begin(), diagnostics.end(), [](const auto &diagnostic) {
             return diagnostic.severity == openvlsi::Diagnostic::Severity::error;
         });
@@ -2874,15 +2881,14 @@ class DocumentWindow : public QMainWindow {
             QMessageBox::warning(this, QStringLiteral("Stage Settings"), QString::fromStdString(fatal->message));
             return;
         }
-        const auto samePins = [](const auto &left, const auto &right) {
-            if (left.size() != right.size())
-                return false;
-            for (std::size_t index = 0; index < left.size(); ++index) {
-                if (left[index].pin != right[index].pin || left[index].side != right[index].side)
-                    return false;
-            }
-            return true;
-        };
+        if (stored != project_->project().implementationRuns.end() &&
+            openvlsi::implementationConfigHash(stored->second.config) ==
+                openvlsi::implementationConfigHash(effective)) {
+            // Nothing in the form changed: do not rewrite the project or
+            // invalidate any checkpoints.
+            statusBar()->showMessage(QStringLiteral("Stage settings unchanged."), 5000);
+            return;
+        }
         try {
             project_->execute("update stage settings", [&](openvlsi::Project &project) {
                 auto &run = project.implementationRuns.at(runId);
@@ -2890,9 +2896,9 @@ class DocumentWindow : public QMainWindow {
                 // Pin placement is a floorplan input even when edited from the
                 // Placement pane, so pin changes must also invalidate floorplan.
                 if (static_cast<int>(invalidateFrom) > static_cast<int>(openvlsi::ImplementationStage::floorplan) &&
-                    !samePins(run.config.pins, config.pins))
+                    !openvlsi::implementationPinPlacementsEqual(run.config.pins, effective.pins))
                     invalidateFrom = openvlsi::ImplementationStage::floorplan;
-                openvlsi::updateImplementationConfig(run, config, invalidateFrom);
+                openvlsi::updateImplementationConfig(run, effective, invalidateFrom);
             });
             project_->save(projectPath_.toStdString());
         } catch (const openvlsi::ProjectError &error) {

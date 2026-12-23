@@ -123,6 +123,13 @@ config.pins = [pin]
 project.create_implementation(config)
 ```
 
+Assigning `config.pins` replaces the whole list (there is no merge). Saving the
+run canonicalizes placements to side order `left`, `right`, `top`, `bottom`
+and keeps the assigned order within each side: within-side order is the
+placement order and is significant, while cross-side order is not. Duplicate
+pins, empty names, and invalid sides fail validation with the
+`implementation.pin` diagnostic instead of being rewritten.
+
 Macro placements round-trip through `config.macros` as
 `ImplementationMacroPlacement` entries (`cell`, `x`, `y`, `orientation`). The
 coordinates are in project database units and orientation defaults to `r0`:
@@ -137,8 +144,10 @@ config.macros = [macro]
 project.create_implementation(config)
 ```
 
-`orientation` accepts `r0`, `r90`, `r180`, `r270`, `mx`, `my`, `mx90`, or
-`my90` case-insensitively and is stored as entered. Validation before create or
+Assigning `config.macros` replaces the whole list; macro order is kept as
+assigned and is significant because floorplan fixes macros in configuration
+order. `orientation` accepts `r0`, `r90`, `r180`, `r270`, `mx`, `my`, `mx90`,
+or `my90` case-insensitively and is stored as entered. Validation before create or
 update rejects empty cell names, duplicate macro cells, and unsupported
 orientations with the `implementation.macro` diagnostic. During the floorplan
 stage the native OpenROAD backend fixes each macro instance at the requested

@@ -343,8 +343,9 @@ exit 0
     REQUIRE(result.success);
     const auto runDirectory = root / run.directory;
 
-    // Floorplan argv: negative die origin bounds, config-ordered pins and
-    // macros, and a stable per-stage option ordering.
+    // Floorplan argv: negative die origin bounds, canonical side-ordered pins
+    // (left, right, top, bottom) inside configuration-ordered macros, and a
+    // stable per-stage option ordering.
     const auto floorplan = readArgv(runDirectory / "args-floorplan.txt");
     REQUIRE(floorplan.size() > 4);
     // The fake helper records "$@" (argv without the program name), so the
@@ -379,14 +380,14 @@ exit 0
         }
     }
     REQUIRE(recordedPins.size() == 4);
-    CHECK(recordedPins[0].first == "bottom");
-    CHECK(recordedPins[0].second == "clk");
+    CHECK(recordedPins[0].first == "left");
+    CHECK(recordedPins[0].second == "a");
     CHECK(recordedPins[1].first == "left");
-    CHECK(recordedPins[1].second == "a");
-    CHECK(recordedPins[2].first == "left");
-    CHECK(recordedPins[2].second == "b");
-    CHECK(recordedPins[3].first == "top");
-    CHECK(recordedPins[3].second == "c");
+    CHECK(recordedPins[1].second == "b");
+    CHECK(recordedPins[2].first == "top");
+    CHECK(recordedPins[2].second == "c");
+    CHECK(recordedPins[3].first == "bottom");
+    CHECK(recordedPins[3].second == "clk");
     const auto macroIndex = indexOf(floorplan, "--macro-placement");
     REQUIRE(macroIndex != std::string::npos && macroIndex + 4 < floorplan.size());
     CHECK(floorplan[macroIndex + 1] == "sram_core");

@@ -4584,7 +4584,11 @@ void ImplementationPage::applyStageForm() {
                 rows.push_back({pinItem->data(Qt::UserRole).toString().toStdString(),
                                 sideCombo->currentData().toString().toStdString()});
             }
-            config.pins = openvlsi::orderImplementationPinPlacements(rows);
+            const auto tablePins = openvlsi::orderImplementationPinPlacements(rows);
+            // Keep the saved placement order (and config hash) when the table
+            // is only a side-grouped reordering of what is already stored.
+            if (!openvlsi::implementationPinPlacementsEqual(tablePins, run->config.pins))
+                openvlsi::replaceImplementationPinPlacements(config, tablePins);
         }
     } else if (stage_ == openvlsi::ImplementationStage::cts) {
         config.ctsEnabled = ctsEnabledCheck_->isChecked();

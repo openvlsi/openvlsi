@@ -1748,11 +1748,17 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
         config.ioHorizontalLayers = parseSignalListValue(arguments.at("io_horizontal_layers"), "io_horizontal_layers");
     if (has("io_vertical_layers"))
         config.ioVerticalLayers = parseSignalListValue(arguments.at("io_vertical_layers"), "io_vertical_layers");
-    if (has("macros")) {
+    // Clear existing placements before applying replacements from the same call
+    // so `clear_macros`/`clear_pins` are deterministic regardless of JSON key
+    // order. Supplying `macros`/`pins` replaces the whole list through the
+    // shared core helpers; a clear flag alone empties it.
+    if (optionalBoolean(arguments, "clear_macros", false))
         config.macros.clear();
+    if (has("macros")) {
         const auto &macros = arguments.at("macros");
         if (!macros.is_array())
             throw ToolError("Argument 'macros' must be an array.");
+        std::vector<openvlsi::ImplementationMacroPlacement> placements;
         for (const auto &entry : macros) {
             if (!entry.is_object())
                 throw ToolError("Each macro entry must be an object.");
@@ -1761,28 +1767,26 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
             macro.x = coordinateValue(requiredValue(entry, "x"), "macro x");
             macro.y = coordinateValue(requiredValue(entry, "y"), "macro y");
             macro.orientation = optionalString(entry, "orientation", "r0");
-            config.macros.push_back(std::move(macro));
+            placements.push_back(std::move(macro));
         }
+        openvlsi::replaceImplementationMacros(config, placements);
     }
-    if (optionalBoolean(arguments, "clear_macros", false))
-        config.macros.clear();
-    // Clear existing placements before applying pins from the same call so
-    // `clear_pins` is deterministic regardless of JSON key order.
     if (optionalBoolean(arguments, "clear_pins", false))
         config.pins.clear();
     if (has("pins")) {
-        config.pins.clear();
         const auto &pins = arguments.at("pins");
         if (!pins.is_array())
             throw ToolError("Argument 'pins' must be an array.");
+        std::vector<openvlsi::ImplementationPinPlacement> placements;
         for (const auto &entry : pins) {
             if (!entry.is_object())
                 throw ToolError("Each pin entry must be an object.");
             openvlsi::ImplementationPinPlacement placement;
             placement.pin = requiredString(entry, "pin");
             placement.side = requiredString(entry, "side");
-            config.pins.push_back(std::move(placement));
+            placements.push_back(std::move(placement));
         }
+        openvlsi::replaceImplementationPinPlacements(config, placements);
     }
     if (has("timing_driven"))
         config.timingDriven = optionalBoolean(arguments, "timing_driven", config.timingDriven);

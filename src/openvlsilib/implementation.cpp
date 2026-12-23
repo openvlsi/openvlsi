@@ -1043,6 +1043,72 @@ orderImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &
     return result;
 }
 
+std::vector<ImplementationPinPlacement>
+canonicalizeImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows) {
+    const auto knownSide = [](const std::string &side) {
+        return side == "left" || side == "right" || side == "top" || side == "bottom";
+    };
+    std::vector<ImplementationPinPlacement> result;
+    result.reserve(rows.size());
+    for (const auto *side : {"left", "right", "top", "bottom"}) {
+        for (const auto &row : rows) {
+            if (row.side == side)
+                result.push_back(row);
+        }
+    }
+    for (const auto &row : rows) {
+        if (!knownSide(row.side))
+            result.push_back(row);
+    }
+    return result;
+}
+
+bool implementationPinPlacementsEqual(const std::vector<ImplementationPinPlacement> &left,
+                                      const std::vector<ImplementationPinPlacement> &right) {
+    const auto canonicalLeft = canonicalizeImplementationPinPlacements(left);
+    const auto canonicalRight = canonicalizeImplementationPinPlacements(right);
+    if (canonicalLeft.size() != canonicalRight.size())
+        return false;
+    for (std::size_t index = 0; index < canonicalLeft.size(); ++index) {
+        if (canonicalLeft[index].pin != canonicalRight[index].pin ||
+            canonicalLeft[index].side != canonicalRight[index].side)
+            return false;
+    }
+    return true;
+}
+
+void applyImplementationPinUpdates(ImplementationConfig &config,
+                                   const std::vector<ImplementationPinPlacement> &updates, bool clear) {
+    if (clear)
+        config.pins.clear();
+    for (const auto &placement : updates) {
+        const auto existing = std::find_if(config.pins.begin(), config.pins.end(),
+                                           [&](const auto &current) { return current.pin == placement.pin; });
+        if (existing != config.pins.end())
+            existing->side = placement.side;
+        else
+            config.pins.push_back(placement);
+    }
+    config.pins = canonicalizeImplementationPinPlacements(config.pins);
+}
+
+void replaceImplementationPinPlacements(ImplementationConfig &config,
+                                        const std::vector<ImplementationPinPlacement> &pins) {
+    config.pins = canonicalizeImplementationPinPlacements(pins);
+}
+
+void applyImplementationMacroUpdates(ImplementationConfig &config,
+                                     const std::vector<ImplementationMacroPlacement> &updates, bool clear) {
+    if (clear)
+        config.macros.clear();
+    config.macros.insert(config.macros.end(), updates.begin(), updates.end());
+}
+
+void replaceImplementationMacros(ImplementationConfig &config,
+                                 const std::vector<ImplementationMacroPlacement> &macros) {
+    config.macros = macros;
+}
+
 ImplementationPlatform resolveImplementationPlatform(const PackageSpec &package, const std::string &stack,
                                                      std::vector<Diagnostic> &diagnostics) {
     ImplementationPlatform platform;
@@ -1370,6 +1436,8 @@ ObjectId createImplementationRun(Project &project, ImplementationConfig config) 
     if (std::any_of(project.implementationRuns.begin(), project.implementationRuns.end(),
                     [&](const auto &entry) { return entry.second.name == name; }))
         throw ProjectError("implementation.name", "An implementation run named '" + name + "' already exists");
+    // Validation ran first, so canonicalizing only reorders valid placements.
+    config.pins = canonicalizeImplementationPinPlacements(config.pins);
 
     ImplementationRun run;
     run.id = project.nextId();

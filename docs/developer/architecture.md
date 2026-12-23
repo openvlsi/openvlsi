@@ -1501,7 +1501,15 @@ project/
 
 The `.ovpro` file contains identity, name, units, grid, package
 dependencies, layer metadata, project-level simulation script associations, and
-an inventory of the sidecar files that belong to the project. It does not
+an inventory of the sidecar files that belong to the project. Implementation
+runs (`impl/*.ovimpl`) persist pin placements in the run's `pins` array: pins
+on the same side are stored in placement order, which is significant, while
+the relative order of pins on different sides is normalized to `left`,
+`right`, `top`, `bottom` whenever a run is written (CLI, MCP, GUI, and Python
+all share the core helpers). The run's `config_hash` is a hash of the persisted
+JSON as stored without reordering on read, so existing runs' stored hashes
+remain valid; unknown or empty sides, empty pin names, and duplicate pins are
+rejected by validation rather than silently dropped. It does not
 contain the sidecar objects themselves. The inventory lets `Project::load`
 detect a missing cell file instead of silently opening a smaller project, and
 detect or quarantine stale files left by an interrupted save. Simulation

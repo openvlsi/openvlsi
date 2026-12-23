@@ -1072,7 +1072,8 @@ exit 0
         return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     };
     const auto floorplanArgs = readText(root / run.directory / "args-floorplan.txt");
-    CHECK(floorplanArgs.find("--pin-placement\ntop\ndone\n--pin-placement\nleft\nclk\n"
+    // Saved pins are canonicalized to left, top, bottom order on create.
+    CHECK(floorplanArgs.find("--pin-placement\nleft\nclk\n--pin-placement\ntop\ndone\n"
                              "--pin-placement\nbottom\nrst\n") != std::string::npos);
     const auto placementArgs = readText(root / run.directory / "args-placement.txt");
     CHECK(placementArgs.find("--pin-placement") == std::string::npos);
@@ -5583,4 +5584,178 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         CHECK(cell.nets.at(result.newNetId).name == "N" + std::to_string(result.newNetId));
         CHECK(cell.nets.at(result.newNetId).name != collidingName);
     }
+}
+
+TEST_CASE("implementation pin helpers canonicalize compare merge and replace") {
+    using openvlsi::ImplementationPinPlacement;
+    const auto pinsEqual = [](const std::vector<ImplementationPinPlacement> &left,
+                              const std::vector<ImplementationPinPlacement> &right) {
+        if (left.size() != right.size())
+            return false;
+        for (std::size_t index = 0; index < left.size(); ++index)
+            if (left[index].pin != right[index].pin || left[index].side != right[index].side)
+                return false;
+        return true;
+    };
+
+    const std::vector<ImplementationPinPlacement> interleaved = {
+        {"done", "top"}, {"clk", "left"}, {"d", "right"}, {"bus[1]", "left"},
+        {"odd", "middle"}, {"a", "bottom"}, {"auto", ""}, {"clk", "left"},
+    };
+    const auto canonical = openvlsi::canonicalizeImplementationPinPlacements(interleaved);
+    const std::vector<ImplementationPinPlacement> expected = {
+        {"clk", "left"}, {"bus[1]", "left"}, {"clk", "left"}, {"d", "right"},
+        {"done", "top"}, {"a", "bottom"}, {"odd", "middle"}, {"auto", ""},
+    };
+    CHECK(pinsEqual(canonical, expected));
+    CHECK(pinsEqual(openvlsi::canonicalizeImplementationPinPlacements(canonical), canonical));
+    CHECK(openvlsi::canonicalizeImplementationPinPlacements({}).empty());
+
+    // Cross-side order is not significant; within-side order is.
+    CHECK(openvlsi::implementationPinPlacementsEqual({{"a", "top"}, {"b", "left"}}, {{"b", "left"}, {"a", "top"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"b", "left"}},
+                                                      {{"b", "left"}, {"a", "left"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}}, {{"a", "right"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"a", "left"}}, {{"a", "left"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"a", "middle"}}, {{"a", "left"}}));
+    CHECK(openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"b", ""}}, {{"b", ""}, {"a", "left"}}));
+    CHECK(openvlsi::implementationPinPlacementsEqual({}, {}));
+
+    openvlsi::ImplementationConfig config;
+    config.pins = {{"done", "top"}, {"clk", "left"}};
+    // CLI merge: existing pins update in place, new pins append, repeats are
+    // last-wins, and the stored list becomes canonical.
+    openvlsi::applyImplementationPinUpdates(config, {{"clk", "right"}, {"bus[0]", "bottom"}, {"clk", "top"}}, false);
+    CHECK(pinsEqual(config.pins, {{"done", "top"}, {"clk", "top"}, {"bus[0]", "bottom"}}));
+
+    // Clear runs before the supplied updates regardless of where the flag appears.
+    openvlsi::applyImplementationPinUpdates(config, {{"bus[0]", "bottom"}, {"bus[0]", "left"}}, true);
+    CHECK(pinsEqual(config.pins, {{"bus[0]", "left"}}));
+
+    // Existing pins keep their within-side position when only the side moves.
+    config.pins = {{"a", "left"}, {"b", "left"}};
+    openvlsi::applyImplementationPinUpdates(config, {{"a", "right"}}, false);
+    CHECK(pinsEqual(config.pins, {{"b", "left"}, {"a", "right"}}));
+    config.pins = {{"a", "left"}, {"b", "left"}};
+    openvlsi::applyImplementationPinUpdates(config, {{"b", "left"}}, false);
+    CHECK(pinsEqual(config.pins, {{"a", "left"}, {"b", "left"}}));
+
+    // Unknown sides and empty names are kept so validation can reject them.
+    config.pins = {{"ok", "left"}};
+    openvlsi::applyImplementationPinUpdates(config, {{"clk", "middle"}, {"", "left"}}, false);
+    CHECK(pinsEqual(config.pins, {{"ok", "left"}, {"", "left"}, {"clk", "middle"}}));
+
+    // Full replacement drops existing pins, preserves within-side order, and
+    // canonicalizes cross-side order.
+    openvlsi::replaceImplementationPinPlacements(config, {{"done", "top"}, {"clk", "left"}, {"bus[0]", "right"}});
+    CHECK(pinsEqual(config.pins, {{"clk", "left"}, {"bus[0]", "right"}, {"done", "top"}}));
+    openvlsi::replaceImplementationPinPlacements(config, {{"clk", "left"}, {"clk", "top"}});
+    CHECK(pinsEqual(config.pins, {{"clk", "left"}, {"clk", "top"}}));
+    openvlsi::replaceImplementationPinPlacements(config, {});
+    CHECK(config.pins.empty());
+
+    // Macro helpers keep supplied order (configuration order is significant).
+    config.macros = {{"sram_a", 10, 20, "r90"}};
+    openvlsi::applyImplementationMacroUpdates(config, {{"sram_b", 30, 40, "r0"}}, false);
+    CHECK(config.macros.size() == 2);
+    CHECK(config.macros[0].cell == "sram_a" && config.macros[1].cell == "sram_b");
+    openvlsi::applyImplementationMacroUpdates(config, {{"sram_c", 50, 60, "mx"}}, true);
+    CHECK(config.macros.size() == 1);
+    CHECK(config.macros[0].cell == "sram_c");
+    openvlsi::replaceImplementationMacros(config, {{"sram_d", 1, 2, "my"}, {"sram_e", 3, 4, "r180"}});
+    CHECK(config.macros.size() == 2);
+    CHECK(config.macros[0].cell == "sram_d" && config.macros[1].cell == "sram_e");
+    openvlsi::replaceImplementationMacros(config, {});
+    CHECK(config.macros.empty());
+}
+
+TEST_CASE("implementation pin canonicalization applies at run write boundaries") {
+    openvlsi::Project project;
+    project.identity = "implementation-pin-canonical";
+    project.name = "implementation-pin-canonical";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-canonical";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+
+    // createImplementationRun stores side-grouped pins and hashes the stored order.
+    config.pins = {{"done", "top"}, {"bus[0]", "right"}, {"clk", "left"}};
+    const auto createdId = openvlsi::createImplementationRun(project, config);
+    const auto &created = project.implementationRuns.at(createdId);
+    CHECK(created.config.pins.size() == 3);
+    CHECK(created.config.pins[0].pin == "clk" && created.config.pins[0].side == "left");
+    CHECK(created.config.pins[1].pin == "bus[0]" && created.config.pins[1].side == "right");
+    CHECK(created.config.pins[2].pin == "done" && created.config.pins[2].side == "top");
+    auto canonicalConfig = config;
+    canonicalConfig.pins = created.config.pins;
+    CHECK(created.configHash == openvlsi::implementationConfigHash(canonicalConfig));
+
+    // The hash is still computed over the persisted order as stored, so a
+    // legacy cross-side-interleaved run keeps a distinct hash and round-trips
+    // without being rewritten on load.
+    openvlsi::ImplementationRun legacy = created;
+    legacy.config.pins = config.pins;
+    legacy.configHash = openvlsi::implementationConfigHash(legacy.config);
+    CHECK(legacy.configHash != created.configHash);
+    const auto legacySerialized = openvlsi::serializeImplementationRun(legacy);
+    const auto legacyRestored = openvlsi::deserializeImplementationRun(legacySerialized);
+    CHECK(legacyRestored.config.pins.size() == 3);
+    CHECK(legacyRestored.config.pins[0].pin == "done" && legacyRestored.config.pins[0].side == "top");
+    CHECK(legacyRestored.configHash == legacy.configHash);
+
+    // updateImplementationConfig canonicalizes new writes.
+    openvlsi::updateImplementationConfig(legacy, config, openvlsi::ImplementationStage::floorplan);
+    CHECK(legacy.config.pins.size() == 3);
+    CHECK(legacy.config.pins[0].pin == "clk");
+    CHECK(legacy.configHash == openvlsi::implementationConfigHash(canonicalConfig));
+
+    // Invalid entries are preserved by the helpers and rejected by validation.
+    const auto hasPinError = [&](const openvlsi::ImplementationConfig &candidate) {
+        const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
+        return std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+            return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                   diagnostic.code == "implementation.pin";
+        });
+    };
+    auto invalid = config;
+    invalid.name = "counter-invalid";
+    invalid.pins.clear();
+    openvlsi::replaceImplementationPinPlacements(invalid, {{"clk", "middle"}, {"", "left"}});
+    CHECK(invalid.pins.size() == 2);
+    CHECK(hasPinError(invalid));
+    invalid.pins.clear();
+    openvlsi::replaceImplementationPinPlacements(invalid, {{"clk", "left"}, {"clk", "top"}});
+    CHECK(invalid.pins.size() == 2);
+    CHECK(hasPinError(invalid));
+    invalid.pins.clear();
+    openvlsi::applyImplementationPinUpdates(invalid, {{"clk", "left"}, {"clk", "top"}}, false);
+    CHECK(invalid.pins.size() == 1);
+    CHECK(!hasPinError(invalid));
+    invalid.pins.clear();
+    openvlsi::applyImplementationPinUpdates(invalid, {{"clk", "middle"}}, false);
+    CHECK(invalid.pins.size() == 1);
+    CHECK(hasPinError(invalid));
+    CHECK_THROWS_AS(openvlsi::createImplementationRun(project, invalid), openvlsi::ProjectError);
+
+    // Macro helpers keep invalid/duplicate macro entries for validation.
+    invalid.pins.clear();
+    invalid.name = "counter-invalid-macro";
+    openvlsi::replaceImplementationMacros(invalid, {{"sram", 0, 0, "r0"}, {"sram", 10, 10, "r90"}});
+    CHECK(invalid.macros.size() == 2);
+    const auto diagnostics = openvlsi::validateImplementationConfig(project, invalid);
+    CHECK(std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+        return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+               diagnostic.code == "implementation.macro";
+    }));
 }

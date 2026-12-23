@@ -188,6 +188,51 @@ ImplementationTopPins implementationTopLevelPins(const Project &project, const I
 std::vector<ImplementationPinPlacement>
 orderImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows);
 
+// Canonical persisted ordering for pin placements. Rows whose side is `left`,
+// `right`, `top`, or `bottom` are grouped in that order; rows with any other
+// side (including empty/Auto) follow in their original relative order. The
+// order within each group is preserved. Unlike orderImplementationPinPlacements,
+// which filters GUI rows by dropping unset, unknown-side, and duplicate rows,
+// this keeps every row so validation still reports empty names, unknown sides,
+// and duplicates, and so cross-side ordering alone never changes the result.
+// Idempotent. Cross-side order is not significant; within-side order is the
+// placement order.
+std::vector<ImplementationPinPlacement>
+canonicalizeImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows);
+
+// Semantic pin placement equality: both lists are canonicalized first, so the
+// relative order of pins on different sides is ignored while each pin's side
+// and the order of pins within each side are significant. Because
+// canonicalization keeps every row, duplicate and unknown-side rows also take
+// part in the comparison.
+bool implementationPinPlacementsEqual(const std::vector<ImplementationPinPlacement> &left,
+                                      const std::vector<ImplementationPinPlacement> &right);
+
+// CLI merge semantics for `--pin`: when `clear` is true existing placements are
+// removed first regardless of option order. Each update then changes the side
+// of an existing placement in place (keeping its position within its side) or
+// appends a new placement; repeated updates for the same pin are last-wins. The
+// stored list is canonicalized with canonicalizeImplementationPinPlacements().
+void applyImplementationPinUpdates(ImplementationConfig &config,
+                                   const std::vector<ImplementationPinPlacement> &updates, bool clear);
+
+// Full replacement semantics for MCP `pins` and GUI Apply: existing placements
+// are discarded and the supplied list is stored in canonical order, preserving
+// the supplied order within each side. Duplicate pins and unknown sides are
+// retained so validateImplementationConfig() rejects them instead of silently
+// rewriting the configuration.
+void replaceImplementationPinPlacements(ImplementationConfig &config,
+                                        const std::vector<ImplementationPinPlacement> &pins);
+
+// Macro placement counterparts of the pin helpers. Macro placement order is
+// significant exactly as supplied (floorplan fixes macro instances in
+// configuration order), so no reordering is applied and duplicate or invalid
+// entries are retained for validateImplementationConfig().
+void applyImplementationMacroUpdates(ImplementationConfig &config,
+                                     const std::vector<ImplementationMacroPlacement> &updates, bool clear);
+void replaceImplementationMacros(ImplementationConfig &config,
+                                 const std::vector<ImplementationMacroPlacement> &macros);
+
 struct ImplementationProgress {
     ImplementationStage stage = ImplementationStage::created;
     ImplementationStageStatus status = ImplementationStageStatus::pending;

@@ -563,24 +563,26 @@ struct ImplementationPinOptions {
     std::vector<openvlsi::ImplementationPinPlacement> pins;
 };
 
-// Applies queued --pin options after an optional --clear-pins so clearing is
-// deterministic regardless of where --clear-pins appears on the command line.
+struct ImplementationMacroOptions {
+    bool clear = false;
+    std::vector<openvlsi::ImplementationMacroPlacement> macros;
+};
+
+// Applies queued --pin and --macro options through the shared core helpers so
+// clearing and duplicate handling are deterministic regardless of where
+// --clear-pins or --clear-macros appears on the command line.
 void applyImplementationPinOptions(openvlsi::ImplementationConfig &config, const ImplementationPinOptions &options) {
-    if (options.clear)
-        config.pins.clear();
-    for (const auto &placement : options.pins) {
-        const auto existing = std::find_if(config.pins.begin(), config.pins.end(),
-                                           [&](const auto &current) { return current.pin == placement.pin; });
-        if (existing != config.pins.end())
-            existing->side = placement.side;
-        else
-            config.pins.push_back(placement);
-    }
+    openvlsi::applyImplementationPinUpdates(config, options.pins, options.clear);
+}
+
+void applyImplementationMacroOptions(openvlsi::ImplementationConfig &config,
+                                     const ImplementationMacroOptions &options) {
+    openvlsi::applyImplementationMacroUpdates(config, options.macros, options.clear);
 }
 
 void applyImplementationConfigOption(const openvlsi::Project &project, const std::vector<std::string> &args,
                                      std::size_t &index, openvlsi::ImplementationConfig &config,
-                                     ImplementationPinOptions &pinOptions) {
+                                     ImplementationPinOptions &pinOptions, ImplementationMacroOptions &macroOptions) {
     const auto &option = args[index];
     const auto value = [&]() -> const std::string & {
         if (++index >= args.size())
@@ -641,9 +643,9 @@ void applyImplementationConfigOption(const openvlsi::Project &project, const std
         macro.y = parseInteger(parts[2], "macro y");
         if (parts.size() == 4)
             macro.orientation = parts[3];
-        config.macros.push_back(std::move(macro));
+        macroOptions.macros.push_back(std::move(macro));
     } else if (option == "--clear-macros") {
-        config.macros.clear();
+        macroOptions.clear = true;
     } else if (option == "--pin") {
         const auto parts = splitSignals(value());
         if (parts.size() != 2)
@@ -3552,9 +3554,11 @@ int main(int argc, char **argv) {
             config.name = args[2];
             config.top = args[2];
             ImplementationPinOptions pinOptions;
+            ImplementationMacroOptions macroOptions;
             for (std::size_t index = 3; index < args.size(); ++index)
-                applyImplementationConfigOption(project, args, index, config, pinOptions);
+                applyImplementationConfigOption(project, args, index, config, pinOptions, macroOptions);
             applyImplementationPinOptions(config, pinOptions);
+            applyImplementationMacroOptions(config, macroOptions);
             if (config.stack.empty())
                 config.stack = resolveLayoutStack(config.pdk, {});
             openvlsi::ObjectId id = 0;
@@ -3575,6 +3579,7 @@ int main(int argc, char **argv) {
             auto config = project.implementationRuns.at(runId).config;
             auto invalidateFrom = openvlsi::ImplementationStage::elaboration;
             ImplementationPinOptions pinOptions;
+            ImplementationMacroOptions macroOptions;
             for (std::size_t index = 3; index < args.size(); ++index) {
                 if (args[index] == "--from") {
                     if (++index >= args.size())
@@ -3585,9 +3590,10 @@ int main(int argc, char **argv) {
                     invalidateFrom = *parsed;
                     continue;
                 }
-                applyImplementationConfigOption(project, args, index, config, pinOptions);
+                applyImplementationConfigOption(project, args, index, config, pinOptions, macroOptions);
             }
             applyImplementationPinOptions(config, pinOptions);
+            applyImplementationMacroOptions(config, macroOptions);
             if (config.stack.empty())
                 config.stack = resolveLayoutStack(config.pdk, {});
             const auto diagnostics = openvlsi::validateImplementationConfig(project, config);

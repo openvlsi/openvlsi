@@ -681,6 +681,9 @@ std::vector<std::string> implementationOpenRoadStageArguments(const Implementati
 
 void updateImplementationConfig(ImplementationRun &run, ImplementationConfig config,
                                 ImplementationStage invalidateFrom) {
+    // Persist new pin configurations in canonical side order; rows are kept so
+    // the caller's validation still owns rejection of duplicates or bad sides.
+    config.pins = canonicalizeImplementationPinPlacements(config.pins);
     run.config = std::move(config);
     run.configHash = implementationConfigHash(run.config);
     if (invalidateFrom == ImplementationStage::created)

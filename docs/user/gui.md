@@ -248,10 +248,16 @@ The Placement, CTS, Routing, and Final stage panes use the same pattern:
   or parsed, the section shows `Pin list unavailable: <reason>`, stays
   read-only, and preserves existing configured pin placements. Applying pins
   writes them grouped by side in `left`, `right`, `top`, `bottom` order with
-  visible row order within each side;
-- applying settings invalidates that stage and every later checkpoint; a pin
-  placement change also invalidates the floorplan checkpoint from the Placement
-  pane, while unchanged pins keep the normal stage invalidation;
+  visible row order within each side (within-side order is the placement order;
+  cross-side order is normalized). Pin lists that only differ in cross-side
+  order are treated as unchanged, so applying the Placement pane without
+  editing pins keeps the saved `pins` order and `config_hash` and does not
+  rewrite the project;
+- pressing Apply with no changed setting leaves the run, its checkpoints, and
+  the project file untouched and reports `Stage settings unchanged.`; otherwise
+  applying settings invalidates that stage and every later checkpoint, and a
+  changed pin placement also invalidates the floorplan checkpoint from the
+  Placement pane;
 - the middle canvas refreshes from `3_place.odb`, `4_cts.odb`, `5_route.odb`,
   or `6_final.odb` after the stage completes, and shows pending/failed/skipped
   messages instead of stale geometry;

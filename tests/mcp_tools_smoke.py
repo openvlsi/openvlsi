@@ -1189,6 +1189,191 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         clear_pins=True,
     )
     assert stored_pins() == [], stored_pins()
+
+    # RAK-25 parity: MCP `pins` replaces the full list and stores placements in
+    # canonical side order (left, right, top, bottom) preserving supplied order
+    # within each side; cross-side order is normalized.
+    mcp.tool(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        pins=[
+            {"pin": "done", "side": "top"},
+            {"pin": "clk", "side": "left"},
+            {"pin": "bus[0]", "side": "right"},
+            {"pin": "bus[1]", "side": "left"},
+        ],
+    )
+    assert stored_pins() == [
+        {"pin": "clk", "side": "left"},
+        {"pin": "bus[1]", "side": "left"},
+        {"pin": "bus[0]", "side": "right"},
+        {"pin": "done", "side": "top"},
+    ], stored_pins()
+
+    # CLI `--pin` merges into the stored pins, updates existing pins' sides in
+    # place, and canonicalizes cross-side option order.
+    subprocess.run(
+        [
+            str(OPENVLSI_CLI),
+            "implementation-update",
+            str(project),
+            "sv_impl",
+            "--from",
+            "floorplan",
+            "--pin",
+            "done,left",
+            "--pin",
+            "clk,right",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert stored_pins() == [
+        {"pin": "bus[1]", "side": "left"},
+        {"pin": "done", "side": "left"},
+        {"pin": "clk", "side": "right"},
+        {"pin": "bus[0]", "side": "right"},
+    ], stored_pins()
+
+    # `--clear-pins` clears before queued pins regardless of option order, and
+    # repeated `--pin` options for the same pin are last-wins.
+    subprocess.run(
+        [
+            str(OPENVLSI_CLI),
+            "implementation-update",
+            str(project),
+            "sv_impl",
+            "--from",
+            "floorplan",
+            "--pin",
+            "clk,left",
+            "--clear-pins",
+            "--pin",
+            "done,top",
+            "--pin",
+            "clk,bottom",
+            "--pin",
+            "clk,left",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert stored_pins() == [
+        {"pin": "clk", "side": "left"},
+        {"pin": "done", "side": "top"},
+    ], stored_pins()
+
+    # MCP rejects duplicate pins and invalid sides without rewriting the run;
+    # the CLI rejects invalid sides the same way.
+    before_invalid = stored_pins()
+    duplicate_pin_error = mcp.tool_error(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        pins=[
+            {"pin": "clk", "side": "left"},
+            {"pin": "clk", "side": "right"},
+        ],
+    )
+    assert "Duplicate pin placement" in duplicate_pin_error, duplicate_pin_error
+    assert stored_pins() == before_invalid, stored_pins()
+    invalid_side_error = mcp.tool_error(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        pins=[{"pin": "clk", "side": "middle"}],
+    )
+    assert "Invalid pin placement side" in invalid_side_error, invalid_side_error
+    assert stored_pins() == before_invalid, stored_pins()
+    invalid_cli = subprocess.run(
+        [
+            str(OPENVLSI_CLI),
+            "implementation-update",
+            str(project),
+            "sv_impl",
+            "--from",
+            "floorplan",
+            "--pin",
+            "clk,middle",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert invalid_cli.returncode != 0, invalid_cli
+    assert "Invalid pin placement side" in (invalid_cli.stdout + invalid_cli.stderr), invalid_cli
+    assert stored_pins() == before_invalid, stored_pins()
+
+    # Macro parity: MCP `macros` replaces the full list in supplied order;
+    # CLI `--macro` appends in option order with `--clear-macros` clearing
+    # first regardless of position; invalid duplicates are rejected.
+    def stored_macros():
+        payload = json.loads(impl_file.read_text())
+        return payload["run"]["config"].get("macros", [])
+
+    mcp.tool(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        macros=[
+            {"cell": "sram_b", "x": 20, "y": 30},
+            {"cell": "sram_a", "x": 10, "y": 40, "orientation": "r90"},
+        ],
+    )
+    assert stored_macros() == [
+        {"cell": "sram_b", "x": 20, "y": 30, "orientation": "r0"},
+        {"cell": "sram_a", "x": 10, "y": 40, "orientation": "r90"},
+    ], stored_macros()
+    subprocess.run(
+        [
+            str(OPENVLSI_CLI),
+            "implementation-update",
+            str(project),
+            "sv_impl",
+            "--from",
+            "floorplan",
+            "--macro",
+            "sram_c,50,60,mx",
+            "--clear-macros",
+            "--macro",
+            "sram_d,70,80",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert stored_macros() == [
+        {"cell": "sram_c", "x": 50, "y": 60, "orientation": "mx"},
+        {"cell": "sram_d", "x": 70, "y": 80, "orientation": "r0"},
+    ], stored_macros()
+    mcp.tool(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        clear_macros=True,
+        macros=[{"cell": "sram_e", "x": 1, "y": 2, "orientation": "my"}],
+    )
+    assert stored_macros() == [
+        {"cell": "sram_e", "x": 1, "y": 2, "orientation": "my"}
+    ], stored_macros()
+    mcp.tool(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        clear_macros=True,
+    )
+    assert stored_macros() == [], stored_macros()
+    duplicate_macro_error = mcp.tool_error(
+        "implementation_update",
+        run="sv_impl",
+        **{"from": "floorplan"},
+        macros=[
+            {"cell": "sram_f", "x": 0, "y": 0},
+            {"cell": "sram_f", "x": 10, "y": 10},
+        ],
+    )
+    assert "Duplicate macro placement" in duplicate_macro_error, duplicate_macro_error
+    assert stored_macros() == [], stored_macros()
+
     updated_impl = mcp.tool(
         "implementation_update",
         run="sv_impl",

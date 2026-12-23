@@ -338,11 +338,15 @@ project; `--source` refers to an external Verilog/SystemVerilog file.
 `--die-area` and `--core-area` take `x,y,width,height` in database units;
 `--macro cell,x,y[,orientation]` places an instance of a macro cell at fixed
 coordinates in database units and may be repeated; `--clear-macros` removes all
-configured macro placements. The optional orientation defaults to `r0` and
-accepts `r0`, `r90`, `r180`, `r270`, `mx`, `my`, `mx90`, or `my90`
-case-insensitively (the stored value is kept as entered). Empty cell names,
-duplicate macro cells, and unsupported orientations are rejected with
-diagnostic code `implementation.macro`. During floorplan the native OpenROAD
+configured macro placements. Macro options append in command-line order, which
+is significant because floorplan fixes macros in configuration order. When
+both `--clear-macros` and `--macro` are provided, existing placements are
+cleared first regardless of option order, then the supplied macros are appended
+in option order. The optional orientation defaults to `r0` and accepts `r0`,
+`r90`, `r180`, `r270`, `mx`, `my`, `mx90`, or `my90` case-insensitively (the
+stored value is kept as entered). Empty cell names, duplicate macro cells, and
+unsupported orientations are rejected with diagnostic code
+`implementation.macro`. During floorplan the native OpenROAD
 backend fixes each macro instance at the requested location (DEF status
 `FIXED`) after pin placement, in configuration order; placement and later
 stages retain the fixed macro. `scripts/01-floorplan.tcl` emits `place_macro`
@@ -353,14 +357,21 @@ The native backend does not run OpenROAD's Tcl core-bounds (MPL 34) or overlap
 runs rather than strict parity with the native engine. A configured cell that
 is not a macro instance in the top module fails floorplan with an error naming
 the cell. `--pin` assigns a top-level pin to a side
-(`left`, `right`, `top`, or `bottom`) and may be repeated; updating an existing
-pin keeps its list position, and `--clear-pins` removes all configured pin
-placements. Pin placements are stored in the run's `pins` array and guide IO
-pin placement during floorplan. When both `--clear-pins` and `--pin` are
-provided, existing placements are cleared before the supplied pins are applied,
-regardless of option order. Pin and macro placements are floorplan inputs, so
-when updating an existing run pass `--from floorplan` (or an earlier stage) if
-any pin or macro placement changed. `implementation-update` edits an existing
+(`left`, `right`, `top`, or `bottom`) and may be repeated. CLI pin options
+merge into the run: `--clear-pins` removes all configured pin placements first,
+then each `--pin` updates an existing pin's side in place (keeping its position
+within that side) or appends a new pin; repeated `--pin` options for the same
+pin are last-wins. Pin placements are stored in the run's `pins` array and
+guide IO pin placement during floorplan. Stored placements are canonicalized
+to side order `left`, `right`, `top`, `bottom`, keeping the supplied order
+within each side: order within a side is the placement order and is
+significant, while cross-side option order does not matter. When both
+`--clear-pins` and `--pin` are provided, existing placements are cleared before
+the supplied pins are applied, regardless of option order. Empty pin names,
+invalid sides, and duplicate stored pins are rejected with the
+`implementation.pin` diagnostic. Pin and macro placements are floorplan inputs,
+so when updating an existing run pass `--from floorplan` (or an earlier stage)
+if any pin or macro placement changed. `implementation-update` edits an existing
 run and invalidates `--from` (default `elaboration`) and every later stage. Run
 `implementation-prepare` to inspect the resolved platform, copied RTL, and
 generated scripts without executing an external tool. The preparation
