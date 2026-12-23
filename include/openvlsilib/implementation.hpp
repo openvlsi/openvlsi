@@ -125,8 +125,11 @@ std::string implementationConfigHash(const ImplementationConfig &config);
 // Applies edited configuration values and invalidates checkpoints from
 // `invalidateFrom` onward. The config hash is refreshed so a subsequent stage
 // run does not reset the whole run.
-void updateImplementationConfig(ImplementationRun &run, ImplementationConfig config,
-                                ImplementationStage invalidateFrom);
+// Returns true when configuration changed and affected checkpoints were invalidated.
+// When nothing changed and forceInvalidate is false, leaves checkpoints and hash untouched (returns false).
+// Minimum invalidation stage is computed from the config diff in core (pins/macros/die changes require floorplan).
+bool updateImplementationConfig(ImplementationRun &run, ImplementationConfig config,
+                                ImplementationStage invalidateFrom, bool forceInvalidate = false);
 
 // Relative path (from the run directory) of the generated driver script for a
 // stage. Returns an empty string for the pseudo-stage `created`.
@@ -290,7 +293,8 @@ std::filesystem::path writeTechnologyMapScript(const ImplementationRun &run, con
 ImplementationMapResult mapImplementationRun(ImplementationRun &run, const ImplementationPlatform &platform,
                                              const std::filesystem::path &projectRoot,
                                              const std::filesystem::path &destination = {},
-                                             const std::function<void(const std::string &)> &log = {});
+                                             const std::function<void(const std::string &)> &log = {},
+                                             ProcessCancellation *cancellation = nullptr);
 
 // Returns the bounded tail of a stage log. Missing logs return an empty string.
 std::string readImplementationLog(const ImplementationRun &run, const std::filesystem::path &projectRoot,
