@@ -163,6 +163,7 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `implementation_update` | Edit a run's configuration (including `macros`/`clear_macros`, `pins`, and `clear_pins`) and invalidate the selected and later stage checkpoints. |
 | `implementation_list` | List implementation runs with stage status and result layout ids. |
 | `implementation_status` | Return stage states, artifacts, tool versions, and metrics. |
+| `implementation_top_level_pins` | Resolve a run's top-level pin names from its mapped netlist, prepared RTL, or configured sources, flattening buses; read-only. |
 | `implementation_toolchain` | Report the resolved OpenROAD, Yosys, and KLayout executables. |
 | `implementation_prepare` | Prepare the run directory, copied RTL/SDC, Yosys scripts, and stage scripts. |
 | `implementation_run` | Execute Yosys/OpenROAD stages synchronously; supports `from`/`to` and a per-stage timeout. |
@@ -429,6 +430,7 @@ implementation_status(run="top_impl")
 implementation_log(run="top_impl", stage="routing", tail=80)
 implementation_import_layout(run="top_impl")  # adds "top_impl device" under Layout > Devices
 implementation_export_gds(run="top_impl")
+implementation_top_level_pins(run="top_impl")
 # Create a layout and instance the device before running DRC.
 ```
 
@@ -438,6 +440,14 @@ automatically; `implementation_map` remains available for an explicit export.
 `implementation_status` returns stage states, artifacts, tool versions, and
 metrics, including OpenROAD timing and power keys. `implementation_update`
 edits a run and invalidates the selected `from` stage and every later stage.
+`implementation_top_level_pins(run="top_impl")` returns `{"ok": true,
+"pins": ["clk", "bus[0]", "bus[1]", "done"], "error": ""}` without changing or
+saving the project. Pin names come from the mapped netlist when present,
+otherwise prepared RTL under `build/impl/<run>/rtl`, otherwise the configured
+`sources` files, otherwise `source_cells` SystemVerilog text; multi-bit ports
+are flattened to `name[0]`, `name[1]`, ... in declaration order. When no
+source can be read or parsed, `ok` is `false`, `pins` is empty, and `error`
+explains why.
 Both tools accept `pins` as `[{"pin": "clk", "side": "left"}, ...]` with sides
 `left`, `right`, `top`, or `bottom`, and `clear_pins: true` to remove all
 configured pin placements (on `implementation_create` the new run has no

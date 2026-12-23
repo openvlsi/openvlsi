@@ -168,6 +168,22 @@ def main() -> int:
         ("done", "bottom"),
     ], restored_run.config.pins
 
+    top_pins = project.implementation_top_level_pins(run.id)
+    assert top_pins.ok is True, top_pins.error
+    assert list(top_pins.pins) == ["clk", "bus[0]", "bus[1]", "done"], top_pins.pins
+    assert top_pins.error == "", top_pins.error
+
+    missing_top_config = openvlsipy.ImplementationConfig()
+    missing_top_config.name = "pin_impl_missing_top"
+    missing_top_config.top = "missing_top"
+    missing_top_config.pdk = "example.pdk"
+    missing_top_config.source_cells = [sv.id]
+    missing_top_run = project.create_implementation(missing_top_config)
+    missing_pins = project.implementation_top_level_pins(missing_top_run.id)
+    assert missing_pins.ok is False
+    assert list(missing_pins.pins) == []
+    assert "missing_top" in missing_pins.error, missing_pins.error
+
     project.remove_simulation("rc_tran")
     assert not project.simulations
     print("openvlsipy API tests passed")

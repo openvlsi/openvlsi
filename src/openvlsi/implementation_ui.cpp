@@ -2037,8 +2037,10 @@ ImplementationUiController::~ImplementationUiController() {
 }
 
 void ImplementationUiController::setProject(const openvlsi::Project *project, const QString &projectPath) {
-    if (project_ != project || projectPath_ != projectPath)
+    if (project_ != project || projectPath_ != projectPath) {
         previewCache_.clear();
+        topPinsCache_ = {};
+    }
     project_ = project;
     projectPath_ = projectPath;
     if (activeRunId_ == 0 || !activeRun())
@@ -2064,10 +2066,19 @@ const openvlsi::ImplementationRun *ImplementationUiController::activeRun() const
     return found == project_->implementationRuns.end() ? nullptr : &found->second;
 }
 
+openvlsi::ImplementationTopPins ImplementationUiController::activeRunTopLevelPins() {
+    const auto *run = activeRun();
+    if (!run || !project_)
+        return {};
+    return openvlsi::implementationTopLevelPins(*project_, *run,
+                                                std::filesystem::path(projectRoot().toStdString()), &topPinsCache_);
+}
+
 void ImplementationUiController::setActiveRunId(openvlsi::ObjectId id) {
     if (activeRunId_ == id)
         return;
     activeRunId_ = id;
+    topPinsCache_ = {};
     if (onChanged_)
         onChanged_();
 }
@@ -4280,8 +4291,7 @@ void ImplementationPage::refreshPinPositions() {
         populatePinTable();
         return;
     }
-    const auto parsed = openvlsi::implementationTopLevelPins(
-        *project, *run, std::filesystem::path(controller_->projectRoot().toStdString()));
+    const auto parsed = controller_->activeRunTopLevelPins();
     const std::set<std::string> parsedPins(parsed.pins.begin(), parsed.pins.end());
     pinListAvailable_ = parsed.ok;
     std::set<std::string> seen;

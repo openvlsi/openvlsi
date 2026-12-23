@@ -64,6 +64,11 @@ class ImplementationUiController {
     openvlsi::ObjectId activeRunId() const { return activeRunId_; }
     const openvlsi::ImplementationRun *activeRun() const;
 
+    // Top-level pins for the active run. Reuses the last lookup while none of
+    // the inputs read by implementationTopLevelPins() has changed; returns an
+    // unsuccessful result when no project or active run is selected.
+    openvlsi::ImplementationTopPins activeRunTopLevelPins();
+
     void setActiveRunId(openvlsi::ObjectId id);
     void run(openvlsi::ImplementationStage from, openvlsi::ImplementationStage to);
     void exportMapped(openvlsi::ObjectId runId, const QString &destination);
@@ -139,6 +144,7 @@ class ImplementationUiController {
     std::function<bool()> beforeRun_;
     std::vector<std::function<void(openvlsi::ImplementationStage, const QString &)>> logListeners_;
     std::map<int, PreviewCacheEntry> previewCache_;
+    openvlsi::ImplementationTopPinsCache topPinsCache_;
 };
 
 class ImplementationPage : public QWidget {

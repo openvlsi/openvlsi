@@ -1393,6 +1393,7 @@ void printHelp() {
               << "  implementation-update <project> <run> [--from <stage>] [same options as implementation-create]\n"
               << "  implementation-list <project>\n"
               << "  implementation-status <project> <run>\n"
+              << "  implementation-top-level-pins <project> <run>\n"
               << "  implementation-prepare <project> <run>\n"
               << "  implementation-run <project> <run> [--from <stage>] [--to <stage>] [--timeout <seconds>] "
                  "[--verbose]\n"
@@ -3619,6 +3620,16 @@ int main(int argc, char **argv) {
             const auto project = openvlsi::Project::load(args[1]);
             const auto runId = resolveImplementationRun(project, args[2]);
             printJson(openvlsi::implementationRunJson(project.implementationRuns.at(runId)));
+            return 0;
+        }
+
+        if (command == "implementation-top-level-pins") {
+            expectArguments(args, 3, 3, "implementation-top-level-pins <project> <run>");
+            const auto project = openvlsi::Project::load(args[1]);
+            const auto runId = resolveImplementationRun(project, args[2]);
+            const auto pins = openvlsi::implementationTopLevelPins(
+                project, project.implementationRuns.at(runId), projectRootForCli(args[1]));
+            printJson({{"ok", pins.ok}, {"pins", pins.pins}, {"error", pins.error}});
             return 0;
         }
 

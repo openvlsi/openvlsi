@@ -12,6 +12,7 @@
 #include <iterator>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 
 namespace openvlsi {
@@ -858,6 +859,162 @@ ImplementationTopPins implementationTopLevelPins(const Project &project, const I
         } else {
             result.pins.push_back(port.name);
         }
+    }
+    return result;
+}
+
+namespace {
+
+// Length-prefixed field encoding keeps distinct input tuples from colliding
+// when a path or module name contains separator characters.
+void appendCacheField(std::string &key, std::string_view value) {
+    key += std::to_string(value.size());
+    key.push_back(':');
+    key.append(value);
+    key.push_back(';');
+}
+
+void appendFileIdentity(std::string &key, const std::filesystem::path &path) {
+    std::error_code error;
+    auto status = std::filesystem::status(path, error);
+    if (error == std::make_error_code(std::errc::no_such_file_or_directory) ||
+        error == std::make_error_code(std::errc::not_a_directory)) {
+        error.clear();
+        status = std::filesystem::file_status(std::filesystem::file_type::not_found);
+    }
+    if (error) {
+        appendCacheField(key, "error");
+        appendCacheField(key, std::to_string(error.value()));
+        return;
+    }
+    if (!std::filesystem::exists(status)) {
+        appendCacheField(key, "missing");
+        return;
+    }
+    if (!std::filesystem::is_regular_file(status)) {
+        appendCacheField(key, std::filesystem::is_directory(status) ? "directory" : "other");
+        return;
+    }
+    appendCacheField(key, "file");
+    std::error_code sizeError;
+    const auto size = std::filesystem::file_size(path, sizeError);
+    appendCacheField(key, sizeError ? "unknown" : std::to_string(static_cast<unsigned long long>(size)));
+    std::error_code timeError;
+    const auto modified = std::filesystem::last_write_time(path, timeError);
+    appendCacheField(key, timeError ? "unknown"
+                                    : std::to_string(static_cast<long long>(modified.time_since_epoch().count())));
+}
+
+// Mirrors the prepared rtl/ lookup: only regular files are read, in sorted
+// path order, so the key records that same set with per-file metadata.
+void appendPreparedRtlIdentity(std::string &key, const std::filesystem::path &directory) {
+    std::error_code error;
+    auto status = std::filesystem::status(directory, error);
+    if (error == std::make_error_code(std::errc::no_such_file_or_directory) ||
+        error == std::make_error_code(std::errc::not_a_directory)) {
+        error.clear();
+        status = std::filesystem::file_status(std::filesystem::file_type::not_found);
+    }
+    if (error) {
+        appendCacheField(key, "error");
+        appendCacheField(key, std::to_string(error.value()));
+        return;
+    }
+    if (!std::filesystem::exists(status)) {
+        appendCacheField(key, "missing");
+        return;
+    }
+    if (!std::filesystem::is_directory(status)) {
+        appendCacheField(key, "not-directory");
+        return;
+    }
+    std::vector<std::filesystem::path> files;
+    std::filesystem::directory_iterator iterator(directory, error);
+    const std::filesystem::directory_iterator end;
+    while (!error && iterator != end) {
+        std::error_code entryError;
+        const auto regular = iterator->is_regular_file(entryError);
+        if (entryError) {
+            error = entryError;
+            break;
+        }
+        if (regular)
+            files.push_back(iterator->path());
+        iterator.increment(error);
+    }
+    if (error) {
+        appendCacheField(key, "error");
+        appendCacheField(key, std::to_string(error.value()));
+        return;
+    }
+    std::sort(files.begin(), files.end());
+    appendCacheField(key, "directory");
+    appendCacheField(key, std::to_string(files.size()));
+    for (const auto &file : files) {
+        appendCacheField(key, file.filename().generic_string());
+        appendFileIdentity(key, file);
+    }
+}
+
+std::string implementationTopPinsCacheKey(const Project &project, const ImplementationRun &run,
+                                          const std::filesystem::path &projectRoot) {
+    std::string key;
+    appendCacheField(key, "implementationTopPins.v1");
+    appendCacheField(key, projectRoot.lexically_normal().generic_string());
+    appendCacheField(key, std::to_string(run.id));
+    appendCacheField(key, run.name);
+    appendCacheField(key, run.directory);
+    appendCacheField(key, run.config.top);
+    const auto runDirectory = run.directory.empty() ? projectRoot / "build" / "impl" / implementationRunStem(run)
+                                                    : projectRoot / run.directory;
+    const auto mappedNetlist = runDirectory / implementationMappedNetlistRelativePath();
+    appendCacheField(key, "mapped");
+    appendCacheField(key, mappedNetlist.lexically_normal().generic_string());
+    appendFileIdentity(key, mappedNetlist);
+    const auto rtlDirectory = runDirectory / "rtl";
+    appendCacheField(key, "rtl");
+    appendCacheField(key, rtlDirectory.lexically_normal().generic_string());
+    appendPreparedRtlIdentity(key, rtlDirectory);
+    appendCacheField(key, "sources");
+    appendCacheField(key, std::to_string(run.config.sources.size()));
+    for (const auto &configured : run.config.sources) {
+        const auto path = (configured.is_absolute() ? configured : projectRoot / configured).lexically_normal();
+        appendCacheField(key, path.generic_string());
+        appendFileIdentity(key, path);
+    }
+    appendCacheField(key, "sourceCells");
+    appendCacheField(key, std::to_string(run.config.sourceCells.size()));
+    for (const auto sourceCellId : run.config.sourceCells) {
+        appendCacheField(key, std::to_string(sourceCellId));
+        const auto cell = project.schematicCells.find(sourceCellId);
+        if (cell == project.schematicCells.end()) {
+            appendCacheField(key, "missing");
+        } else if (!cell->second.systemVerilogSchematic) {
+            appendCacheField(key, "not-systemverilog");
+        } else {
+            appendCacheField(key, "systemverilog");
+            appendCacheField(key, std::to_string(cell->second.systemVerilogText.size()));
+            appendCacheField(key, hashText(cell->second.systemVerilogText));
+        }
+    }
+    return key;
+}
+
+} // namespace
+
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot,
+                                                 ImplementationTopPinsCache *cache) {
+    const auto key = implementationTopPinsCacheKey(project, run, projectRoot);
+    if (cache && !cache->key.empty() && cache->key == key) {
+        cache->hit = true;
+        return cache->result;
+    }
+    auto result = implementationTopLevelPins(project, run, projectRoot);
+    if (cache) {
+        cache->key = key;
+        cache->result = result;
+        cache->hit = false;
     }
     return result;
 }

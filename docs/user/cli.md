@@ -319,6 +319,7 @@ openvlsi-cli implementation-create <project> <name> --top <module> --pdk <pdk> \
 openvlsi-cli implementation-update <project> <run> [--from <stage>] [implementation options]
 openvlsi-cli implementation-list <project>
 openvlsi-cli implementation-status <project> <run>
+openvlsi-cli implementation-top-level-pins <project> <run>
 openvlsi-cli implementation-prepare <project> <run>
 openvlsi-cli implementation-run <project> <run> [--from <stage>] [--to <stage>] [--timeout <seconds>] [--verbose]
 openvlsi-cli implementation-map <project> <run> [--output <path>] [--verbose]
@@ -434,6 +435,16 @@ extraction warnings.
 `implementation-toolchain` reports the resolved `openroad`, `yosys`, and
 `klayout` executables. Set `OPENVLSI_OPENROAD`, `OPENVLSI_YOSYS`, or `OPENVLSI_KLAYOUT` to
 override discovery.
+
+`implementation-top-level-pins <project> <run>` prints the run's resolved
+top-level pin names as `{"ok": true, "pins": ["clk", "bus[0]", "bus[1]",
+"done"], "error": ""}` without modifying or saving the project. Pin names come
+from the mapped netlist when present, otherwise prepared RTL under
+`build/impl/<run>/rtl`, otherwise the configured `--source` files, otherwise
+`--source-cell` SystemVerilog text. Multi-bit ports are flattened to `name[0]`,
+`name[1]`, ... in declaration order. When no source can be read or parsed,
+`ok` is `false`, `pins` is empty, and `error` explains why; an unknown run is
+an argument error.
 
 When a package declares `[pdk.implementation.orfs]`, OpenVLSI resolves missing LEF,
 Liberty, site, IO-layer, routing, and OpenRCX rule defaults from

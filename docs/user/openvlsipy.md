@@ -147,6 +147,21 @@ retain the fixed macro, and an unknown or non-macro cell fails floorplan with
 the cell name. Macro placements are floorplan inputs: pass `from="floorplan"`
 (or an earlier stage) when updating a run after changing them.
 
+`Project.implementation_top_level_pins(run_id, project_root="")` returns an
+`ImplementationTopPins` with `ok`, `pins`, and `error`. The lookup is
+read-only and follows the same order as pin placement: mapped netlist,
+prepared `rtl/`, configured `sources`, then `source_cells`, flattening buses
+to `name[0]`, `name[1]`, ... in declaration order. When no source can be read
+or parsed, `ok` is false, `pins` is empty, and `error` explains why:
+
+```python
+pins = project.implementation_top_level_pins(run.id)
+if pins.ok:
+    print(pins.pins)
+else:
+    print(pins.error)
+```
+
 ## Layout versus schematic
 
 `openvlsipy.run_lvs(project, schematic, layout)` compares a drawn schematic against a

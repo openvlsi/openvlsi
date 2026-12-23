@@ -570,6 +570,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         "implementation_update",
         "implementation_list",
         "implementation_status",
+        "implementation_top_level_pins",
         "implementation_toolchain",
         "implementation_prepare",
         "implementation_map",
@@ -1199,6 +1200,77 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     assert updated_impl["status"] == "pending", updated_impl
     deleted_impl = mcp.tool("implementation_delete", run="sv_impl")
     assert deleted_impl["deleted"] is True, deleted_impl
+
+    # Read-only top-level pin resolution through MCP and CLI.
+    pin_source = mcp.tool(
+        "schematic_create_systemverilog",
+        name="top_pins_sv",
+        text="module top_pins_sv(input clk, input [1:0] bus, output done);\nendmodule\n",
+    )
+    mcp.tool(
+        "implementation_create",
+        name="top_pins_run",
+        top="top_pins_sv",
+        pdk="sky130",
+        source_cells=[pin_source["id"]],
+    )
+    mcp.tool(
+        "implementation_create",
+        name="top_pins_missing",
+        top="top_pins_sv",
+        pdk="sky130",
+        sources=["rtl/missing.sv"],
+    )
+
+    def _project_files():
+        return {
+            str(path.relative_to(project)): path.read_bytes()
+            for path in sorted(project.rglob("*"))
+            if path.is_file()
+        }
+
+    pins_before = _project_files()
+    resolved_pins = mcp.tool("implementation_top_level_pins", run="top_pins_run")
+    assert resolved_pins["ok"] is True, resolved_pins
+    assert resolved_pins["pins"] == ["clk", "bus[0]", "bus[1]", "done"], resolved_pins
+    assert resolved_pins["error"] == "", resolved_pins
+    missing_pins = mcp.tool("implementation_top_level_pins", run="top_pins_missing")
+    assert missing_pins["ok"] is False, missing_pins
+    assert missing_pins["pins"] == [], missing_pins
+    assert "does not exist" in missing_pins["error"], missing_pins
+    cli_pins = subprocess.run(
+        [
+            str(OPENVLSI_CLI),
+            "implementation-top-level-pins",
+            str(project),
+            "top_pins_run",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    cli_payload = json.loads(cli_pins.stdout)
+    assert cli_payload["ok"] is True, cli_payload
+    assert cli_payload["pins"] == resolved_pins["pins"], cli_payload
+    assert cli_payload["error"] == "", cli_payload
+    cli_missing = subprocess.run(
+        [
+            str(OPENVLSI_CLI),
+            "implementation-top-level-pins",
+            str(project),
+            "top_pins_missing",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    missing_payload = json.loads(cli_missing.stdout)
+    assert missing_payload["ok"] is False, missing_payload
+    assert missing_payload["pins"] == [], missing_payload
+    assert missing_payload["error"] == missing_pins["error"], missing_payload
+    assert _project_files() == pins_before, "top-level pin lookup changed project files"
+    mcp.tool("implementation_delete", run="top_pins_run")
+    mcp.tool("implementation_delete", run="top_pins_missing")
 
     # External-tool analog simulation assertions run in the external suite.
 

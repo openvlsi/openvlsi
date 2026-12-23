@@ -157,6 +157,30 @@ struct ImplementationTopPins {
 ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
                                                  const std::filesystem::path &projectRoot);
 
+// Memoization state for repeated top-level pin lookups (for example GUI
+// refreshes). `key` covers every input the lookup reads: project root, run
+// identity and directory, configured top module, mapped-netlist path with its
+// modification time and size, the prepared rtl/ file list with modification
+// times and sizes, configured source paths with modification times and sizes,
+// and configured source-cell ids with a hash of their SystemVerilog text.
+// Failed lookups are cached under the same key; any input change invalidates
+// the entry. The cache is owned by one caller and is not shared between
+// threads.
+struct ImplementationTopPinsCache {
+    std::string key;
+    ImplementationTopPins result;
+    // True when the most recent cached call returned `result` without reading
+    // or parsing any source; false when it recomputed the result.
+    bool hit = false;
+};
+
+// Cached variant of implementationTopLevelPins(). A null cache behaves like
+// the uncached call. The key is recomputed from filesystem metadata and
+// in-memory source cells only, so a hit does not re-read or re-parse RTL.
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot,
+                                                 ImplementationTopPinsCache *cache);
+
 // Builds a deterministic pin placement list from ordered GUI rows. Rows with
 // an empty pin name or an empty/unknown side (Auto) are skipped; duplicate pins
 // keep their first valid occurrence. Output is grouped by side in left, right,

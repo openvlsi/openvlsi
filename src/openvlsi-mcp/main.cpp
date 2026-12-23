@@ -919,8 +919,9 @@ json helpJson(const std::string &requestedTopic) {
            json::array({"schematic_create_systemverilog", "schematic_set_text", "schematic_hdl_ports",
                         "schematic_add_hdl_instance", "simulation_create", "simulation_run", "simulation_result",
                         "implementation_create", "implementation_update", "implementation_prepare",
-                        "implementation_map", "implementation_run", "implementation_status", "implementation_log",
-                        "implementation_import_layout", "implementation_export_gds", "lvs_run", "drc_run"})},
+                        "implementation_map", "implementation_run", "implementation_status",
+                        "implementation_top_level_pins", "implementation_log", "implementation_import_layout",
+                        "implementation_export_gds", "lvs_run", "drc_run"})},
           {"steps",
            json::array({"schematic_create_systemverilog(name=\"top\", text=\"module top(...); ... endmodule\") for RTL",
                         "schematic_create_systemverilog(name=\"top_tb\", text=\"...\") for a self-checking or "
@@ -941,9 +942,10 @@ json helpJson(const std::string &requestedTopic) {
                       "and stream a merged GDS."},
           {"tools",
            json::array({"implementation_create", "implementation_update", "implementation_list",
-                        "implementation_status", "implementation_toolchain", "implementation_prepare",
-                        "implementation_map", "implementation_run", "implementation_log", "implementation_cancel",
-                        "implementation_import_layout", "implementation_export_gds", "implementation_delete"})},
+                        "implementation_status", "implementation_top_level_pins", "implementation_toolchain",
+                        "implementation_prepare", "implementation_map", "implementation_run", "implementation_log",
+                        "implementation_cancel", "implementation_import_layout", "implementation_export_gds",
+                        "implementation_delete"})},
           {"notes", json::array({"Stages: elaboration, synthesis, floorplan, placement, cts, routing, final.",
                                  "implementation_run defaults to synthesis through final; use from/to to "
                                  "run one stage or resume from a checkpoint.",
@@ -5054,6 +5056,12 @@ class OpenVLSIMcpServer {
             const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
             return openvlsi::implementationRunJson(session.project().implementationRuns.at(runId));
         }
+        if (name == "implementation_top_level_pins") {
+            const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
+            const auto &run = session.project().implementationRuns.at(runId);
+            const auto pins = openvlsi::implementationTopLevelPins(session.project(), run, projectRootPath());
+            return {{"ok", pins.ok}, {"pins", pins.pins}, {"error", pins.error}};
+        }
         if (name == "implementation_run") {
             const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
             auto &run = session.project().implementationRuns.at(runId);
@@ -6142,6 +6150,12 @@ class OpenVLSIMcpServer {
                             .build());
         tools.push_back(tool_builder("implementation_status")
                             .with_description("Return stage states, metrics, artifacts, and tool versions for a run.")
+                            .with_string_param("run", "Implementation run name or id")
+                            .build());
+        tools.push_back(tool_builder("implementation_top_level_pins")
+                            .with_description("Resolve a run's top-level pin names from its mapped netlist, "
+                                              "prepared RTL, or configured RTL sources, flattening buses, without "
+                                              "changing or saving the project.")
                             .with_string_param("run", "Implementation run name or id")
                             .build());
         tools.push_back(tool_builder("implementation_toolchain")

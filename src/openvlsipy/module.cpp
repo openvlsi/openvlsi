@@ -729,6 +729,11 @@ NB_MODULE(openvlsipy, module) {
                      [](const ImplementationExecutionResult &result) { return result.completedStage; })
         .def_prop_ro("diagnostics", [](const ImplementationExecutionResult &result) { return result.diagnostics; });
 
+    nb::class_<ImplementationTopPins>(module, "ImplementationTopPins")
+        .def_ro("ok", &ImplementationTopPins::ok)
+        .def_ro("pins", &ImplementationTopPins::pins)
+        .def_ro("error", &ImplementationTopPins::error);
+
     nb::class_<LayoutCell>(module, "LayoutCell")
         .def(nb::init<>())
         .def_prop_ro("id", [](const LayoutCell &cell) { return cell.id; })
@@ -1535,6 +1540,17 @@ NB_MODULE(openvlsipy, module) {
                 return imported.layout;
             },
             nb::arg("run_id"), nb::arg("project_root"), nb::arg("layout_name") = "", nb::arg("replace") = false)
+        .def(
+            "implementation_top_level_pins",
+            [](const Project &project, ObjectId runId, const std::string &projectRoot) {
+                const auto *run = findImplementationRun(project, runId);
+                if (!run)
+                    throw ProjectError("openvlsipy.implementation", "Implementation run does not exist");
+                const auto root =
+                    projectRoot.empty() ? std::filesystem::current_path() : std::filesystem::path(projectRoot);
+                return implementationTopLevelPins(project, *run, root);
+            },
+            nb::arg("run_id"), nb::arg("project_root") = "")
         .def("next_id", &Project::nextId)
         .def("validate", [](const Project &project) { return project.validate().size(); })
         .def("diagnostics", [](const Project &project) { return project.validate(); })

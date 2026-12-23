@@ -416,6 +416,222 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("implementation top-level pins cache reuses results and invalidates on input changes") {
+    const auto root = std::filesystem::temp_directory_path() / "openvlsi-top-pins-cache-test";
+    const auto otherRoot = std::filesystem::temp_directory_path() / "openvlsi-top-pins-cache-test-other";
+    std::filesystem::remove_all(root);
+    std::filesystem::remove_all(otherRoot);
+    std::filesystem::create_directories(root);
+
+    openvlsi::Project project;
+    project.identity = "top-pins-cache";
+    project.name = "top-pins-cache";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, input [1:0] bus, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "pins-cache";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    const auto runId = openvlsi::createImplementationRun(project, config);
+    auto &run = project.implementationRuns.at(runId);
+
+    openvlsi::ImplementationTopPinsCache cache;
+    const auto first = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!cache.key.empty());
+    REQUIRE(first.ok);
+    REQUIRE(first.pins.size() == 4);
+    CHECK(first.pins[0] == "clk");
+    CHECK(first.pins[1] == "bus[0]");
+    CHECK(first.pins[2] == "bus[1]");
+    CHECK(first.pins[3] == "done");
+    const auto second = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(second.ok);
+    CHECK(second.pins == first.pins);
+    CHECK(second.error == first.error);
+
+    // Editing the in-memory source cell text invalidates the cached result.
+    project.schematicCells.at(sourceId).systemVerilogText = "module counter(input clk, output done); endmodule\n";
+    const auto edited = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(edited.ok);
+    REQUIRE(edited.pins.size() == 2);
+    CHECK(edited.pins[0] == "clk");
+    CHECK(edited.pins[1] == "done");
+    const auto editedAgain = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(editedAgain.pins == edited.pins);
+
+    // Changing the configured top module invalidates and caches the failure.
+    run.config.top = "missing_top";
+    const auto wrongTop = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!wrongTop.ok);
+    CHECK(wrongTop.pins.empty());
+    CHECK(wrongTop.error.find("missing_top") != std::string::npos);
+    const auto wrongTopCached = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(!wrongTopCached.ok);
+    CHECK(wrongTopCached.error == wrongTop.error);
+    run.config.top = "counter";
+    const auto restoredTop = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(restoredTop.ok);
+
+    // A prepared rtl/ directory takes over from the source cells; a hit must
+    // not re-read the prepared file.
+    const auto rtlDirectory = root / run.directory / "rtl";
+    std::filesystem::create_directories(rtlDirectory);
+    const auto rtlFile = rtlDirectory / "top.sv";
+    const std::string originalRtl = "module counter(input [2:0] a, output b); endmodule\n";
+    const std::string rewrittenRtl = "module counter(input [2:0] x, output y); endmodule\n";
+    REQUIRE(originalRtl.size() == rewrittenRtl.size());
+    std::ofstream(rtlFile) << originalRtl;
+    const auto fromRtl = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fromRtl.ok);
+    REQUIRE(fromRtl.pins.size() == 4);
+    CHECK(fromRtl.pins[0] == "a[0]");
+    CHECK(fromRtl.pins[3] == "b");
+    const auto rtlHit = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(rtlHit.pins == fromRtl.pins);
+
+    // Rewriting the file with identical size and restored mtime keeps the
+    // cache key unchanged, so a hit returns the cached pins without re-reading.
+    const auto savedTime = std::filesystem::last_write_time(rtlFile);
+    std::ofstream(rtlFile) << rewrittenRtl;
+    std::filesystem::last_write_time(rtlFile, savedTime);
+    const auto staleHit = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(staleHit.pins == fromRtl.pins);
+
+    // A metadata change invalidates and returns the new pins.
+    std::filesystem::last_write_time(rtlFile, savedTime + std::chrono::seconds(5));
+    const auto rtlChanged = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(rtlChanged.ok);
+    REQUIRE(rtlChanged.pins.size() == 4);
+    CHECK(rtlChanged.pins[0] == "x[0]");
+    CHECK(rtlChanged.pins[3] == "y");
+    const auto uncached = openvlsi::implementationTopLevelPins(project, run, root);
+    REQUIRE(uncached.ok);
+    CHECK(uncached.pins == rtlChanged.pins);
+
+    // Adding and removing a prepared RTL file changes the directory listing.
+    std::ofstream(rtlDirectory / "extra.sv") << "module extra(input z); endmodule\n";
+    openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    std::filesystem::remove(rtlDirectory / "extra.sv");
+    const auto removedExtra = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(removedExtra.ok);
+    CHECK(removedExtra.pins == rtlChanged.pins);
+
+    // The mapped netlist wins when present; edits to it invalidate.
+    const auto mappedNetlist = root / run.directory / openvlsi::implementationMappedNetlistRelativePath();
+    std::filesystem::create_directories(mappedNetlist.parent_path());
+    std::ofstream(mappedNetlist) << "module counter(input clk, output q); endmodule\n";
+    const auto fromMapped = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fromMapped.ok);
+    REQUIRE(fromMapped.pins.size() == 2);
+    CHECK(fromMapped.pins[0] == "clk");
+    CHECK(fromMapped.pins[1] == "q");
+    const auto mappedHit = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(cache.hit);
+    CHECK(mappedHit.pins == fromMapped.pins);
+    std::ofstream(mappedNetlist) << "module counter(input clk, input rst, output q); endmodule\n";
+    const auto mappedEdited = openvlsi::implementationTopLevelPins(project, run, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(mappedEdited.ok);
+    REQUIRE(mappedEdited.pins.size() == 3);
+    CHECK(mappedEdited.pins[1] == "rst");
+
+    // Configured source files: top/source-list/root changes invalidate.
+    std::filesystem::create_directories(root / "rtl");
+    std::ofstream(root / "rtl" / "counter.sv") << "module counter(input clk, output done); endmodule\n";
+    openvlsi::ImplementationConfig sourceConfig;
+    sourceConfig.name = "pins-cache-sources";
+    sourceConfig.top = "counter";
+    sourceConfig.pdk = "example.pdk";
+    sourceConfig.stack = "base";
+    sourceConfig.sources = {"rtl/counter.sv"};
+    const auto sourceRunId = openvlsi::createImplementationRun(project, sourceConfig);
+    auto &sourceRun = project.implementationRuns.at(sourceRunId);
+    const auto fromSources = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fromSources.ok);
+    REQUIRE(fromSources.pins.size() == 2);
+    CHECK(fromSources.pins[0] == "clk");
+    const auto sourcesHit = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(cache.hit);
+    CHECK(sourcesHit.pins == fromSources.pins);
+
+    sourceRun.config.sources = {"rtl/counter.sv", "rtl/missing.sv"};
+    const auto missingSource = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!missingSource.ok);
+    CHECK(missingSource.pins.empty());
+    CHECK(missingSource.error.find("does not exist") != std::string::npos);
+    const auto missingSourceCached = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(cache.hit);
+    CHECK(missingSourceCached.error == missingSource.error);
+    sourceRun.config.sources = {"rtl/counter.sv"};
+    const auto restoredSources = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(restoredSources.ok);
+
+    // Changing the project root resolves against the new root and invalidates.
+    std::filesystem::create_directories(otherRoot / "rtl");
+    std::ofstream(otherRoot / "rtl" / "counter.sv") << "module counter(input [1:0] a, output b); endmodule\n";
+    const auto otherRootPins = openvlsi::implementationTopLevelPins(project, sourceRun, otherRoot, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(otherRootPins.ok);
+    REQUIRE(otherRootPins.pins.size() == 3);
+    CHECK(otherRootPins.pins[0] == "a[0]");
+    const auto otherRootHit = openvlsi::implementationTopLevelPins(project, sourceRun, otherRoot, &cache);
+    CHECK(cache.hit);
+    CHECK(otherRootHit.pins == otherRootPins.pins);
+    std::ofstream(otherRoot / "rtl" / "counter.sv") << "module counter(input a, output b, output c); endmodule\n";
+    const auto otherRootEdited = openvlsi::implementationTopLevelPins(project, sourceRun, otherRoot, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(otherRootEdited.ok);
+    REQUIRE(otherRootEdited.pins.size() == 3);
+    CHECK(otherRootEdited.pins[0] == "a");
+    CHECK(otherRootEdited.pins[1] == "b");
+    CHECK(otherRootEdited.pins[2] == "c");
+
+    // Parse failures are cached and invalidate when the source changes.
+    std::ofstream(root / "rtl" / "broken.sv") << "not a SystemVerilog module\n";
+    sourceRun.config.sources = {"rtl/broken.sv"};
+    const auto broken = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    CHECK(!broken.ok);
+    CHECK(!broken.error.empty());
+    const auto brokenCached = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(cache.hit);
+    CHECK(brokenCached.error == broken.error);
+    std::ofstream(root / "rtl" / "broken.sv") << "module counter(input clk, output q); endmodule\n";
+    const auto fixedSource = openvlsi::implementationTopLevelPins(project, sourceRun, root, &cache);
+    CHECK(!cache.hit);
+    REQUIRE(fixedSource.ok);
+    REQUIRE(fixedSource.pins.size() == 2);
+
+    std::filesystem::remove_all(root);
+    std::filesystem::remove_all(otherRoot);
+}
+
 TEST_CASE("implementation pin placement rows build deterministic side order") {
     const std::vector<openvlsi::ImplementationPinPlacement> rows = {
         {"clk", "left"},
