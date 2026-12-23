@@ -585,8 +585,9 @@ std::vector<std::string> implementationOpenRoadStageArguments(const Implementati
             args.push_back(pin.pin);
         }
         // Configured macro placements are forwarded to the floorplan worker in
-        // configuration order. The worker parses them into StageOptions::macros;
-        // engine-side placement (and config validation) tracks RAK-19.
+        // configuration order. The worker parses them into StageOptions::macros
+        // and places them after pin placement; config validation rejects invalid
+        // cells and orientations before this point.
         for (const auto &macro : run.config.macros) {
             args.push_back("--macro-placement");
             args.push_back(macro.cell);

@@ -344,10 +344,14 @@ duplicate macro cells, and unsupported orientations are rejected with
 diagnostic code `implementation.macro`. During floorplan the native OpenROAD
 backend fixes each macro instance at the requested location (DEF status
 `FIXED`) after pin placement, in configuration order; placement and later
-stages retain the fixed macro. `scripts/01-floorplan.tcl` emits the equivalent
-`place_macro` commands with canonical OpenROAD orientation names. A configured
-cell that is not a macro instance in the top module fails floorplan with an
-error naming the cell. `--pin` assigns a top-level pin to a side
+stages retain the fixed macro. `scripts/01-floorplan.tcl` emits `place_macro`
+commands with canonical OpenROAD orientation names and `-exact` so OpenROAD
+places each macro at the requested location and orientation without snapping.
+The native backend does not run OpenROAD's Tcl core-bounds (MPL 34) or overlap
+(MPL 41) validation, so the Tcl script is an artifact for inspection and manual
+runs rather than strict parity with the native engine. A configured cell that
+is not a macro instance in the top module fails floorplan with an error naming
+the cell. `--pin` assigns a top-level pin to a side
 (`left`, `right`, `top`, or `bottom`) and may be repeated; updating an existing
 pin keeps its list position, and `--clear-pins` removes all configured pin
 placements. Pin placements are stored in the run's `pins` array and guide IO

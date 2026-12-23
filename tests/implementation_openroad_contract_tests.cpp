@@ -226,9 +226,9 @@ TEST_CASE("generated floorplan script Tcl-quotes special paths, pin names, and m
     // emitted as canonical OpenROAD names so `mx90`/`my90` map to ODB
     // MXR90/MYR90 instead of silently defaulting to R0 in place_macro.
     const auto macroLine = "place_macro -macro_name " + tclQuoted("sram[0]$x") +
-                           " -location [list 2 3] -orientation \"R0\"\n";
+                           " -location [list 2 3] -orientation \"R0\" -exact\n";
     const auto secondMacroLine = "place_macro -macro_name " + tclQuoted("pll[1]") +
-                                 " -location [list -1 5] -orientation \"MXR90\"\n";
+                                 " -location [list -1 5] -orientation \"MXR90\" -exact\n";
     const auto firstMacro = script.find(macroLine);
     const auto secondMacro = script.find(secondMacroLine);
     CHECK(firstMacro != std::string::npos);

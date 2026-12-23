@@ -1498,9 +1498,11 @@ ImplementationPreparation prepareImplementationRun(Project &project, Implementat
                   << tclQuote(vertical.front()) << "\n";
     }
     for (const auto &macro : run.config.macros) {
+        // `-exact` suppresses OpenROAD's macro snapping for R0/R180/MX/MY so the
+        // Tcl path places at the requested location like the native engine.
         floorplan << "place_macro -macro_name " << tclQuote(macro.cell) << " -location [list " << micro(macro.x) << " "
                   << micro(macro.y) << "] -orientation "
-                  << tclQuote(implementationMacroOrientationName(macro.orientation)) << "\n";
+                  << tclQuote(implementationMacroOrientationName(macro.orientation)) << " -exact\n";
     }
     if (!platform.tapcellScript.empty())
         floorplan << "source " << tclPath(platform.tapcellScript) << "\n";

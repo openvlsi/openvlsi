@@ -557,9 +557,9 @@ TEST_CASE("implementation preparation generates backend scripts") {
     CHECK(topRegion < bottomRegion);
     CHECK(bottomRegion < placePins);
     const auto firstMacro =
-        floorplanText.find("place_macro -macro_name \"sram_256x16\" -location [list 2 3] -orientation \"MXR90\"");
+        floorplanText.find("place_macro -macro_name \"sram_256x16\" -location [list 2 3] -orientation \"MXR90\" -exact");
     const auto secondMacro =
-        floorplanText.find("place_macro -macro_name \"pll\" -location [list -1 5] -orientation \"R90\"");
+        floorplanText.find("place_macro -macro_name \"pll\" -location [list -1 5] -orientation \"R90\" -exact");
     CHECK(firstMacro != std::string::npos);
     CHECK(secondMacro != std::string::npos);
     CHECK(placePins < firstMacro);
