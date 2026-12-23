@@ -300,6 +300,27 @@ python3 tests/procedural_composition_test.py
 python3 tests/procedural_router_test.py
 ```
 
+Documentation parity is checked by `tests/docs_parity_test.py`, which also runs
+as part of `xmake test` and as a CI step after the build:
+
+```sh
+python3 tests/docs_parity_test.py
+```
+
+It compares `openvlsi-cli --help` and `docs/user/cli.md` against the commands
+dispatched by `src/openvlsi-cli/main.cpp`, spawns `openvlsi-mcp` to compare
+`tools/list` with `docs/user/openvlsi-mcp.md` and the capability matrix MCP
+column, and resolves the `openvlsipy.*` and binding-class names documented in
+`docs/user/openvlsipy.md` and the matrix Python column against the built module
+(or `src/openvlsipy/module.cpp` and `python/openvlsipy_*.py` when the optional
+bindings are not built). When binaries are not built the affected checks print
+`SKIP:` lines and fall back to source parsing. Internal aliases such as the
+`version` command and external executables or package helpers live in
+`tests/docs_parity_allowlist.json` with a reason per entry; unused entries fail
+the test. When you add or rename a CLI command, MCP tool, or Python export,
+update `docs/developer/capabilities.md` and the matching page in `docs/user/`
+in the same change.
+
 Format first-party C++ sources:
 
 ```sh
@@ -365,6 +386,6 @@ published page and {doc}`plan` for the documentation structure.
 ## Next steps
 
 - {doc}`architecture` — domain model, interfaces, and subsystem contracts.
-- {doc}`capabilities` — GUI / CLI / Python capability parity.
+- {doc}`capabilities` — Core / GUI / CLI / MCP / Python capability parity.
 - {doc}`packages` — package format, device libraries, and PDK integration.
 - {doc}`plan` — how the documentation is organized.

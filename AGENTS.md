@@ -19,6 +19,7 @@ xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 # Tests (fast suite: doctest + headless Python smoke, no external tools)
 xmake run doctest
 python3 tests/mcp_tools_smoke.py --suite fast
+python3 tests/docs_parity_test.py
 python3 tests/openvlsipy_sim_tests.py
 python3 tests/openvlsipy_report_runner_tests.py
 python3 tests/procedural_composition_test.py
@@ -38,6 +39,12 @@ the build directory from `OPENVLSI_BUILD_DIR` or
   unless the change specifically touches `openroad_sdk`/`openvlsi-openroad`,
   the Qt GUI, or the Python bindings.
 - Format C++ with `xmake format`.
+- Adding or renaming a CLI command, MCP tool, or openvlsipy export requires
+  updating `docs/developer/capabilities.md` and the matching `docs/user/` page
+  in the same change; `tests/docs_parity_test.py` (run by `xmake test` and CI)
+  fails on undocumented surfaces or stale documented names. Internal aliases
+  and external references go in `tests/docs_parity_allowlist.json` with a
+  reason.
 - Build outputs live under `build/` (git-ignored); do not commit them.
 
 ## Domain work

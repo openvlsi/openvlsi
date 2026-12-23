@@ -1,0 +1,22 @@
+{
+  "description": "Explicit allowlist for tests/docs_parity_test.py. Every entry must carry a reason; prefer updating docs/source over extending this file. Unused entries fail the test so the list stays accurate.",
+  "cli_undocumented_commands": [
+    {
+      "name": "version",
+      "reason": "Alias for the global --version flag; handled with --version and not listed as a command in openvlsi-cli --help or docs/user/cli.md."
+    }
+  ],
+  "cli_external_executables": [
+    {
+      "name": "openvlsi-pkg",
+      "reason": "Separate package-management executable with its own command surface, not a subcommand of openvlsi-cli."
+    }
+  ],
+  "mcp_undocumented_tools": [],
+  "python_external_references": [
+    {
+      "name": "ihp_runtime.generate_cell",
+      "reason": "Provided by the installed IHP PDK package (layout/devices/pcell/ihp_runtime.py); not exported by openvlsipy."
+    }
+  ]
+}

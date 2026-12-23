@@ -27,6 +27,10 @@ jobs:
         env:
           OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+      - name: Documentation parity
+        env:
+          OPENVLSI_ENABLE_OPENROAD: "0"
+        run: python3 tests/docs_parity_test.py
       - name: Fast test suite
         env:
           OPENVLSI_ENABLE_OPENROAD: "0"
