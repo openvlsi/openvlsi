@@ -43,6 +43,7 @@
 #include <QUrlQuery>
 #include <QWebSocket>
 #include <QWebSocketServer>
+#include <QWheelEvent>
 #include <QWidget>
 
 #include <algorithm>
@@ -938,6 +939,29 @@ QJsonObject UiTestServer::dispatch(const QString &command, const QJsonObject &pa
         recordPointerClick(eventWidget, position);
         return QJsonObject{{"ok", true},
                            {"result", QJsonObject{{"clicked", true}, {"x", position.x()}, {"y", position.y()}}}};
+    }
+
+    if (command == QStringLiteral("wheel")) {
+        auto *target = targetSelector.isEmpty() ? root_ : findWidget(root_, selector, includeInvisible, targetIndex);
+        if (!target)
+            return errorResult(QStringLiteral("Target not found"));
+        if (!target->isVisible())
+            return errorResult(QStringLiteral("Target is not visible"));
+        auto *eventWidget = eventWidgetFor(target);
+        const auto position = targetPosition(target, eventWidget, params);
+        const auto delta = params.value(QStringLiteral("delta")).toInt(120);
+        const auto modifiers = keyboardModifiers(params);
+        if (recording_ && recording_->active) {
+            const auto wasVisible = recording_->pointerVisible;
+            const auto moveMs = params.value(QStringLiteral("move_ms")).toInt(250);
+            moveRecordingPointer(eventWidget->mapToGlobal(position), moveMs);
+            if (wasVisible && moveMs > 0)
+                QTest::qWait(moveMs);
+        }
+        QWheelEvent event(QPointF(position), QPointF(eventWidget->mapToGlobal(position)), QPoint(), QPoint(0, delta),
+                          Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(eventWidget, &event);
+        return QJsonObject{{"ok", true}, {"result", QJsonObject{{"delta", delta}}}};
     }
 
     if (command == QStringLiteral("type")) {

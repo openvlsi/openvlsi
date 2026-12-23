@@ -69,6 +69,7 @@ Errors use `{"ok": false, "error": {"code": "...", "message": "..."}}`.
 | `click` / `double_click` / `right_click` | Mouse input (`target`, `x`, `y`, `button`, `modifiers`, `move_ms`) |
 | `type` | Type text (`target`, `text`, `clear`) |
 | `key` | Press a key (`target`, `key`, `modifiers`) |
+| `wheel` | Send a wheel event (`target`, `x`, `y`, `delta`, `modifiers`) |
 | `property` / `set_property` | Read/write a widget property |
 | `wait` | Wait for `exists`, `visible`, `hidden`, `enabled`, `disabled`, `text`, `property` |
 | `wait_idle` | Settle pending events |
@@ -90,6 +91,8 @@ for duplicate matches.
 |---|---|
 | `project.info` | Project name/path and cell counts |
 | `project.open` | Load a project (`path`) |
+| `window.size` / `window.resize` | Read or set the main window size (`width`, `height`) |
+| `window.dock` | Show or hide the Activity dock (`visible`, optional `height`) |
 | `project.save` | Save the current project |
 | `documents.list` / `documents.activate` | Inspect or switch top-level tabs |
 | `layout.state` | Active cell counts, selection, tool, zoom/center, only-ports mode |
@@ -101,6 +104,9 @@ for duplicate matches.
 | `layout.instances` | Placed instances |
 | `layout.planned_devices` / `layout.planned_connections` | Planned objects and terminals |
 | `layout.only_ports` | Toggle the only-ports layer mode (`enabled`) |
+| `layout.open` | Open a layout or procedural layout by `name` |
+| `layout.regenerate` | Regenerate the active procedural layout |
+| `layout.compact_ports` | Replace port labels with spaces for clean screenshots |
 | `properties.state` | Model details for the current selection |
 | `schematic.state` | Active schematic counts and selected instances |
 | `schematic.select_instance` / `schematic.clear_selection` | Change schematic selection |
@@ -109,6 +115,9 @@ for duplicate matches.
 | `schematic.zoom` / `layout.zoom` | Set zoom and center (`zoom`, optional `x`, `y`) |
 | `schematic.fit` | Fit the schematic to its content |
 | `drc.state` / `simulation.state` | Active DRC/report and simulation view state |
+| `simulation.wheel` / `simulation.reset_view` | Zoom the active graph (`delta`, optional `x`, `y`) or reset it |
+| `simulation.cursor` / `simulation.clear_cursors` | Place/clear measurement cursors (`which`, optional `x`) |
+| `agent.demo_transcript` | Fill the Agent tab with a deterministic demo transcript |
 | `action.trigger` | Trigger an action by text or object name |
 
 ## Recorded GIFs
@@ -173,6 +182,22 @@ navigation, then encodes them as 1280×800 H.264 MP4 files under
 `docs/_static/tutorials/`. H.264 MP4 is used because it plays in every current
 desktop and mobile browser without a fallback stack. It requires `ffmpeg` with
 `libx264` on `PATH`.
+
+## Website feature videos
+
+The landing-page videos are generated from the same headless setup:
+
+```sh
+python3 tests/ui/site_media.py
+```
+
+By default the script writes the six feature MP4s and their JPG posters to
+`~/repositories/openvlsi-website/static/rsc/features`. Each clip is recorded at
+1280×720, encoded as 640×360 H.264 MP4, and paired with a poster frame. Pass
+`--output` to choose another directory, `--projects-dir` to retain and reuse
+generated projects, or `--only` to regenerate selected clips. The physical
+design clip needs Yosys and OpenROAD; the simulation clips need ngspice and
+Icarus Verilog.
 
 ## Smoke test
 

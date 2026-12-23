@@ -18,6 +18,7 @@
 #include <functional>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -1238,6 +1239,13 @@ bool proceduralLayoutNeedsRegeneration(const ProceduralLayout &layout) {
     return false;
 }
 
+std::string decimalText(double value) {
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
+    return output.str();
+}
+
 std::filesystem::path proceduralRunnerScriptPath(const std::filesystem::path &executablePath) {
     if (const char *configured = std::getenv("OPENVLSI_PROCEDURAL_RUNNER"); configured && *configured) {
         if (isRegularFile(configured))
@@ -1413,7 +1421,7 @@ ProceduralLayoutRunResult regenerateProceduralLayout(Project &project, ObjectId 
         "--cells-file",  cellsPath.string(),
         "--output",      outputPath.string(),
         "--pdk",         procedural.pdk,
-        "--db-unit-nm",  std::to_string(nanometersPerUnit),
+        "--db-unit-nm",  decimalText(nanometersPerUnit),
         "--grid",        std::to_string(std::max<Coordinate>(1, project.grid)),
     };
     if (!pdkRoot.empty()) {

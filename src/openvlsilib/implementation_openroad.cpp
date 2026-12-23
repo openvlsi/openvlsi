@@ -11,6 +11,8 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <limits>
+#include <locale>
 #include <sstream>
 #include <system_error>
 
@@ -351,7 +353,10 @@ std::vector<std::filesystem::path> implementationLiberty(const ImplementationPla
 }
 
 std::string microns(const DatabaseUnits &units, Coordinate value) {
-    return std::to_string(static_cast<double>(units.toNanometers(value)) / 1000.0);
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << std::fixed << std::setprecision(6) << (static_cast<double>(units.toNanometers(value)) / 1000.0);
+    return output.str();
 }
 
 std::string queryToolVersion(const std::filesystem::path &executable, const std::vector<std::string> &arguments) {
@@ -502,12 +507,10 @@ std::string readStageLog(const std::filesystem::path &path, std::size_t maximumB
 
 std::optional<std::filesystem::path> findOpenRoadHelper() { return findOpenVLSIOpenRoadHelper(); }
 
-std::vector<std::string> implementationOpenRoadStageArguments(const ImplementationRun &run,
-                                                              const ImplementationPlatform &platform,
-                                                              const DatabaseUnits &units,
-                                                              const std::filesystem::path &runDirectory,
-                                                              const std::filesystem::path &helperPath,
-                                                              ImplementationStage stage) {
+std::vector<std::string>
+implementationOpenRoadStageArguments(const ImplementationRun &run, const ImplementationPlatform &platform,
+                                     const DatabaseUnits &units, const std::filesystem::path &runDirectory,
+                                     const std::filesystem::path &helperPath, ImplementationStage stage) {
     const bool ctsEnabled = run.config.ctsEnabled;
     std::vector<std::string> args = {helperPath.generic_string(),
                                      implementationStageName(stage),
@@ -1081,8 +1084,8 @@ ImplementationExecutionResult executeImplementationRun(Project &project, Impleme
             const auto yosysScript = runDirectory / implementationStageScriptRelativePath(stage);
             process.arguments = {toolchain.yosys.path.generic_string(), "-s", yosysScript.generic_string()};
         } else {
-            process.arguments = implementationOpenRoadStageArguments(
-                run, platform, project.units, runDirectory, toolchain.openvlsiOpenRoad.path, stage);
+            process.arguments = implementationOpenRoadStageArguments(run, platform, project.units, runDirectory,
+                                                                     toolchain.openvlsiOpenRoad.path, stage);
         }
 
         if (stage == ImplementationStage::elaboration || stage == ImplementationStage::synthesis) {

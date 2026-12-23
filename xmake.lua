@@ -165,7 +165,7 @@ if not build_time then
     if latest_mtime == 0 then
         latest_mtime = math.floor(os.time())
     end
-    build_time = os.date("!%Y-%m-%dT%H:%M:%SZ", latest_mtime)
+    build_time = os.date("!%Y-%m-%dT%H:%M:%SZ", math.floor(latest_mtime))
 end
 local build_type = is_mode("release") and "release" or "debug"
 
@@ -299,8 +299,10 @@ local agent_packages = {}
 if has_agentsdk then
     local curl_package = find_pkg({"libcurl"})
     append_package(agent_packages, curl_package or "libcurl")
-    local simdjson_package = find_pkg({"simdjson"})
-    append_package(agent_packages, simdjson_package or "simdjson")
+    -- Use the source-built xmake package instead of distro pkg-config metadata.
+    -- Linking the installed binaries to a distro shared simdjson can break them
+    -- across ABI updates and leaves cached objects built against old headers.
+    table.insert(agent_packages, "simdjson")
 end
 
 local qt_packages = {}
@@ -388,7 +390,13 @@ for _, package in ipairs(core_packages) do
     add_requires(package)
 end
 for _, package in ipairs(agent_packages) do
-    add_requires(package)
+    if package == "simdjson" then
+        -- Never resolve simdjson to the distro shared library: its ABI changes
+        -- across updates and would break installed binaries or cached objects.
+        add_requires(package, {system = false})
+    else
+        add_requires(package)
+    end
 end
 for _, package in ipairs(qt_packages) do
     add_requires(package)

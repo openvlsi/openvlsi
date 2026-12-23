@@ -129,6 +129,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWheelEvent>
 #include <QtSvgWidgets/QGraphicsSvgItem>
 
 #include <algorithm>
@@ -1763,6 +1764,42 @@ class DocumentWindow : public QMainWindow {
                 {"orientation", QString::fromStdString(openvlsi::orientationName(instance.orientation))}};
         };
 
+        if (command == QStringLiteral("window.size")) {
+            return QJsonObject{{"width", width()}, {"height", height()}};
+        }
+
+        if (command == QStringLiteral("window.resize")) {
+            const auto width = params.value(QStringLiteral("width")).toInt();
+            const auto height = params.value(QStringLiteral("height")).toInt();
+            if (width < 640 || height < 360)
+                return error(QStringLiteral("Window size is too small"));
+            resize(width, height);
+            return QJsonObject{{"width", width}, {"height", height}};
+        }
+
+        if (command == QStringLiteral("window.dock")) {
+            if (!activityDock_)
+                return error(QStringLiteral("Activity dock is not available"));
+            const auto visible = params.value(QStringLiteral("visible")).toBool(true);
+            activityDock_->setVisible(visible);
+            int height = 0;
+            if (visible && params.contains(QStringLiteral("height"))) {
+                height = params.value(QStringLiteral("height")).toInt();
+                if (height >= 120)
+                    resizeDocks({activityDock_}, {height}, Qt::Vertical);
+            }
+            return QJsonObject{{"visible", visible}, {"height", activityDock_->height()}};
+        }
+
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+        if (command == QStringLiteral("agent.demo_transcript")) {
+            if (!activityPanel_)
+                return error(QStringLiteral("Activity panel is not available"));
+            activityPanel_->appendDemoAgentTranscript();
+            return QJsonObject{{"shown", true}};
+        }
+#endif
+
         if (command == QStringLiteral("project.info"))
             return projectInfo();
 
@@ -1812,6 +1849,61 @@ class DocumentWindow : public QMainWindow {
                 return error(QStringLiteral("Document tab not found"));
             documents_->setCurrentIndex(index);
             return QJsonObject{{"index", index}, {"text", documents_->tabText(index)}};
+        }
+
+        if (command == QStringLiteral("layout.regenerate")) {
+            if (!project_ || activeProceduralLayoutId_ == 0)
+                return error(QStringLiteral("No active procedural layout"));
+            if (!regenerateProceduralLayout(activeProceduralLayoutId_, false))
+                return error(lastProceduralError_.isEmpty() ? QStringLiteral("Unable to regenerate the procedural layout")
+                                                            : lastProceduralError_);
+            return QJsonObject{{"ok", true}, {"procedural", static_cast<qint64>(activeProceduralLayoutId_)}};
+        }
+
+        if (command == QStringLiteral("layout.compact_ports")) {
+            if (!project_ || activeLayoutId_ == 0)
+                return error(QStringLiteral("No active layout"));
+            auto cell = project_->project().layoutCells.find(activeLayoutId_);
+            if (cell == project_->project().layoutCells.end())
+                return error(QStringLiteral("No active layout"));
+            int count = 0;
+            for (auto &[id, port] : cell->second.ports) {
+                if (port.label != QStringLiteral(" ").toStdString()) {
+                    port.label = " ";
+                    ++count;
+                }
+            }
+            if (count > 0) {
+                project_->markDirty();
+                refreshLayout();
+            }
+            return QJsonObject{{"adjusted", count}};
+        }
+
+        if (command == QStringLiteral("layout.open")) {
+            if (!project_)
+                return error(QStringLiteral("No project loaded"));
+            const auto name = params.value(QStringLiteral("name")).toString();
+            if (name.isEmpty())
+                return error(QStringLiteral("Missing layout name"));
+            for (const auto &[id, cell] : project_->project().layoutCells) {
+                if (QString::fromStdString(cell.name) == name) {
+                    selectLayoutTab(id);
+                    activeProceduralLayoutId_ = 0;
+                    activeLayoutId_ = id;
+                    if (layoutViewStack_ && layoutCanvasPage_)
+                        layoutViewStack_->setCurrentWidget(layoutCanvasPage_);
+                    refreshLayout();
+                    return QJsonObject{{"id", static_cast<qint64>(id)}, {"name", name}};
+                }
+            }
+            for (const auto &[id, layout] : project_->project().proceduralLayouts) {
+                if (QString::fromStdString(layout.name) == name) {
+                    selectLayoutTab(id);
+                    return QJsonObject{{"id", static_cast<qint64>(id)}, {"name", name}};
+                }
+            }
+            return error(QStringLiteral("Layout not found: %1").arg(name));
         }
 
         if (command == QStringLiteral("layout.state"))
@@ -2031,6 +2123,43 @@ class DocumentWindow : public QMainWindow {
         if (command == QStringLiteral("simulation.state")) {
             return QJsonObject{{"activeSimulation", static_cast<qint64>(activeSimulationId_)},
                                {"graphTabs", graphTabs_ ? graphTabs_->count() : 0}};
+        }
+
+        if (command == QStringLiteral("simulation.wheel") || command == QStringLiteral("simulation.reset_view") ||
+            command == QStringLiteral("simulation.cursor") || command == QStringLiteral("simulation.clear_cursors")) {
+            if (!graphTabs_ || !graphTabs_->currentWidget())
+                return error(QStringLiteral("No active simulation graph"));
+            auto *plot = dynamic_cast<SimulationPlot *>(graphTabs_->currentWidget());
+            if (!plot)
+                return error(QStringLiteral("No active simulation graph"));
+            if (command == QStringLiteral("simulation.reset_view")) {
+                plot->resetView();
+                return QJsonObject{{"zoomed", plot->hasZoom()}};
+            }
+            if (command == QStringLiteral("simulation.clear_cursors")) {
+                plot->clearCursors();
+                return QJsonObject{{"cursors", false}};
+            }
+            if (command == QStringLiteral("simulation.cursor")) {
+                const auto which = params.value(QStringLiteral("which")).toInt(0);
+                if (which < 0 || which > 1)
+                    return error(QStringLiteral("Cursor index must be 0 or 1"));
+                std::optional<double> x;
+                if (params.contains(QStringLiteral("x")))
+                    x = params.value(QStringLiteral("x")).toDouble();
+                plot->setCursorPosition(static_cast<std::size_t>(which), x);
+                return QJsonObject{{"cursor", which}, {"x", x ? QJsonValue(*x) : QJsonValue()}};
+            }
+            const auto delta = params.value(QStringLiteral("delta")).toInt(120);
+            QPoint local(plot->width() / 2, plot->height() / 2);
+            if (params.contains(QStringLiteral("x")))
+                local.setX(params.value(QStringLiteral("x")).toInt());
+            if (params.contains(QStringLiteral("y")))
+                local.setY(params.value(QStringLiteral("y")).toInt());
+            QWheelEvent event(QPointF(local), QPointF(plot->mapToGlobal(local)), QPoint(), QPoint(0, delta),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(plot, &event);
+            return QJsonObject{{"delta", delta}, {"zoomed", plot->hasZoom()}};
         }
 
         if (command == QStringLiteral("simulation.select")) {
@@ -3918,14 +4047,15 @@ class DocumentWindow : public QMainWindow {
         }
     }
 
-    void regenerateProceduralLayout(openvlsi::ObjectId proceduralId) {
+    bool regenerateProceduralLayout(openvlsi::ObjectId proceduralId, bool showErrors = true) {
         if (!project_)
-            return;
+            return false;
         const auto proceduralIt = project_->project().proceduralLayouts.find(proceduralId);
         if (proceduralIt == project_->project().proceduralLayouts.end())
-            return;
+            return false;
         const auto name = proceduralIt->second.name;
         QString error;
+        lastProceduralError_.clear();
         try {
             project_->execute("regenerate procedural layout", [&](openvlsi::Project &project) {
                 const auto run = openvlsi::regenerateProceduralLayout(
@@ -3936,10 +4066,14 @@ class DocumentWindow : public QMainWindow {
         } catch (const openvlsi::ProjectError &exception) {
             if (error.isEmpty())
                 error = QString::fromStdString(exception.what());
-            QMessageBox::critical(
-                this, QStringLiteral("Regenerate Layout"),
-                QStringLiteral("Unable to regenerate '%1':\n%2").arg(QString::fromStdString(name), error));
-            return;
+            lastProceduralError_ = error;
+            qWarning().noquote() << "Unable to regenerate procedural layout" << name << ":" << error;
+            if (showErrors) {
+                QMessageBox::critical(
+                    this, QStringLiteral("Regenerate Layout"),
+                    QStringLiteral("Unable to regenerate '%1':\n%2").arg(QString::fromStdString(name), error));
+            }
+            return false;
         }
         project_->setLastHistoryLabel("Regenerated layout " + name);
         refreshProject();
@@ -3950,6 +4084,7 @@ class DocumentWindow : public QMainWindow {
         }
         statusBar()->showMessage(
             QStringLiteral("Procedural layout '%1' regenerated").arg(QString::fromStdString(name)));
+        return true;
     }
 
     void onProceduralScriptEdited(const QString &script) {
@@ -17675,6 +17810,7 @@ class DocumentWindow : public QMainWindow {
     QStackedWidget *workspaceStack_ = nullptr;
     StartupView *startupView_ = nullptr;
     QDockWidget *activityDock_ = nullptr;
+    QString lastProceduralError_;
     ActivityPanel *activityPanel_ = nullptr;
     bool activityDockSizeInitialized_ = false;
     QProcess *drcProcess_ = nullptr;

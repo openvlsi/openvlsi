@@ -85,6 +85,10 @@ class ActivityPanel : public QWidget {
     void setTimingReport(const QString &report, const QString &error = {});
     void showTimingTab();
     void showAgentTab();
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+    // Test-only demo transcript used by the documentation media generator.
+    void appendDemoAgentTranscript();
+#endif
     void appendMessage(const QString &message);
     void showMessagesTab();
     QString startJob(const QString &title, const QString &stage, const QString &detail = {});

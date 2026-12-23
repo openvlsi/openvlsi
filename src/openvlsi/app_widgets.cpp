@@ -3046,6 +3046,43 @@ void ActivityPanel::showAgentTab() {
         tabs_->setCurrentIndex(agentTabIndex_);
 }
 
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+void ActivityPanel::appendDemoAgentTranscript() {
+    if (!agentTranscriptPlaceholder_)
+        return;
+    auto *transcript = agentTranscriptPlaceholder_;
+    transcript->clear();
+    transcript->appendUserChunk(QStringLiteral("demo-user"),
+                                QStringLiteral("Create a CMOS inverter and run a transient simulation."));
+    transcript->appendThoughtChunk(QStringLiteral("demo-thought"),
+                                   QStringLiteral("Plan: drawn schematic, IHP devices, transient run."));
+    transcript->appendAssistantChunk(QStringLiteral("demo-assistant"),
+                                     QStringLiteral("Creating the inverter and wiring the transistor terminals."));
+    AgentToolUpdate tool;
+    tool.id = QStringLiteral("demo-schematic");
+    tool.title = QStringLiteral("schematic_add_circuit");
+    tool.kind = QStringLiteral("edit");
+    tool.status = QStringLiteral("completed");
+    transcript->updateToolCall(tool);
+    transcript->appendAssistantChunk(QStringLiteral("demo-assistant-2"),
+                                     QStringLiteral("Running a transient simulation and opening the output waveform."));
+    AgentToolUpdate simulation;
+    simulation.id = QStringLiteral("demo-simulation");
+    simulation.title = QStringLiteral("simulation_run");
+    simulation.kind = QStringLiteral("execute");
+    simulation.status = QStringLiteral("completed");
+    transcript->updateToolCall(simulation);
+    transcript->appendAssistantChunk(
+        QStringLiteral("demo-assistant-3"),
+        QStringLiteral("The output switches rail to rail. The schematic and waveform are ready for review."));
+    transcript->finalizeOpenBlocks();
+    transcript->finishTurn(QStringLiteral("Build"), QStringLiteral("Demo Agent"), 8.4, 720, 160, false);
+    transcript->scrollToBottom();
+    agentTranscriptStack_->setCurrentWidget(transcript);
+    showAgentTab();
+}
+#endif
+
 void ActivityPanel::installMessageSinks() {
     messageSinkAlive_ = std::make_shared<std::atomic<bool>>(true);
     const std::pair<const char *, const char *> categories[] = {

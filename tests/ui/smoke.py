@@ -144,6 +144,9 @@ def main():
             state = client.ui("layout.state")
             assert state["shapes"] == 6, state
             assert state["ports"] == 2, state
+            opened = client.ui("layout.open", name="Test")
+            assert opened["id"] == 1, opened
+            assert client.ui("layout.state")["name"] == "Test"
 
             matches = client.command("find", selector="text=Select", limit=10, include_invisible=False)
             assert matches["count"] >= 1, matches
@@ -208,6 +211,11 @@ def main():
             client.ui("layout.tool", name="rectangle")
             assert client.ui("layout.state")["tool"] == "rectangle"
             client.ui("layout.tool", name="select")
+
+            client.ui("window.resize", width=1200, height=700)
+            assert client.ui("window.size") == {"width": 1200, "height": 700}
+            client.ui("window.dock", visible=False)
+            client.ui("window.dock", visible=True, height=260)
 
             client.ui("project.save")
             assert project.is_file()
