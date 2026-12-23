@@ -23,7 +23,10 @@ saves. `project-info` can omit the path: OpenVLSI uses `OPENVLSI_PROJECT` or sea
 the current directory and its parents for a single `project.ovpro`.
 
 `openvlsi-cli --version` prints the build fingerprint as JSON, including the git
-commit, build time, executable path, and feature flags.
+commit, build time, executable path, `build_targets` (`gui`, `python`,
+`openroad` booleans for the optional targets configured into this build), and
+feature flags. `openvlsi-cli doctor` includes the same `build_targets` object
+under `build` and prints a `Build targets:` line with `--text`.
 
 `project-trust` stores the package name in `project.ovpro` so procedural
 layouts in that project may execute the package's device generators without

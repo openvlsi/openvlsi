@@ -2682,6 +2682,15 @@ BuildInfo buildInfo() {
 #else
     info.buildType = "unknown";
 #endif
+#if defined(OPENVLSI_BUILD_HAS_GUI) && OPENVLSI_BUILD_HAS_GUI
+    info.hasGui = true;
+#endif
+#if defined(OPENVLSI_BUILD_HAS_PYTHON) && OPENVLSI_BUILD_HAS_PYTHON
+    info.hasPython = true;
+#endif
+#if defined(OPENVLSI_BUILD_HAS_OPENROAD) && OPENVLSI_BUILD_HAS_OPENROAD
+    info.hasOpenroad = true;
+#endif
     info.features = {"project_repair",
                      "project_recovery",
                      "schematic_add_pin",

@@ -127,7 +127,10 @@ xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
 Enable optional components with their environment toggles (the toggles are
-read by `xmake.lua` on every invocation, so set them on the build command too):
+read by `xmake.lua` on every invocation, so set them on the build command too).
+After configuring, `openvlsi-cli --version`, `openvlsi-mcp --version`, and
+`openvlsi-cli doctor` report `build_targets` (`gui`, `python`, `openroad`) for
+the optional targets this build has:
 
 - **Qt desktop app** (requires Qt 6):
 
@@ -137,12 +140,19 @@ read by `xmake.lua` on every invocation, so set them on the build command too):
   ```
 
 - **Python bindings** (requires Python headers and `nanobind`; see
-  [`docs/developer/building.md`](docs/developer/building.md)):
+  [`docs/developer/building.md`](docs/developer/building.md) and the
+  release/debug and uv-Python recipes in
+  [`docs/user/openvlsipy.md`](docs/user/openvlsipy.md)):
 
   ```sh
   OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
   OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
   ```
+
+  Pass `OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`,
+  `OPENVLSI_PYTHON_LIBDIR`, `OPENVLSI_PYTHON_LIB`, and `NANOBIND_ROOT` to
+  `xmake f` and `xmake build` for a non-system Python; `PYTHONPATH` then points
+  at `build/<host>/<arch>/debug` (or `release`) plus `python/`.
 
 - **OpenROAD helper** (requires `bazelisk` or `bazel`; enabled by default on
   Linux):

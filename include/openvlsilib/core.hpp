@@ -785,6 +785,10 @@ struct BuildInfo {
     std::string commit;
     std::string buildTime;
     std::string buildType;
+    // Optional targets that were enabled when the build was configured.
+    bool hasGui = false;
+    bool hasPython = false;
+    bool hasOpenroad = false;
     // Stable feature names that agents can probe before relying on a workflow.
     std::vector<std::string> features;
 };

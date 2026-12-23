@@ -338,10 +338,39 @@ elseif build_gui then
     end
 end
 if build_gui and not has_qt then
-    print("warning: Qt 6 (Widgets, Svg, SvgWidgets) was not found; skipping the openvlsi GUI target")
+    print("warning: Qt 6 (Widgets, Svg, SvgWidgets) was not found; skipping the openvlsi GUI target " ..
+              "(install Qt 6 or set OPENVLSI_QT_PREFIX to a Qt SDK; set OPENVLSI_BUILD_GUI=0 to silence)")
     build_gui = false
 end
 
+-- Optional Python bindings. Set OPENVLSI_PYTHON_VERSION, OPENVLSI_PYTHON_INCLUDE,
+-- OPENVLSI_PYTHON_LIBDIR, OPENVLSI_PYTHON_LIB, and NANOBIND_ROOT (or install
+-- nanobind into the selected Python) to enable this target on macOS/Windows as well.
+local python_version = os.getenv("OPENVLSI_PYTHON_VERSION") or "3.14"
+local python_include = os.getenv("OPENVLSI_PYTHON_INCLUDE") or ("/usr/include/python" .. python_version)
+local python_libdir = os.getenv("OPENVLSI_PYTHON_LIBDIR")
+local python_lib = os.getenv("OPENVLSI_PYTHON_LIB") or
+                       (is_windows and ("python" .. python_version:gsub("%.", "")) or ("python" .. python_version))
+local nanobind_root = os.getenv("NANOBIND_ROOT") or
+                          ("/usr/lib/python" .. python_version .. "/site-packages/nanobind")
+local has_python = os.isdir(python_include) and os.isdir(path.join(nanobind_root, "include")) and
+                       os.isdir(path.join(nanobind_root, "src"))
+local python_toggle = os.getenv("OPENVLSI_BUILD_PYTHON")
+local build_python = env_bool("OPENVLSI_BUILD_PYTHON", has_python)
+if not has_python and (build_python or python_toggle == nil or python_toggle == "") then
+    print("warning: Python " .. python_version .. " headers or nanobind sources were not found at '" ..
+              python_include .. "' / '" .. nanobind_root ..
+              "'; skipping the openvlsipy target (set OPENVLSI_PYTHON_VERSION, OPENVLSI_PYTHON_INCLUDE, " ..
+              "OPENVLSI_PYTHON_LIBDIR, OPENVLSI_PYTHON_LIB, or NANOBIND_ROOT; set OPENVLSI_BUILD_PYTHON=0 to silence)")
+    build_python = false
+end
+
+-- Bake the optional-target decision into the build fingerprint consumers so a
+-- skipped GUI/Python/OpenROAD target is visible at runtime, not only in the
+-- configure log.
+table.insert(build_defines, "OPENVLSI_BUILD_HAS_GUI=" .. (build_gui and "1" or "0"))
+table.insert(build_defines, "OPENVLSI_BUILD_HAS_PYTHON=" .. (build_python and "1" or "0"))
+table.insert(build_defines, "OPENVLSI_BUILD_HAS_OPENROAD=" .. (enable_openroad and "1" or "0"))
 for _, package in ipairs(core_packages) do
     add_requires(package)
 end
@@ -578,24 +607,6 @@ if not is_windows then
         end
 end
 
--- Optional Python bindings. Set OPENVLSI_PYTHON_INCLUDE, OPENVLSI_PYTHON_LIBDIR,
--- OPENVLSI_PYTHON_LIB, and NANOBIND_ROOT (or install nanobind into the selected
--- Python) to enable this target on macOS/Windows as well.
-local python_version = os.getenv("OPENVLSI_PYTHON_VERSION") or "3.14"
-local python_include = os.getenv("OPENVLSI_PYTHON_INCLUDE") or ("/usr/include/python" .. python_version)
-local python_libdir = os.getenv("OPENVLSI_PYTHON_LIBDIR")
-local python_lib = os.getenv("OPENVLSI_PYTHON_LIB") or
-                       (is_windows and ("python" .. python_version:gsub("%.", "")) or ("python" .. python_version))
-local nanobind_root = os.getenv("NANOBIND_ROOT") or
-                          ("/usr/lib/python" .. python_version .. "/site-packages/nanobind")
-local has_python = os.isdir(python_include) and os.isdir(path.join(nanobind_root, "include")) and
-                       os.isdir(path.join(nanobind_root, "src"))
-local build_python = env_bool("OPENVLSI_BUILD_PYTHON", has_python)
-if build_python and not has_python then
-    print("warning: Python/nanobind headers were not found; skipping the openvlsipy target")
-    build_python = false
-end
-
 if build_python then
     target("openvlsipy")
         set_kind("shared")
@@ -603,7 +614,8 @@ if build_python then
         add_files("src/openvlsipy/module.cpp", path.join(nanobind_root, "src", "nb_combined.cpp"))
         add_deps("openvlsilib")
         add_defines(source_define)
-        add_includedirs("include", python_include, path.join(nanobind_root, "include"), path.join(nanobind_root, "src"))
+        add_includedirs("include", python_include, path.join(nanobind_root, "include"), path.join(nanobind_root, "src"),
+                        path.join(nanobind_root, "ext", "robin_map", "include"))
         apply_toolchain_flags()
         apply_fallbacks()
         for _, package in ipairs(core_packages) do
@@ -615,6 +627,35 @@ if build_python then
         add_links(python_lib)
         if is_linux then
             add_links("dl")
+        end
+        if not is_windows then
+            -- Embed the same link directories the target uses so the extension
+            -- imports without LD_LIBRARY_PATH for xmake package libs and a
+            -- non-system Python shared library. "@loader_path"/$ORIGIN covers
+            -- sibling libraries next to the extension.
+            local loader_rpath = is_macos and "@loader_path" or "$ORIGIN"
+            before_link(function (target)
+                local seen = {}
+                local function add_rpath(dir)
+                    if dir and dir ~= "" and not seen[dir] then
+                        seen[dir] = true
+                        target:add("rpathdirs", dir)
+                    end
+                end
+                local pkgs = target:pkgs()
+                local names = {}
+                for name in pairs(pkgs) do
+                    table.insert(names, name)
+                end
+                table.sort(names)
+                for _, name in ipairs(names) do
+                    for _, dir in ipairs(table.wrap(pkgs[name]:get("linkdirs") or {})) do
+                        add_rpath(dir)
+                    end
+                end
+                add_rpath(python_libdir)
+                add_rpath(loader_rpath)
+            end)
         end
         add_installfiles("python/openvlsipy_pcells.py", {prefixdir = "share/openvlsi/python"})
         add_installfiles("python/openvlsipy_sim.py", {prefixdir = "share/openvlsi/python"})

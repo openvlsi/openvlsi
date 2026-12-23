@@ -506,6 +506,8 @@ DoctorReport doctorReport(const std::filesystem::path &executablePath) {
                             {"build_time", info.buildTime},
                             {"build_type", info.buildType},
                             {"executable", executablePath.string()},
+                            {"build_targets",
+                             {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
                             {"features", info.features}};
 
     nlohmann::json reportRunner =

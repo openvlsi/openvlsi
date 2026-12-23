@@ -1206,6 +1206,8 @@ json buildJson(const std::filesystem::path &executablePath) {
             {"build_time", info.buildTime},
             {"build_type", info.buildType},
             {"executable", executablePath.string()},
+            {"build_targets",
+             {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
             {"features", info.features}};
 }
 
@@ -1255,6 +1257,12 @@ void printDoctorText(const json &report) {
     std::cout << "OpenVLSI doctor\n";
     std::cout << "Summary: " << report.value("summary", "") << "\n";
     std::cout << "OK: " << (report.value("ok", false) ? "yes" : "no") << "\n";
+    if (report.contains("build") && report["build"].contains("build_targets")) {
+        const auto &targets = report["build"]["build_targets"];
+        std::cout << "Build targets: gui=" << (targets.value("gui", false) ? "yes" : "no")
+                  << ", python=" << (targets.value("python", false) ? "yes" : "no")
+                  << ", openroad=" << (targets.value("openroad", false) ? "yes" : "no") << "\n";
+    }
     std::cout << "Tools:\n";
     for (const auto &tool : report.at("tools")) {
         const bool found = tool.value("found", false);

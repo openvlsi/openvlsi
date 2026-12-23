@@ -592,6 +592,10 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     assert "pdk_build" in version.get("features", []), version
     assert "layout_pex" in version.get("features", []), version
     assert "pex_device_extraction" in version.get("features", []), version
+    build_targets = version.get("build_targets")
+    assert isinstance(build_targets, dict), version
+    for target_name in ("gui", "python", "openroad"):
+        assert isinstance(build_targets.get(target_name), bool), (target_name, build_targets)
 
     pdks = mcp.tool("pdk_info").get("pdks", [])
     if pdks:
@@ -1470,6 +1474,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     assert "ngspice_executable_available" in doctor
     assert "report_runner_available" in doctor
     assert "build" in doctor and doctor["build"].get("commit"), doctor
+    assert doctor["build"].get("build_targets") == build_targets, doctor["build"]
     expected_tools = {
         "ngspice",
         "ngspice-library",
@@ -1522,6 +1527,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     cli_doctor_json = json.loads(cli_doctor.stdout)
     assert {entry["name"] for entry in cli_doctor_json["tools"]} == tool_names
     assert set(cli_doctor_json["capabilities"]) == set(capabilities)
+    assert cli_doctor_json["build"].get("build_targets") == doctor["build"]["build_targets"]
     cli_doctor_text = subprocess.run(
         [str(OPENVLSI_CLI), "doctor", "--text"], capture_output=True, text=True
     )
@@ -1828,6 +1834,10 @@ def main(argv: list[str] | None = None) -> int:
     assert cli_version.get("commit"), cli_version
     assert cli_version.get("build_time"), cli_version
     assert "project_repair" in cli_version.get("features", []), cli_version
+    cli_targets = cli_version.get("build_targets")
+    assert isinstance(cli_targets, dict), cli_version
+    for target_name in ("gui", "python", "openroad"):
+        assert isinstance(cli_targets.get(target_name), bool), (target_name, cli_targets)
 
     with tempfile.TemporaryDirectory(prefix="openvlsi-mcp-smoke-") as temporary:
         project = Path(temporary) / "project"

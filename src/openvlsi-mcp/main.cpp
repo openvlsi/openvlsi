@@ -1048,6 +1048,8 @@ json buildJson(const std::filesystem::path &executablePath) {
             {"build_time", info.buildTime},
             {"build_type", info.buildType},
             {"executable", executablePath.string()},
+            {"build_targets",
+             {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
             {"features", info.features}};
 }
 
@@ -5322,7 +5324,8 @@ class OpenVLSIMcpServer {
             return result;
         };
         tools.push_back(tool_builder("openvlsi_version")
-                            .with_description("Return the OpenVLSI build fingerprint and feature flags.")
+                            .with_description("Return the OpenVLSI build fingerprint, enabled optional targets "
+                                              "(gui/python/openroad), and feature flags.")
                             .build());
         tools.push_back(tool_builder("pdk_info")
                             .with_description("Inspect OpenVLSI PDK packages, ngspice models, OSDI setup, and sections.")

@@ -116,7 +116,11 @@ have provided a compatible `openvlsi-openroad` helper yourself.
 Optional targets can be disabled with `OPENVLSI_BUILD_GUI=0` and
 `OPENVLSI_BUILD_PYTHON=0`. Python bindings additionally accept
 `OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`, `OPENVLSI_PYTHON_LIBDIR`,
-`OPENVLSI_PYTHON_LIB`, and `NANOBIND_ROOT`.
+`OPENVLSI_PYTHON_LIB`, and `NANOBIND_ROOT`. Configure warnings name those
+variables when a target is skipped; after configuration, the same decision is
+visible at runtime in `openvlsi-cli --version`, the MCP `openvlsi_version` tool,
+and the doctor `build.build_targets` object as
+`{"gui": bool, "python": bool, "openroad": bool}`.
 
 ## Build
 
@@ -189,8 +193,8 @@ xmake f -m release -y
 
 After installing a new build, restart any long-lived `openvlsi-mcp` process. The
 server keeps the code it loaded at process start. `openvlsi-cli --version` and the
-MCP `openvlsi_version` tool print the commit, build time, executable path, and
-feature flags.
+MCP `openvlsi_version` tool print the commit, build time, executable path,
+`build_targets`, and feature flags.
 
 On Linux, building `openvlsi`, `openvlsi-cli`, or `openvlsi-mcp` also builds the required
 `openvlsi-openroad` helper when it is missing. To build it on its own:
@@ -233,16 +237,22 @@ Build the desktop app (requires Qt 6; see the Qt GUI commands above):
 OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi
 ```
 
-Build the optional Python bindings:
+Build the optional Python bindings (pass the Python/nanobind variables to
+both `xmake f` and `xmake build`; use the `debug` output directory for a debug
+build):
 
 ```sh
+OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
 OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
-export OPENVLSI_BUILD_DIR="$(dirname "$(find build -name 'openvlsipy*.so' -print -quit)")"
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"   # or .../release
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ```
 
-See {doc}`/user/openvlsipy` for the layout builder and PDK PCell runtime.
+See {doc}`/user/openvlsipy` for the release/debug recipes, the uv/venv Python
+environment variables (`OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`,
+`OPENVLSI_PYTHON_LIBDIR`, `OPENVLSI_PYTHON_LIB`, `NANOBIND_ROOT`), the embedded
+RPATH, and the layout builder and PDK PCell runtime.
 
 Simulation PDKs are provided by OpenVLSI packages under `~/.openvlsi/packages` (or
 `OPENVLSI_PACKAGE_ROOT`); Volare, CIEL, `PDK_ROOT`, and `PDK` are not used.

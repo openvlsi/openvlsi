@@ -4068,6 +4068,21 @@ TEST_CASE("build info exposes a feature fingerprint") {
     CHECK(std::find(info.features.begin(), info.features.end(), "implementation_runs") != info.features.end());
     CHECK(std::find(info.features.begin(), info.features.end(), "implementation_openroad_plan") != info.features.end());
     CHECK(std::find(info.features.begin(), info.features.end(), "project_migrate") == info.features.end());
+#if defined(OPENVLSI_BUILD_HAS_GUI) && OPENVLSI_BUILD_HAS_GUI
+    CHECK(info.hasGui);
+#else
+    CHECK(!info.hasGui);
+#endif
+#if defined(OPENVLSI_BUILD_HAS_PYTHON) && OPENVLSI_BUILD_HAS_PYTHON
+    CHECK(info.hasPython);
+#else
+    CHECK(!info.hasPython);
+#endif
+#if defined(OPENVLSI_BUILD_HAS_OPENROAD) && OPENVLSI_BUILD_HAS_OPENROAD
+    CHECK(info.hasOpenroad);
+#else
+    CHECK(!info.hasOpenroad);
+#endif
 }
 
 TEST_CASE("generated AGENTS guidance is created once and preserved") {

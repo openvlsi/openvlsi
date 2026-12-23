@@ -7,14 +7,35 @@ the same `openvlsilib` operations as the GUI and CLI.
 ## Build and run
 
 ```sh
-xmake build openvlsi-mcp
+xmake f -m debug -y
+xmake build -y openvlsi-mcp
 ```
 
-Run without a project and open/create one through tools:
+The MCP server is always built (it is not an optional target). Both build
+modes work; run the binary from the matching output directory or from your
+install path:
+
+```sh
+build/linux/x86_64/debug/openvlsi-mcp --project design/project.ovpro
+build/linux/x86_64/release/openvlsi-mcp --project design/project.ovpro
+```
+
+Run without a project and open/create one through tools (the server also reads
+`OPENVLSI_PROJECT` when `--project` is omitted):
 
 ```sh
 openvlsi-mcp
 ```
+
+Check what the configured build contains before launching a client:
+`openvlsi-mcp --version`, `openvlsi-cli --version`, and `openvlsi-cli doctor`
+report `build_targets` (`gui`, `python`, `openroad`), and the MCP
+`openvlsi_version` tool returns the same object. External-tool overrides
+(`OPENVLSI_IVERILOG`, `OPENVLSI_VVP`, `OPENVLSI_NGSPICE`, `OPENVLSI_YOSYS`,
+`OPENVLSI_KLAYOUT`, `OPENVLSI_OPENROAD`, `OPENVLSI_OPENROAD_HELPER`,
+`OPENVLSI_PYTHON`, `OPENVLSI_REPORT_RUNNER`) are read by the server's doctor
+and tool probes when a tool is not on `PATH`; set them in the environment that
+launches `openvlsi-mcp`.
 
 After building, run the MCP tool smoke test. It discovers the build directory
 from `OPENVLSI_BUILD_DIR` or `build/<host>/<arch>/{release,debug}`:
@@ -60,8 +81,9 @@ go to stderr.
 ## Build fingerprint and restarting
 
 `openvlsi_version` returns the version, git commit, build time, build type,
-executable path, and feature flags. The same fingerprint is included in the MCP
-instructions. Restart the MCP client after installing or rebuilding OpenVLSI:
+executable path, `build_targets` (`gui`, `python`, `openroad` booleans for the
+optional targets enabled at configure time), and feature flags. The same
+fingerprint is included in the MCP instructions. Restart the MCP client after installing or rebuilding OpenVLSI:
 a long-lived server keeps the binary code it loaded at process start, even when
 `~/.local/bin/openvlsi-mcp` has been replaced.
 

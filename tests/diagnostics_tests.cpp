@@ -252,6 +252,14 @@ TEST_CASE("external tool probe reports missing tools and blocked capabilities") 
                               "ok"})
         CHECK(json.contains(field));
     CHECK(json.at("tools").is_array());
+    const auto &buildTargets = json.at("build").at("build_targets");
+    const auto buildInfo = openvlsi::buildInfo();
+    CHECK(buildTargets.at("gui").is_boolean());
+    CHECK(buildTargets.at("python").is_boolean());
+    CHECK(buildTargets.at("openroad").is_boolean());
+    CHECK(buildTargets.at("gui").get<bool>() == buildInfo.hasGui);
+    CHECK(buildTargets.at("python").get<bool>() == buildInfo.hasPython);
+    CHECK(buildTargets.at("openroad").get<bool>() == buildInfo.hasOpenroad);
     CHECK(json.at("capabilities").is_object());
     CHECK(json.at("capabilities").at("simulation_digital").at("ready").get<bool>() == false);
     const auto &missing = json.at("capabilities").at("simulation_digital").at("missing");

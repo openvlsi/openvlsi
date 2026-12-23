@@ -6,14 +6,103 @@ notebooks, package implementations, and reproducible device generators.
 
 ## Build and import
 
+`openvlsipy` is optional. `xmake` builds it when Python headers and `nanobind`
+sources are found, and otherwise prints a warning naming the environment
+variables below and skips the target. Pass these variables to both `xmake f`
+and `xmake build` (or export them for the shell), because `xmake.lua` re-reads
+them on every invocation:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `OPENVLSI_BUILD_PYTHON` | `0` skips the target even when headers exist; `1` requires it | on when headers and nanobind are found |
+| `OPENVLSI_PYTHON_VERSION` | Python version suffix | `3.14` |
+| `OPENVLSI_PYTHON_INCLUDE` | Directory containing `Python.h` | `/usr/include/python<version>` |
+| `OPENVLSI_PYTHON_LIBDIR` | Directory containing the Python shared library; also added to the extension RPATH | none |
+| `OPENVLSI_PYTHON_LIB` | Link name of the Python library | `python<version>` (`python<ver>` without dots on Windows) |
+| `NANOBIND_ROOT` | Directory of the `nanobind` package; must contain `include/` and `src/` | `/usr/lib/python<version>/site-packages/nanobind` |
+
+Check whether a configured build includes the bindings with
+`openvlsi-cli --version` (`build_targets.python`), the MCP `openvlsi_version`
+tool, or `openvlsi-cli doctor` (`build.build_targets`). The same object reports
+the `gui` and `openroad` optional targets.
+
+### Release build (system Python)
+
 ```sh
-xmake build openvlsipy
+xmake f -m release -y
+xmake build -y openvlsipy
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/release"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
+```
+
+### Debug build
+
+```sh
+xmake f -m debug -y
+xmake build -y openvlsipy
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
+```
+
+Use the matching host/architecture directory (`build/<host>/<arch>/{release,debug}`)
+on other platforms, or discover it from the built module:
+
+```sh
 export OPENVLSI_BUILD_DIR="$(dirname "$(find build -name 'openvlsipy*.so' -print -quit)")"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 ```
 
-`build/<host>/<arch>/{release,debug}` is selected automatically from the
-file produced by `xmake`; setting `OPENVLSI_BUILD_DIR` explicitly also works.
+Setting `OPENVLSI_BUILD_DIR` explicitly also works for the test scripts.
+
+### uv or venv Python with nanobind
+
+A self-contained Python installation works when you point xmake at its headers,
+shared library directory, and `nanobind` package:
+
+```sh
+uv python install 3.13
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python nanobind
+PY="$PWD/.venv/bin/python"
+export OPENVLSI_BUILD_PYTHON=1
+export OPENVLSI_PYTHON_VERSION=3.13
+export OPENVLSI_PYTHON_INCLUDE="$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["include"])')"
+export OPENVLSI_PYTHON_LIBDIR="$("$PY" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+export NANOBIND_ROOT="$("$PY" -c 'import nanobind, pathlib; print(pathlib.Path(nanobind.__file__).parent)')"
+xmake f -m debug -y
+xmake build -y openvlsipy
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+"$PY" -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
+```
+
+If you install `nanobind` with `pip`/`uv pip` into the selected Python,
+`NANOBIND_ROOT` is the `nanobind` package directory shown above. Source
+checkouts can also point `NANOBIND_ROOT` at a directory that has `include/` and
+`src/` from nanobind.
+
+### Shared-library search path and RPATH
+
+On Linux and macOS the `openvlsipy` extension embeds an RPATH containing its
+actual link directories: the xmake package library directories (spdlog,
+OpenSSL, ngspice, ...), `OPENVLSI_PYTHON_LIBDIR` when set, and the loader origin
+(`$ORIGIN` on Linux, `@loader_path` on macOS) for sibling libraries. Verify it
+with:
+
+```sh
+readelf -d build/linux/x86_64/debug/openvlsipy*.so | grep -E 'RPATH|RUNPATH'
+```
+
+Set `LD_LIBRARY_PATH` (or `DYLD_LIBRARY_PATH` on macOS) when a dependency is not
+covered by that list, for example libraries loaded indirectly from a
+conda/venv prefix or toolchains that ignore RPATH. Windows has no RPATH; add
+the prefix's `bin` directory to `PATH` there instead.
+
+```sh
+export LD_LIBRARY_PATH="/path/to/env/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
 
 ```python
 import openvlsipy
