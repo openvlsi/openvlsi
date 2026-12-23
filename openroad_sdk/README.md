@@ -13,8 +13,16 @@ This directory contains the C++ OpenROAD backend introduced by
   and native heat-map export.
 - `src/odb_reader.cpp` — OpenDB-only summary, preview, and embedded density
   maps. It does not initialize OpenROAD or OpenSTA.
+- `include/openvlsi_openroad/worker_args.hpp` and `src/worker_args.cpp` — pure
+  stage argument parser shared by the harness and the fast contract tests
+  (`tests/worker_args_tests.cpp`, `openroad_sdk/tests/worker_args_test.cpp`).
+  It depends only on `types.hpp` and parses no Tcl/OpenROAD headers.
 - `src/worker_main.cpp` — process-isolated `openvlsi-openroad` harness.
-- `BUILD.bazel` — static library, shared library, and harness targets.
+- `BUILD.bazel` — static library, shared library, harness, and `worker_args`
+  test targets.
+
+The opt-in real-engine smoke test is `tests/openroad_sdk_smoke.py` (see
+`docs/developer/building.md`); it is not part of the default test suite.
 
 The library owns OpenROAD initialization. The harness links the library and
 provides hard cancellation and process isolation for stage execution.

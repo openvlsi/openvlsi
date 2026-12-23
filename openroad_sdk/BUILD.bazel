@@ -1,6 +1,7 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 cc_library(
     name = "openvlsi_openroad_odb",
@@ -43,6 +44,25 @@ cc_library(
     ],
 )
 
+# Stage argument parsing is pure std C++ (types.hpp only), so both the helper
+# binary and the opt-in Bazel test can link it without OpenROAD/Tcl.
+cc_library(
+    name = "worker_args",
+    srcs = ["src/worker_args.cpp"],
+    hdrs = [
+        "include/openvlsi_openroad/types.hpp",
+        "include/openvlsi_openroad/worker_args.hpp",
+    ],
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "worker_args_test",
+    srcs = ["tests/worker_args_test.cpp"],
+    deps = [":worker_args"],
+)
+
 cc_binary(
     name = "openvlsi-openroad",
     srcs = ["src/worker_main.cpp"],
@@ -55,6 +75,7 @@ cc_binary(
     deps = [
         ":openvlsi_openroad",
         ":openvlsi_openroad_odb",
+        ":worker_args",
         "//bazel:tcl_library_init",
         "@tcl_lang//:tcl",
     ],

@@ -1,13 +1,12 @@
 #include "openvlsi_openroad/engine.hpp"
 #include "openvlsi_openroad/odb_reader.hpp"
+#include "openvlsi_openroad/worker_args.hpp"
 
 #include <array>
 #include <clocale>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
-#include <optional>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -41,19 +40,6 @@ std::string jsonEscape(const std::string &text) {
         }
     }
     return result;
-}
-
-bool validPinSide(const std::string &side) {
-    return side == "left" || side == "right" || side == "top" || side == "bottom";
-}
-
-std::filesystem::path resolve(const std::filesystem::path &run_dir, const std::string &value) {
-    if (value.empty())
-        return {};
-    std::filesystem::path path(value);
-    if (path.is_relative())
-        path = run_dir / path;
-    return path.lexically_normal();
 }
 
 void printRect(std::ostream &output, const openvlsi::openroad::Rect &rect) {
@@ -240,20 +226,6 @@ bool parseHeatMapKind(const std::string &value, openvlsi::openroad::HeatMapKind 
     return true;
 }
 
-std::vector<std::string> splitLayers(const std::string &value) {
-    std::vector<std::string> result;
-    std::stringstream stream(value);
-    std::string item;
-    while (std::getline(stream, item, ',')) {
-        const auto first = item.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos)
-            continue;
-        const auto last = item.find_last_not_of(" \t\r\n");
-        result.push_back(item.substr(first, last - first + 1));
-    }
-    return result;
-}
-
 void printJson(const openvlsi::openroad::StageResult &result) {
     std::cout << "{";
     std::cout << "\"success\":" << (result.success ? "true" : "false");
@@ -282,22 +254,6 @@ void printJson(const openvlsi::openroad::StageResult &result) {
         std::cout << "\"" << jsonEscape(name) << "\":\"" << jsonEscape(value) << "\"";
     }
     std::cout << "}}\n";
-}
-
-bool parseStage(const std::string &value, openvlsi::openroad::Stage &stage) {
-    if (value == "floorplan")
-        stage = openvlsi::openroad::Stage::floorplan;
-    else if (value == "placement")
-        stage = openvlsi::openroad::Stage::placement;
-    else if (value == "cts")
-        stage = openvlsi::openroad::Stage::cts;
-    else if (value == "routing")
-        stage = openvlsi::openroad::Stage::routing;
-    else if (value == "final")
-        stage = openvlsi::openroad::Stage::final;
-    else
-        return false;
-    return true;
 }
 
 } // namespace
@@ -410,147 +366,13 @@ int main(int argc, char **argv) {
         return result.success ? 0 : 1;
     }
 
-    openvlsi::openroad::StageJob job;
-    if (!parseStage(argv[1], job.stage)) {
-        std::cerr << "Unknown stage: " << argv[1] << "\n";
-        return 2;
+    const std::vector<std::string> stageArgs(argv + 1, argv + argc);
+    const auto parsedArgs = openvlsi::openroad::parseStageArgs(stageArgs);
+    if (!parsedArgs.ok) {
+        std::cerr << parsedArgs.error << "\n";
+        return parsedArgs.exitCode;
     }
-
-    for (int index = 2; index < argc; ++index) {
-        const std::string option = argv[index];
-        const auto value = [&]() -> std::string {
-            if (++index >= argc) {
-                std::cerr << "Missing value for " << option << "\n";
-                std::exit(2);
-            }
-            return argv[index];
-        };
-        if (option == "--run-dir")
-            job.run_dir = value();
-        else if (option == "--top")
-            job.top = value();
-        else if (option == "--pdk")
-            job.pdk = value();
-        else if (option == "--stack")
-            job.stack = value();
-        else if (option == "--corner")
-            job.corner = value();
-        else if (option == "--tech-lef")
-            job.tech_lef.push_back(value());
-        else if (option == "--cell-lef")
-            job.cell_lef.push_back(value());
-        else if (option == "--liberty")
-            job.liberty.push_back(value());
-        else if (option == "--verilog")
-            job.verilog = value();
-        else if (option == "--sdc")
-            job.sdc = value();
-        else if (option == "--input-db")
-            job.input_db = value();
-        else if (option == "--output-db")
-            job.output_db = value();
-        else if (option == "--output-def")
-            job.output_def = value();
-        else if (option == "--output-verilog")
-            job.output_verilog = value();
-        else if (option == "--output-sdc")
-            job.output_sdc = value();
-        else if (option == "--output-spef")
-            job.output_spef = value();
-        else if (option == "--output-drc")
-            job.output_drc = value();
-        else if (option == "--metrics")
-            job.metrics_file = value();
-        else if (option == "--log")
-            job.log_file = value();
-        else if (option == "--tapcell-script")
-            job.tapcell_script = value();
-        else if (option == "--pdn-script")
-            job.pdn_script = value();
-        else if (option == "--utilization")
-            job.options.utilization = std::stod(value());
-        else if (option == "--aspect-ratio")
-            job.options.aspect_ratio = std::stod(value());
-        else if (option == "--core-space")
-            job.options.core_space = std::stod(value());
-        else if (option == "--die-area") {
-            const double x1 = std::stod(value());
-            const double y1 = std::stod(value());
-            const double x2 = std::stod(value());
-            const double y2 = std::stod(value());
-            job.options.die_area = openvlsi::openroad::Rect{x1, y1, x2 - x1, y2 - y1};
-        } else if (option == "--core-area") {
-            const double x1 = std::stod(value());
-            const double y1 = std::stod(value());
-            const double x2 = std::stod(value());
-            const double y2 = std::stod(value());
-            job.options.core_area = openvlsi::openroad::Rect{x1, y1, x2 - x1, y2 - y1};
-        } else if (option == "--site")
-            job.options.site = value();
-        else if (option == "--io-horizontal")
-            job.options.io_horizontal_layers = splitLayers(value());
-        else if (option == "--io-vertical")
-            job.options.io_vertical_layers = splitLayers(value());
-        else if (option == "--pin-placement") {
-            const auto side = value();
-            const auto pin = value();
-            if (!validPinSide(side)) {
-                std::cerr << "Invalid pin side: " << side << "\n";
-                return 2;
-            }
-            job.options.pins.push_back({pin, side});
-        } else if (option == "--placement-density")
-            job.options.placement_density = std::stod(value());
-        else if (option == "--timing-driven")
-            job.options.timing_driven = true;
-        else if (option == "--routability-driven")
-            job.options.routability_driven = true;
-        else if (option == "--cts-root-buffer")
-            job.options.cts_root_buffer = value();
-        else if (option == "--cts-buffers")
-            job.options.cts_buffers = splitLayers(value());
-        else if (option == "--routing-min-layer")
-            job.options.routing_min_layer = value();
-        else if (option == "--routing-max-layer")
-            job.options.routing_max_layer = value();
-        else if (option == "--no-antenna-repair")
-            job.options.antenna_repair = false;
-        else if (option == "--fill-cell")
-            job.options.fill_cells.push_back(value());
-        else if (option == "--extraction-model")
-            job.options.extraction_model = value();
-        else if (option == "--threads")
-            job.threads = std::stoi(value());
-        else {
-            std::cerr << "Unknown option: " << option << "\n";
-            return 2;
-        }
-    }
-
-    if (job.run_dir.empty()) {
-        std::cerr << "--run-dir is required\n";
-        return 2;
-    }
-    job.run_dir = std::filesystem::absolute(job.run_dir).lexically_normal();
-    job.verilog = resolve(job.run_dir, job.verilog.string());
-    job.sdc = resolve(job.run_dir, job.sdc.string());
-    job.input_db = resolve(job.run_dir, job.input_db.string());
-    job.output_db = resolve(job.run_dir, job.output_db.string());
-    job.output_def = resolve(job.run_dir, job.output_def.string());
-    job.output_verilog = resolve(job.run_dir, job.output_verilog.string());
-    job.output_sdc = resolve(job.run_dir, job.output_sdc.string());
-    job.output_spef = resolve(job.run_dir, job.output_spef.string());
-    job.output_drc = resolve(job.run_dir, job.output_drc.string());
-    job.metrics_file = resolve(job.run_dir, job.metrics_file.string());
-    job.log_file = resolve(job.run_dir, job.log_file.string());
-    job.tapcell_script = resolve(job.run_dir, job.tapcell_script.string());
-    job.pdn_script = resolve(job.run_dir, job.pdn_script.string());
-    for (auto &lef : job.tech_lef)
-        lef = resolve(job.run_dir, lef.string());
-    for (auto &lef : job.cell_lef)
-        lef = resolve(job.run_dir, lef.string());
-    for (auto &liberty : job.liberty)
-        liberty = resolve(job.run_dir, liberty.string());
+    const auto &job = parsedArgs.job;
 
     openvlsi::openroad::Engine engine;
     std::string error;

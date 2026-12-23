@@ -306,6 +306,43 @@ Format first-party C++ sources:
 xmake format
 ```
 
+### OpenROAD helper argument contract and opt-in smoke
+
+The doctest suite compiles `openroad_sdk/src/worker_args.cpp` and verifies the
+`openvlsi-openroad` stage argument parser together with a core-to-worker round
+trip of the arguments built by `implementationOpenRoadStageArguments` for every
+stage (pins, macros, die/core areas, layer policy, CTS, routing, and final
+outputs). This stays in the default fast suite and does not need the OpenROAD
+SDK or Bazel. Relative helper options resolve against `--run-dir`; unknown
+stages or options, missing values, malformed numbers, invalid pin sides, and
+unsupported macro orientations are rejected with exit code 2.
+
+Hosted CI keeps running only the fast suite (`OPENVLSI_ENABLE_OPENROAD=0`). The
+real helper is exercised by an opt-in manual (or nightly) gate:
+
+```sh
+scripts/build-openvlsi-openroad.sh      # or set OPENVLSI_OPENROAD_HELPER
+python3 tests/openroad_sdk_smoke.py
+python3 tests/openroad_sdk_smoke.py --with-macros   # after RAK-19/P1 lands
+```
+
+The script writes a small self-contained fixture (tech/cell LEF, Liberty,
+netlist) into a temporary directory, runs the `floorplan` and `placement`
+stages with a nonzero/negative die origin, and checks:
+
+- `def/2_floorplan.def` places configured pins on the requested sides in the
+  configured order (ascending y for left/right, ascending x for top/bottom),
+  and still places unconfigured pins;
+- `def/3_place.def` retains the floorplan pin locations;
+- with `--with-macros`, a configured macro is `FIXED` at the requested
+  location and orientation in both DEFs (requires the RAK-19/P1 engine work);
+- an unknown configured pin (and, with `--with-macros`, an unknown macro) makes
+  `floorplan` exit non-zero and name the offending pin/macro in the error.
+
+The script exits with status 2 and prints build instructions when no helper is
+found. Downloading and building the pinned OpenROAD SDK is intentionally not
+part of the default CI cost; record the result of this gate when running it.
+
 ## Build the documentation
 
 Install the docs dependencies and build the site from the repository root:

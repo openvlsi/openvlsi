@@ -565,9 +565,12 @@ if not is_windows then
     target("doctest")
         set_kind("binary")
         add_files("tests/*.cpp")
+        -- The openvlsi-openroad stage argument parser is pure (types.hpp only),
+        -- so its contract tests run in the fast suite without the OpenROAD SDK.
+        add_files("openroad_sdk/src/worker_args.cpp")
         add_deps("openvlsilib")
         add_cxxflags(first_party_warnings)
-        add_includedirs("include")
+        add_includedirs("include", "openroad_sdk/include")
         add_defines(source_define)
         apply_fallbacks()
         for _, package in ipairs(core_packages) do

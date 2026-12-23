@@ -1,5 +1,6 @@
 #include "openvlsilib/implementation.hpp"
 
+#include "openvlsilib/implementation_openroad_args.hpp"
 #include "openvlsilib/platform.hpp"
 #include "openvlsilib/simulation_report.hpp"
 
@@ -500,6 +501,183 @@ std::string readStageLog(const std::filesystem::path &path, std::size_t maximumB
 
 std::optional<std::filesystem::path> findOpenRoadHelper() { return findOpenVLSIOpenRoadHelper(); }
 
+std::vector<std::string> implementationOpenRoadStageArguments(const ImplementationRun &run,
+                                                              const ImplementationPlatform &platform,
+                                                              const DatabaseUnits &units,
+                                                              const std::filesystem::path &runDirectory,
+                                                              const std::filesystem::path &helperPath,
+                                                              ImplementationStage stage) {
+    const bool ctsEnabled = run.config.ctsEnabled;
+    std::vector<std::string> args = {helperPath.generic_string(),
+                                     implementationStageName(stage),
+                                     "--run-dir",
+                                     runDirectory.generic_string(),
+                                     "--top",
+                                     run.config.top};
+    const auto add = [&](const std::string &name, const std::string &value) {
+        args.push_back(name);
+        args.push_back(value);
+    };
+    if (!run.config.pdk.empty())
+        add("--pdk", run.config.pdk);
+    if (!run.config.stack.empty())
+        add("--stack", run.config.stack);
+    for (const auto &liberty : implementationLiberty(platform, run))
+        add("--liberty", liberty.generic_string());
+    add("--threads", std::to_string(std::max(1, run.config.threads)));
+
+    std::filesystem::path inputDb;
+    std::filesystem::path inputSdc;
+    std::filesystem::path outputDb;
+    std::filesystem::path outputDef;
+    std::filesystem::path outputSdc;
+    std::filesystem::path outputVerilog;
+    std::filesystem::path outputSpef;
+    std::filesystem::path outputDrc;
+    std::string metricsPath;
+    std::string logPath;
+    if (stage == ImplementationStage::floorplan) {
+        inputSdc = runDirectory / "constraints" / "top.sdc";
+        outputDb = runDirectory / "db" / "2_floorplan.odb";
+        outputDef = runDirectory / "def" / "2_floorplan.def";
+        outputSdc = runDirectory / "final" / "2_floorplan.sdc";
+        metricsPath = "logs/01-floorplan.metrics.json";
+        logPath = "logs/01-floorplan.log";
+        add("--tech-lef", platform.techLef.generic_string());
+        add("--cell-lef", platform.cellLef.generic_string());
+        add("--verilog", (runDirectory / implementationMappedNetlistRelativePath()).generic_string());
+        const auto site = run.config.site.empty() ? platform.site : run.config.site;
+        if (!site.empty())
+            add("--site", site);
+        const auto horizontal =
+            run.config.ioHorizontalLayers.empty() ? platform.ioHorizontalLayers : run.config.ioHorizontalLayers;
+        const auto vertical =
+            run.config.ioVerticalLayers.empty() ? platform.ioVerticalLayers : run.config.ioVerticalLayers;
+        if (!horizontal.empty())
+            add("--io-horizontal", joinLayers(horizontal));
+        if (!vertical.empty())
+            add("--io-vertical", joinLayers(vertical));
+        add("--utilization", std::to_string(run.config.utilization));
+        add("--aspect-ratio", std::to_string(run.config.aspectRatio));
+        if (run.config.dieArea) {
+            const auto &die = *run.config.dieArea;
+            args.push_back("--die-area");
+            args.push_back(microns(units, die.x));
+            args.push_back(microns(units, die.y));
+            args.push_back(microns(units, die.x + die.width));
+            args.push_back(microns(units, die.y + die.height));
+        }
+        if (run.config.coreArea) {
+            const auto &core = *run.config.coreArea;
+            args.push_back("--core-area");
+            args.push_back(microns(units, core.x));
+            args.push_back(microns(units, core.y));
+            args.push_back(microns(units, core.x + core.width));
+            args.push_back(microns(units, core.y + core.height));
+        }
+        if (!platform.tapcellScript.empty())
+            add("--tapcell-script", platform.tapcellScript.generic_string());
+        if (!platform.pdnScript.empty())
+            add("--pdn-script", platform.pdnScript.generic_string());
+        for (const auto &pin : run.config.pins) {
+            args.push_back("--pin-placement");
+            args.push_back(pin.side);
+            args.push_back(pin.pin);
+        }
+        // Configured macro placements are forwarded to the floorplan worker in
+        // configuration order. The worker parses them into StageOptions::macros;
+        // engine-side placement (and config validation) tracks RAK-19.
+        for (const auto &macro : run.config.macros) {
+            args.push_back("--macro-placement");
+            args.push_back(macro.cell);
+            args.push_back(microns(units, macro.x));
+            args.push_back(microns(units, macro.y));
+            args.push_back(macro.orientation);
+        }
+    } else if (stage == ImplementationStage::placement) {
+        inputDb = runDirectory / "db" / "2_floorplan.odb";
+        inputSdc = runDirectory / "final" / "2_floorplan.sdc";
+        outputDb = runDirectory / "db" / "3_place.odb";
+        outputDef = runDirectory / "def" / "3_place.def";
+        outputSdc = runDirectory / "final" / "3_place.sdc";
+        metricsPath = "logs/02-placement.metrics.json";
+        logPath = "logs/02-placement.log";
+        add("--placement-density", std::to_string(run.config.placementDensity));
+        if (run.config.timingDriven)
+            args.push_back("--timing-driven");
+        if (run.config.routabilityDriven)
+            args.push_back("--routability-driven");
+    } else if (stage == ImplementationStage::cts) {
+        inputDb = runDirectory / "db" / "3_place.odb";
+        inputSdc = runDirectory / "final" / "3_place.sdc";
+        outputDb = runDirectory / "db" / "4_cts.odb";
+        outputDef = runDirectory / "def" / "4_cts.def";
+        outputSdc = runDirectory / "final" / "4_cts.sdc";
+        metricsPath = "logs/03-cts.metrics.json";
+        logPath = "logs/03-cts.log";
+        if (!run.config.ctsRootBuffer.empty())
+            add("--cts-root-buffer", run.config.ctsRootBuffer);
+        if (!run.config.ctsBuffers.empty())
+            add("--cts-buffers", joinLayers(run.config.ctsBuffers));
+    } else if (stage == ImplementationStage::routing) {
+        inputDb = runDirectory / "db" / (ctsEnabled ? "4_cts.odb" : "3_place.odb");
+        inputSdc = runDirectory / "final" / (ctsEnabled ? "4_cts.sdc" : "3_place.sdc");
+        outputDb = runDirectory / "db" / "5_route.odb";
+        outputDef = runDirectory / "def" / "5_route.def";
+        outputSdc = runDirectory / "final" / "5_route.sdc";
+        outputDrc = runDirectory / "reports" / "route_drc.rpt";
+        metricsPath = "logs/04-route.metrics.json";
+        logPath = "logs/04-route.log";
+        const auto routingMin =
+            run.config.routingMinLayer.empty() ? platform.routingMinLayer : run.config.routingMinLayer;
+        const auto routingMax =
+            run.config.routingMaxLayer.empty() ? platform.routingMaxLayer : run.config.routingMaxLayer;
+        if (!routingMin.empty())
+            add("--routing-min-layer", routingMin);
+        if (!routingMax.empty())
+            add("--routing-max-layer", routingMax);
+        for (const auto &filler : platform.fillCells)
+            add("--fill-cell", filler);
+        if (!run.config.antennaRepair)
+            args.push_back("--no-antenna-repair");
+    } else if (stage == ImplementationStage::final) {
+        inputDb = runDirectory / "db" / "5_route.odb";
+        inputSdc = runDirectory / "final" / "5_route.sdc";
+        outputDb = runDirectory / "db" / "6_final.odb";
+        outputDef = runDirectory / "def" / "6_final.def";
+        outputVerilog = runDirectory / "final" / "6_final.v";
+        outputSdc = runDirectory / "final" / "6_final.sdc";
+        outputSpef = runDirectory / "final" / "6_final.spef";
+        metricsPath = "logs/05-final.metrics.json";
+        logPath = "logs/05-final.log";
+        const auto extractionModel = !platform.rcxRules.empty() ? platform.rcxRules : platform.rcScript;
+        if (!extractionModel.empty())
+            add("--extraction-model", extractionModel.generic_string());
+    }
+    std::error_code status;
+    if (!inputDb.empty())
+        add("--input-db", inputDb.generic_string());
+    if (!inputSdc.empty() && std::filesystem::is_regular_file(inputSdc, status) && !status)
+        add("--sdc", inputSdc.generic_string());
+    if (!outputDb.empty())
+        add("--output-db", outputDb.generic_string());
+    if (!outputDef.empty())
+        add("--output-def", outputDef.generic_string());
+    if (!outputVerilog.empty())
+        add("--output-verilog", outputVerilog.generic_string());
+    if (!outputSdc.empty())
+        add("--output-sdc", outputSdc.generic_string());
+    if (!outputSpef.empty())
+        add("--output-spef", outputSpef.generic_string());
+    if (!outputDrc.empty())
+        add("--output-drc", outputDrc.generic_string());
+    if (!metricsPath.empty())
+        add("--metrics", (runDirectory / metricsPath).generic_string());
+    if (!logPath.empty())
+        add("--log", (runDirectory / logPath).generic_string());
+    return args;
+}
+
 void updateImplementationConfig(ImplementationRun &run, ImplementationConfig config,
                                 ImplementationStage invalidateFrom) {
     run.config = std::move(config);
@@ -897,163 +1075,8 @@ ImplementationExecutionResult executeImplementationRun(Project &project, Impleme
             const auto yosysScript = runDirectory / implementationStageScriptRelativePath(stage);
             process.arguments = {toolchain.yosys.path.generic_string(), "-s", yosysScript.generic_string()};
         } else {
-            std::vector<std::string> args = {toolchain.openvlsiOpenRoad.path.generic_string(),
-                                             implementationStageName(stage),
-                                             "--run-dir",
-                                             runDirectory.generic_string(),
-                                             "--top",
-                                             run.config.top};
-            const auto add = [&](const std::string &name, const std::string &value) {
-                args.push_back(name);
-                args.push_back(value);
-            };
-            if (!run.config.pdk.empty())
-                add("--pdk", run.config.pdk);
-            if (!run.config.stack.empty())
-                add("--stack", run.config.stack);
-            for (const auto &liberty : implementationLiberty(platform, run))
-                add("--liberty", liberty.generic_string());
-            add("--threads", std::to_string(std::max(1, run.config.threads)));
-
-            std::filesystem::path inputDb;
-            std::filesystem::path inputSdc;
-            std::filesystem::path outputDb;
-            std::filesystem::path outputDef;
-            std::filesystem::path outputSdc;
-            std::filesystem::path outputVerilog;
-            std::filesystem::path outputSpef;
-            std::filesystem::path outputDrc;
-            std::string metricsPath;
-            std::string logPath;
-            if (stage == ImplementationStage::floorplan) {
-                inputSdc = runDirectory / "constraints" / "top.sdc";
-                outputDb = runDirectory / "db" / "2_floorplan.odb";
-                outputDef = runDirectory / "def" / "2_floorplan.def";
-                outputSdc = runDirectory / "final" / "2_floorplan.sdc";
-                metricsPath = "logs/01-floorplan.metrics.json";
-                logPath = "logs/01-floorplan.log";
-                add("--tech-lef", platform.techLef.generic_string());
-                add("--cell-lef", platform.cellLef.generic_string());
-                add("--verilog", (runDirectory / implementationMappedNetlistRelativePath()).generic_string());
-                const auto site = run.config.site.empty() ? platform.site : run.config.site;
-                if (!site.empty())
-                    add("--site", site);
-                const auto horizontal =
-                    run.config.ioHorizontalLayers.empty() ? platform.ioHorizontalLayers : run.config.ioHorizontalLayers;
-                const auto vertical =
-                    run.config.ioVerticalLayers.empty() ? platform.ioVerticalLayers : run.config.ioVerticalLayers;
-                if (!horizontal.empty())
-                    add("--io-horizontal", joinLayers(horizontal));
-                if (!vertical.empty())
-                    add("--io-vertical", joinLayers(vertical));
-                add("--utilization", std::to_string(run.config.utilization));
-                add("--aspect-ratio", std::to_string(run.config.aspectRatio));
-                if (run.config.dieArea) {
-                    const auto &die = *run.config.dieArea;
-                    args.push_back("--die-area");
-                    args.push_back(microns(project.units, die.x));
-                    args.push_back(microns(project.units, die.y));
-                    args.push_back(microns(project.units, die.x + die.width));
-                    args.push_back(microns(project.units, die.y + die.height));
-                }
-                if (run.config.coreArea) {
-                    const auto &core = *run.config.coreArea;
-                    args.push_back("--core-area");
-                    args.push_back(microns(project.units, core.x));
-                    args.push_back(microns(project.units, core.y));
-                    args.push_back(microns(project.units, core.x + core.width));
-                    args.push_back(microns(project.units, core.y + core.height));
-                }
-                if (!platform.tapcellScript.empty())
-                    add("--tapcell-script", platform.tapcellScript.generic_string());
-                if (!platform.pdnScript.empty())
-                    add("--pdn-script", platform.pdnScript.generic_string());
-                for (const auto &pin : run.config.pins) {
-                    args.push_back("--pin-placement");
-                    args.push_back(pin.side);
-                    args.push_back(pin.pin);
-                }
-            } else if (stage == ImplementationStage::placement) {
-                inputDb = runDirectory / "db" / "2_floorplan.odb";
-                inputSdc = runDirectory / "final" / "2_floorplan.sdc";
-                outputDb = runDirectory / "db" / "3_place.odb";
-                outputDef = runDirectory / "def" / "3_place.def";
-                outputSdc = runDirectory / "final" / "3_place.sdc";
-                metricsPath = "logs/02-placement.metrics.json";
-                logPath = "logs/02-placement.log";
-                add("--placement-density", std::to_string(run.config.placementDensity));
-                if (run.config.timingDriven)
-                    args.push_back("--timing-driven");
-                if (run.config.routabilityDriven)
-                    args.push_back("--routability-driven");
-            } else if (stage == ImplementationStage::cts) {
-                inputDb = runDirectory / "db" / "3_place.odb";
-                inputSdc = runDirectory / "final" / "3_place.sdc";
-                outputDb = runDirectory / "db" / "4_cts.odb";
-                outputDef = runDirectory / "def" / "4_cts.def";
-                outputSdc = runDirectory / "final" / "4_cts.sdc";
-                metricsPath = "logs/03-cts.metrics.json";
-                logPath = "logs/03-cts.log";
-                if (!run.config.ctsRootBuffer.empty())
-                    add("--cts-root-buffer", run.config.ctsRootBuffer);
-                if (!run.config.ctsBuffers.empty())
-                    add("--cts-buffers", joinLayers(run.config.ctsBuffers));
-            } else if (stage == ImplementationStage::routing) {
-                inputDb = runDirectory / "db" / (ctsEnabled ? "4_cts.odb" : "3_place.odb");
-                inputSdc = runDirectory / "final" / (ctsEnabled ? "4_cts.sdc" : "3_place.sdc");
-                outputDb = runDirectory / "db" / "5_route.odb";
-                outputDef = runDirectory / "def" / "5_route.def";
-                outputSdc = runDirectory / "final" / "5_route.sdc";
-                outputDrc = runDirectory / "reports" / "route_drc.rpt";
-                metricsPath = "logs/04-route.metrics.json";
-                logPath = "logs/04-route.log";
-                const auto routingMin =
-                    run.config.routingMinLayer.empty() ? platform.routingMinLayer : run.config.routingMinLayer;
-                const auto routingMax =
-                    run.config.routingMaxLayer.empty() ? platform.routingMaxLayer : run.config.routingMaxLayer;
-                if (!routingMin.empty())
-                    add("--routing-min-layer", routingMin);
-                if (!routingMax.empty())
-                    add("--routing-max-layer", routingMax);
-                for (const auto &filler : platform.fillCells)
-                    add("--fill-cell", filler);
-                if (!run.config.antennaRepair)
-                    args.push_back("--no-antenna-repair");
-            } else if (stage == ImplementationStage::final) {
-                inputDb = runDirectory / "db" / "5_route.odb";
-                inputSdc = runDirectory / "final" / "5_route.sdc";
-                outputDb = runDirectory / "db" / "6_final.odb";
-                outputDef = runDirectory / "def" / "6_final.def";
-                outputVerilog = runDirectory / "final" / "6_final.v";
-                outputSdc = runDirectory / "final" / "6_final.sdc";
-                outputSpef = runDirectory / "final" / "6_final.spef";
-                metricsPath = "logs/05-final.metrics.json";
-                logPath = "logs/05-final.log";
-                const auto extractionModel = !platform.rcxRules.empty() ? platform.rcxRules : platform.rcScript;
-                if (!extractionModel.empty())
-                    add("--extraction-model", extractionModel.generic_string());
-            }
-            if (!inputDb.empty())
-                add("--input-db", inputDb.generic_string());
-            if (!inputSdc.empty() && std::filesystem::is_regular_file(inputSdc, fileStatus) && !fileStatus)
-                add("--sdc", inputSdc.generic_string());
-            if (!outputDb.empty())
-                add("--output-db", outputDb.generic_string());
-            if (!outputDef.empty())
-                add("--output-def", outputDef.generic_string());
-            if (!outputVerilog.empty())
-                add("--output-verilog", outputVerilog.generic_string());
-            if (!outputSdc.empty())
-                add("--output-sdc", outputSdc.generic_string());
-            if (!outputSpef.empty())
-                add("--output-spef", outputSpef.generic_string());
-            if (!outputDrc.empty())
-                add("--output-drc", outputDrc.generic_string());
-            if (!metricsPath.empty())
-                add("--metrics", (runDirectory / metricsPath).generic_string());
-            if (!logPath.empty())
-                add("--log", (runDirectory / logPath).generic_string());
-            process.arguments = std::move(args);
+            process.arguments = implementationOpenRoadStageArguments(
+                run, platform, project.units, runDirectory, toolchain.openvlsiOpenRoad.path, stage);
         }
 
         if (stage == ImplementationStage::elaboration || stage == ImplementationStage::synthesis) {
