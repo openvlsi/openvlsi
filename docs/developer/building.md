@@ -323,7 +323,7 @@ real helper is exercised by an opt-in manual (or nightly) gate:
 ```sh
 scripts/build-openvlsi-openroad.sh      # or set OPENVLSI_OPENROAD_HELPER
 python3 tests/openroad_sdk_smoke.py
-python3 tests/openroad_sdk_smoke.py --with-macros   # after RAK-19/P1 lands
+python3 tests/openroad_sdk_smoke.py --with-macros   # include fixed-macro scenario
 ```
 
 The script writes a small self-contained fixture (tech/cell LEF, Liberty,
@@ -335,7 +335,7 @@ stages with a nonzero/negative die origin, and checks:
   and still places unconfigured pins;
 - `def/3_place.def` retains the floorplan pin locations;
 - with `--with-macros`, a configured macro is `FIXED` at the requested
-  location and orientation in both DEFs (requires the RAK-19/P1 engine work);
+  location and orientation in both DEFs;
 - an unknown configured pin (and, with `--with-macros`, an unknown macro) makes
   `floorplan` exit non-zero and name the offending pin/macro in the error.
 

@@ -342,6 +342,34 @@ bool validImplementationPinSide(const std::string &side) {
     return side == "left" || side == "right" || side == "top" || side == "bottom";
 }
 
+bool validImplementationMacroOrientation(const std::string &orientation) {
+    const auto name = lowercase(orientation);
+    return name == "r0" || name == "r90" || name == "r180" || name == "r270" || name == "mx" || name == "my" ||
+           name == "mx90" || name == "my90";
+}
+
+// Returns the canonical OpenROAD orientation token for a validated macro
+// orientation name. OpenROAD's Tcl `place_macro` accepts these ODB names, while
+// the OpenVLSI configuration also accepts `mx90`/`my90` (ODB `MXR90`/`MYR90`).
+std::string implementationMacroOrientationName(const std::string &orientation) {
+    const auto name = lowercase(orientation);
+    if (name == "r90")
+        return "R90";
+    if (name == "r180")
+        return "R180";
+    if (name == "r270")
+        return "R270";
+    if (name == "mx")
+        return "MX";
+    if (name == "my")
+        return "MY";
+    if (name == "mx90")
+        return "MXR90";
+    if (name == "my90")
+        return "MYR90";
+    return "R0";
+}
+
 std::filesystem::path implementationOrfsRoot() {
     for (const auto *name : {"OPENVLSI_OPENROAD_FLOW_SCRIPTS", "OPENROAD_FLOW_SCRIPTS", "ORFS_ROOT"}) {
         if (const auto *value = std::getenv(name); value && *value) {
@@ -1146,10 +1174,19 @@ std::vector<Diagnostic> validateImplementationConfig(const Project &project, con
     if (config.coreArea && !config.coreArea->valid())
         addDiagnostic(result, Diagnostic::Severity::error, "implementation.core_area",
                       "Core area must have positive width and height");
+    std::set<std::string> assignedMacros;
     for (const auto &macro : config.macros) {
-        if (macro.cell.empty())
+        if (macro.cell.empty()) {
             addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
                           "Macro placement requires a cell name");
+        } else if (!assignedMacros.insert(macro.cell).second) {
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
+                          "Duplicate macro placement for cell '" + macro.cell + "'");
+        }
+        if (!validImplementationMacroOrientation(macro.orientation))
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
+                          "Unsupported macro orientation '" + macro.orientation +
+                              "'; expected r0, r90, r180, r270, mx, my, mx90, or my90");
     }
     std::set<std::string> assignedPins;
     for (const auto &pin : config.pins) {
@@ -1462,7 +1499,8 @@ ImplementationPreparation prepareImplementationRun(Project &project, Implementat
     }
     for (const auto &macro : run.config.macros) {
         floorplan << "place_macro -macro_name " << tclQuote(macro.cell) << " -location [list " << micro(macro.x) << " "
-                  << micro(macro.y) << "] -orientation " << tclQuote(macro.orientation) << "\n";
+                  << micro(macro.y) << "] -orientation "
+                  << tclQuote(implementationMacroOrientationName(macro.orientation)) << "\n";
     }
     if (!platform.tapcellScript.empty())
         floorplan << "source " << tclPath(platform.tapcellScript) << "\n";

@@ -1386,7 +1386,7 @@ void printHelp() {
                  "[--placement-density <value>] [--threads <n>] [--backend <name>] "
                  "[--die-area x,y,w,h] [--core-area x,y,w,h] [--site <name>] "
                  "[--io-horizontal-layers <a,b>] [--io-vertical-layers <a,b>] [--macro cell,x,y[,orientation]]... "
-                 "[--pin <pin>,<side>]... [--clear-pins] "
+                 "[--clear-macros] [--pin <pin>,<side>]... [--clear-pins] "
                  "[--timing-driven] [--routability-driven] [--no-cts] [--cts-root-buffer <cell>] "
                  "[--cts-buffers <a,b>] [--routing-min-layer <layer>] [--routing-max-layer <layer>] "
                  "[--no-antenna-repair] [--seed <n>] [--timeout <seconds>]\n"

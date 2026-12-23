@@ -224,6 +224,90 @@ TEST_CASE("implementation pin placements validate serialize and hash") {
     CHECK(roundTrip.implementationRuns.at(pinnedId).config.pins[1].pin == "bus[1]");
 }
 
+TEST_CASE("implementation macro placements validate serialize and hash") {
+    openvlsi::Project project;
+    project.identity = "implementation-macros";
+    project.name = "implementation-macros";
+    const auto sourceId = project.nextId();
+    openvlsi::SchematicCell source;
+    source.id = sourceId;
+    source.name = "counter";
+    source.pdk = "example.pdk";
+    source.systemVerilogSchematic = true;
+    source.systemVerilogText = "module counter(input clk, output done); endmodule\n";
+    project.schematicCells.emplace(sourceId, source);
+
+    openvlsi::ImplementationConfig config;
+    config.name = "counter-macros";
+    config.top = "counter";
+    config.pdk = "example.pdk";
+    config.stack = "base";
+    config.sourceCells = {sourceId};
+    config.macros = {{"sram_256x16", 2000, 3000, "r90"}, {"pll", -1000, 5000, "mx90"}};
+
+    const auto hasMacroError = [&](const openvlsi::ImplementationConfig &candidate) {
+        const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
+        return std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+            return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                   diagnostic.code == "implementation.macro";
+        });
+    };
+    CHECK(!hasMacroError(config));
+
+    const auto runId = openvlsi::createImplementationRun(project, config);
+    const auto serialized = openvlsi::serializeImplementationRun(project.implementationRuns.at(runId));
+    const auto parsed = openvlsi::deserializeImplementationRun(serialized);
+    REQUIRE(parsed.config.macros.size() == 2);
+    CHECK(parsed.config.macros[0].cell == "sram_256x16");
+    CHECK(parsed.config.macros[0].x == 2000);
+    CHECK(parsed.config.macros[0].y == 3000);
+    CHECK(parsed.config.macros[0].orientation == "r90");
+    CHECK(parsed.config.macros[1].cell == "pll");
+    CHECK(parsed.config.macros[1].x == -1000);
+    CHECK(parsed.config.macros[1].y == 5000);
+    CHECK(parsed.config.macros[1].orientation == "mx90");
+
+    auto moved = config;
+    moved.macros[0].orientation = "MX90";
+    CHECK(openvlsi::implementationConfigHash(moved) != openvlsi::implementationConfigHash(config));
+    auto movedCoordinate = config;
+    movedCoordinate.macros[1].x += 100;
+    CHECK(openvlsi::implementationConfigHash(movedCoordinate) != openvlsi::implementationConfigHash(config));
+
+    for (const auto orientation : {"R0", "r90", "R180", "r270", "MX", "my", "Mx90", "mY90"}) {
+        auto accepted = config;
+        accepted.macros = {{"sram_256x16", 2000, 3000, orientation}};
+        CHECK(!hasMacroError(accepted));
+    }
+
+    auto invalid = config;
+    invalid.macros = {{"", 0, 0, "r0"}};
+    CHECK(hasMacroError(invalid));
+    invalid.macros = {{"sram_256x16", 0, 0, "r0"}, {"sram_256x16", 100, 100, "r90"}};
+    CHECK(hasMacroError(invalid));
+    invalid.macros = {{"sram_256x16", 0, 0, "r45"}};
+    CHECK(hasMacroError(invalid));
+    invalid.macros = {{"sram_256x16", 0, 0, "mxr90"}};
+    CHECK(hasMacroError(invalid));
+
+    bool rejected = false;
+    try {
+        openvlsi::ImplementationConfig bad = config;
+        bad.name = "counter-invalid-macros";
+        bad.macros = {{"sram_256x16", 0, 0, "r45"}};
+        openvlsi::createImplementationRun(project, bad);
+    } catch (const openvlsi::ProjectError &error) {
+        rejected = error.code() == "implementation.macro" &&
+                   std::string(error.what()).find("Unsupported macro orientation") != std::string::npos;
+    }
+    CHECK(rejected);
+
+    const auto roundTrip = openvlsi::Project::deserialize(project.serialize());
+    REQUIRE(roundTrip.implementationRuns.at(runId).config.macros.size() == 2);
+    CHECK(roundTrip.implementationRuns.at(runId).config.macros[0].orientation == "r90");
+    CHECK(roundTrip.implementationRuns.at(runId).config.macros[1].orientation == "mx90");
+}
+
 TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses") {
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-top-level-pins-test";
     std::filesystem::remove_all(root);
@@ -429,6 +513,7 @@ TEST_CASE("implementation preparation generates backend scripts") {
     config.utilization = 0.45;
     config.pins = {{"clk", "bottom"}, {"a", "left"}, {"b", "left"}, {"c", "top"},
                    {"bus$[0]", "right"}, {"a\"b\\c", "right"}};
+    config.macros = {{"sram_256x16", 2000, 3000, "mx90"}, {"pll", -1000, 5000, "r90"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
 
@@ -471,6 +556,14 @@ TEST_CASE("implementation preparation generates backend scripts") {
     CHECK(rightGroup < topRegion);
     CHECK(topRegion < bottomRegion);
     CHECK(bottomRegion < placePins);
+    const auto firstMacro =
+        floorplanText.find("place_macro -macro_name \"sram_256x16\" -location [list 2 3] -orientation \"MXR90\"");
+    const auto secondMacro =
+        floorplanText.find("place_macro -macro_name \"pll\" -location [list -1 5] -orientation \"R90\"");
+    CHECK(firstMacro != std::string::npos);
+    CHECK(secondMacro != std::string::npos);
+    CHECK(placePins < firstMacro);
+    CHECK(firstMacro < secondMacro);
     std::ifstream route(preparation.runDirectory / "scripts" / "04-route.tcl");
     const std::string routeText((std::istreambuf_iterator<char>(route)), {});
     CHECK(routeText.find("global_route") != std::string::npos);

@@ -174,7 +174,7 @@ TEST_CASE("generated floorplan script Tcl-quotes special paths, pin names, and m
     const auto sourceId = project.schematicCells.begin()->first;
     auto config = contractConfig(sourceId);
     config.pins = {{"clk", "bottom"}, {"a\"b\\c", "left"}, {"bus$[0]", "right"}, {"top[1]", "top"}};
-    config.macros = {{"sram[0]$x", 2000, 3000, "r0"}};
+    config.macros = {{"sram[0]$x", 2000, 3000, "r0"}, {"pll[1]", -1000, 5000, "mx90"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
     const auto preparation = openvlsi::prepareImplementationRun(project, run, platform, root);
@@ -222,11 +222,19 @@ TEST_CASE("generated floorplan script Tcl-quotes special paths, pin names, and m
     CHECK(bottomRegion < placePins);
 
     // The macro cell name is Tcl-quoted too; its micron location uses the same
-    // project-unit conversion as the native argument builder.
+    // project-unit conversion as the native argument builder. Orientations are
+    // emitted as canonical OpenROAD names so `mx90`/`my90` map to ODB
+    // MXR90/MYR90 instead of silently defaulting to R0 in place_macro.
     const auto macroLine = "place_macro -macro_name " + tclQuoted("sram[0]$x") +
-                           " -location [list 2 3] -orientation \"r0\"\n";
-    CHECK(script.find(macroLine) != std::string::npos);
-    CHECK(placePins < script.find(macroLine));
+                           " -location [list 2 3] -orientation \"R0\"\n";
+    const auto secondMacroLine = "place_macro -macro_name " + tclQuoted("pll[1]") +
+                                 " -location [list -1 5] -orientation \"MXR90\"\n";
+    const auto firstMacro = script.find(macroLine);
+    const auto secondMacro = script.find(secondMacroLine);
+    CHECK(firstMacro != std::string::npos);
+    CHECK(secondMacro != std::string::npos);
+    CHECK(placePins < firstMacro);
+    CHECK(firstMacro < secondMacro);
 
     std::filesystem::remove_all(root);
 }

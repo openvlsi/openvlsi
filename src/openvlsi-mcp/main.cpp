@@ -6100,7 +6100,7 @@ class OpenVLSIMcpServer {
             R"("site":{"type":"string"},"die_area":{"type":["array","object"]},"core_area":{"type":["array","object"]},)"
             R"("io_horizontal_layers":{"type":["array","string"]},"io_vertical_layers":{"type":["array","string"]},)"
             R"("macros":{"type":"array","items":{"type":"object","properties":{"cell":{"type":"string"},)"
-            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
+            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string","description":"Macro orientation; default r0. One of r0, r90, r180, r270, mx, my, mx90, or my90 (case-insensitive)."}},)"
             R"("required":["cell","x","y"]}},)"
             R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
             R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"
@@ -6115,7 +6115,7 @@ class OpenVLSIMcpServer {
             "implementation_update",
             "Update an implementation run's configuration and invalidate downstream stage checkpoints.",
             R"({"type":"object","properties":{"run":{"type":["string","integer"]},)"
-            R"("from":{"type":"string","description":"First invalidated stage; default elaboration. Use floorplan or earlier when changing pins."},)"
+            R"("from":{"type":"string","description":"First invalidated stage; default elaboration. Use floorplan or earlier when changing pins or macros."},)"
             R"("top":{"type":"string"},"pdk":{"type":"string"},"stack":{"type":"string"},)"
             R"("sources":{"type":["array","string"],"items":{"type":"string"}},)"
             R"("source_cells":{"type":"array","items":{}},"sdc":{"type":"string"},"corner":{"type":"string"},)"
@@ -6126,7 +6126,7 @@ class OpenVLSIMcpServer {
             R"("clear_die_area":{"type":"boolean"},"clear_core_area":{"type":"boolean"},)"
             R"("io_horizontal_layers":{"type":["array","string"]},"io_vertical_layers":{"type":["array","string"]},)"
             R"("macros":{"type":"array","items":{"type":"object","properties":{"cell":{"type":"string"},)"
-            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
+            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string","description":"Macro orientation; default r0. One of r0, r90, r180, r270, mx, my, mx90, or my90 (case-insensitive)."}},)"
             R"("required":["cell","x","y"]}},"clear_macros":{"type":"boolean"},)"
             R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
             R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"

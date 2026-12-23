@@ -8,8 +8,8 @@ physical contract of the native floorplan/placement stages:
 * configured pins land on the requested die sides in the requested order,
   including a nonzero/negative die origin (the RAK-8 origin fix);
 * placement retains the floorplan pin locations;
-* ``--with-macros`` (requires RAK-19/P1): configured macros are fixed at the
-  requested location/orientation and retained by placement;
+* ``--with-macros``: configured macros are fixed at the requested
+  location/orientation and retained by placement;
 * an unknown pin (and, with ``--with-macros``, an unknown macro) fails the
   floorplan stage with the offending name.
 
@@ -21,7 +21,7 @@ one (``scripts/build-openvlsi-openroad.sh``).
 Typical opt-in manual/nightly gate::
 
     python3 tests/openroad_sdk_smoke.py
-    python3 tests/openroad_sdk_smoke.py --with-macros   # after RAK-19 lands
+    python3 tests/openroad_sdk_smoke.py --with-macros   # include fixed-macro scenario
 """
 
 from __future__ import annotations
@@ -611,7 +611,7 @@ def main() -> int:
     parser.add_argument(
         "--with-macros",
         action="store_true",
-        help="also run the fixed-macro floorplan/placement scenario (requires RAK-19/P1 engine support)",
+        help="also run the fixed-macro floorplan/placement scenario",
     )
     parser.add_argument("--work-dir", help="keep the run directory at this path instead of a temp directory")
     args = parser.parse_args()
@@ -639,8 +639,8 @@ def main() -> int:
             run_macro_scenario(helper, fixture, work)
         else:
             print(
-                "SKIP: macro placement scenario not run; pass --with-macros once RAK-19/P1 "
-                "forwards and places macros in the native engine"
+                "SKIP: macro placement scenario not run; pass --with-macros to check "
+                "fixed-macro floorplan and placement"
             )
     except SmokeFailure as error:
         print(f"openroad_sdk_smoke: FAIL: {error}", file=sys.stderr)

@@ -159,8 +159,8 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `layout_export_lef` | Export ports as a minimal LEF macro. |
 | `layout_export_def` | Export ports and nets as a minimal DEF design. |
 | `layout_import_def` | Import a routed DEF into the open project as a layout cell. |
-| `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, pin placements (`pins`), and execution policy. |
-| `implementation_update` | Edit a run's configuration (including `pins` and `clear_pins`) and invalidate the selected and later stage checkpoints. |
+| `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, macro placements (`macros`), pin placements (`pins`), and execution policy. |
+| `implementation_update` | Edit a run's configuration (including `macros`/`clear_macros`, `pins`, and `clear_pins`) and invalidate the selected and later stage checkpoints. |
 | `implementation_list` | List implementation runs with stage status and result layout ids. |
 | `implementation_status` | Return stage states, artifacts, tool versions, and metrics. |
 | `implementation_toolchain` | Report the resolved OpenROAD, Yosys, and KLayout executables. |
@@ -444,6 +444,20 @@ configured pin placements (on `implementation_create` the new run has no
 placements to clear yet). When `pins` and `clear_pins: true` are both
 supplied, existing placements are cleared before the supplied pins are
 applied. Pin placements are floorplan inputs, so when changing them with
+`implementation_update` pass `from: "floorplan"` or an earlier stage so the
+floorplan checkpoint is rerun.
+Both tools also accept `macros` as `[{"cell": "sram_256x16", "x": 2000,
+"y": 3000, "orientation": "r90"}, ...]` with coordinates in project database
+units, and `clear_macros: true` to remove all configured macro placements.
+Orientation defaults to `r0` and accepts `r0`, `r90`, `r180`, `r270`, `mx`,
+`my`, `mx90`, or `my90` case-insensitively (the stored value is kept as
+entered). Empty cell names, duplicate cells, and unsupported orientations are
+rejected with `implementation.macro` error diagnostics. During floorplan the
+native OpenROAD backend fixes each macro instance at the requested location
+(DEF status `FIXED`) after pin placement, in configuration order; placement and
+later stages retain the fixed macro. A configured cell that is not a macro
+instance in the top module fails floorplan with an error naming the cell.
+Macro placements are floorplan inputs, so when changing them with
 `implementation_update` pass `from: "floorplan"` or an earlier stage so the
 floorplan checkpoint is rerun.
 The `final` stage attempts a KLayout merge of the routed DEF with the platform

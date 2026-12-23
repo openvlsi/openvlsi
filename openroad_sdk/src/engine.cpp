@@ -1,6 +1,7 @@
 #include "openvlsi_openroad/engine.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -79,6 +80,30 @@ std::optional<odb::Direction2D> pinPlacementEdge(const std::string &side) {
         return odb::north;
     if (side == "bottom")
         return odb::south;
+    return std::nullopt;
+}
+
+std::optional<odb::dbOrientType> macroOrientation(const std::string &orientation) {
+    std::string normalized;
+    normalized.reserve(orientation.size());
+    for (const char character : orientation)
+        normalized.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+    if (normalized == "r0")
+        return odb::dbOrientType(odb::dbOrientType::R0);
+    if (normalized == "r90")
+        return odb::dbOrientType(odb::dbOrientType::R90);
+    if (normalized == "r180")
+        return odb::dbOrientType(odb::dbOrientType::R180);
+    if (normalized == "r270")
+        return odb::dbOrientType(odb::dbOrientType::R270);
+    if (normalized == "mx")
+        return odb::dbOrientType(odb::dbOrientType::MX);
+    if (normalized == "my")
+        return odb::dbOrientType(odb::dbOrientType::MY);
+    if (normalized == "mx90")
+        return odb::dbOrientType(odb::dbOrientType::MXR90);
+    if (normalized == "my90")
+        return odb::dbOrientType(odb::dbOrientType::MYR90);
     return std::nullopt;
 }
 
@@ -701,6 +726,38 @@ struct Engine::Impl {
             for (auto *layer : verticalLayers)
                 io->addVerLayer(layer);
             io->runHungarianMatching(false);
+        }
+
+        // Place configured macros after IO placement to match the generated
+        // 01-floorplan.tcl order. Mirror the pinned OpenROAD `place_macro`
+        // behavior: require an existing BLOCK instance, set the orientation
+        // before the location (the bounding-box origin depends on it), convert
+        // the requested micron origin to DBU, and lock the instance so the DEF
+        // writer emits FIXED and later stages retain the placement.
+        for (const auto &macro : job.options.macros) {
+            auto *inst = block->findInst(macro.cell.c_str());
+            if (inst == nullptr) {
+                result.error = "Configured macro '" + macro.cell + "' is not an instance of top module '" +
+                               job.top + "'";
+                return result;
+            }
+            if (!inst->isBlock()) {
+                result.error = "Configured macro '" + macro.cell + "' is not a macro instance in top module '" +
+                               job.top + "'";
+                return result;
+            }
+            const auto orientation = macroOrientation(macro.orientation);
+            if (!orientation) {
+                result.error = "Invalid macro orientation '" + macro.orientation + "' for macro '" + macro.cell +
+                               "'";
+                return result;
+            }
+            inst->setOrient(*orientation);
+            inst->setLocation(block->micronsToDbu(macro.x), block->micronsToDbu(macro.y));
+            inst->setPlacementStatus(odb::dbPlacementStatus::LOCKED);
+            if (log)
+                log("Macro placement: " + macro.cell + " fixed at (" + jsonNumber(macro.x) + ", " +
+                    jsonNumber(macro.y) + ") um orientation " + orientation->getString());
         }
 
         if (!source(job.tapcell_script, error)) {

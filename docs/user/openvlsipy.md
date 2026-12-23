@@ -123,6 +123,30 @@ config.pins = [pin]
 project.create_implementation(config)
 ```
 
+Macro placements round-trip through `config.macros` as
+`ImplementationMacroPlacement` entries (`cell`, `x`, `y`, `orientation`). The
+coordinates are in project database units and orientation defaults to `r0`:
+
+```python
+macro = openvlsipy.ImplementationMacroPlacement()
+macro.cell = "sram_256x16"
+macro.x = 2000
+macro.y = 3000
+macro.orientation = "r90"
+config.macros = [macro]
+project.create_implementation(config)
+```
+
+`orientation` accepts `r0`, `r90`, `r180`, `r270`, `mx`, `my`, `mx90`, or
+`my90` case-insensitively and is stored as entered. Validation before create or
+update rejects empty cell names, duplicate macro cells, and unsupported
+orientations with the `implementation.macro` diagnostic. During the floorplan
+stage the native OpenROAD backend fixes each macro instance at the requested
+location (DEF status `FIXED`) after pin placement; placement and later stages
+retain the fixed macro, and an unknown or non-macro cell fails floorplan with
+the cell name. Macro placements are floorplan inputs: pass `from="floorplan"`
+(or an earlier stage) when updating a run after changing them.
+
 ## Layout versus schematic
 
 `openvlsipy.run_lvs(project, schematic, layout)` compares a drawn schematic against a
