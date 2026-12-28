@@ -3,7 +3,7 @@
 
 The clips are recorded through the headless UI test server and encoded as
 H.264 MP4 at 640x360, matching the website feature cards. Each clip also gets
-a JPG poster taken from a representative recorded frame.
+a full-resolution JPG poster from a representative 1280x720 recorded frame.
 
 Run from the repository root after building the GUI and CLI:
 
@@ -90,7 +90,7 @@ def encode(frames, output, source_fps):
             "-preset",
             "slow",
             "-crf",
-            "24",
+            "18",
             "-pix_fmt",
             "yuv420p",
             "-profile:v",
@@ -109,8 +109,17 @@ def encode(frames, output, source_fps):
 def save_poster(frame_path, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(frame_path) as image:
-        frame = image.convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        frame.save(output, "JPEG", quality=90, optimize=True, progressive=True)
+        frame = image.convert("RGB")
+        if frame.size != (RECORD_WIDTH, RECORD_HEIGHT):
+            frame = frame.resize((RECORD_WIDTH, RECORD_HEIGHT), Image.Resampling.LANCZOS)
+        frame.save(
+            output,
+            "JPEG",
+            quality=94,
+            subsampling=0,
+            optimize=True,
+            progressive=True,
+        )
 
 
 def capture_clip(app, project, destination, prepare, action, poster_fraction, size=(RECORD_WIDTH, RECORD_HEIGHT)):
@@ -162,6 +171,7 @@ def hide_activity_dock(client):
 
 def show_simulation_graph(client, name):
     client.ui("documents.activate", text="A/MS Simulation")
+    client.wait_idle(150)
     client.ui("simulation.select", name=name)
     client.wait_idle(250)
     bars = client.command(
@@ -311,17 +321,7 @@ def prepare_ladder(cli, root):
             f"C{index}.1",
             f"R{index + 1}.1",
         )
-        run_cli(
-            cli,
-            "schematic-add-net",
-            project,
-            "ladder",
-            f"g{index}",
-            f"C{index}.2",
-            f"G{index}.GND",
-        )
     run_cli(cli, "schematic-add-net", project, "ladder", "out", "R4.2", "C4.1")
-    run_cli(cli, "schematic-add-net", project, "ladder", "g4", "C4.2", "G4.GND")
     run_cli(
         cli,
         "schematic-add-net",
@@ -329,6 +329,10 @@ def prepare_ladder(cli, root):
         "ladder",
         "gnd",
         "V1.-",
+        "C1.2",
+        "C2.2",
+        "C3.2",
+        "C4.2",
         "G1.GND",
         "G2.GND",
         "G3.GND",
@@ -550,8 +554,8 @@ def layout_clip(app, project, destination):
 
 def simulation_clip(app, project, destination):
     def prepare(client):
-        hide_activity_dock(client)
         show_simulation_graph(client, "ladder_tran")
+        hide_activity_dock(client)
         client.wait_idle(200)
 
     def action(client):
@@ -576,35 +580,89 @@ def simulation_clip(app, project, destination):
 
 
 def physical_clip(app, project, destination):
+    def show_device_and_routing_layers(client):
+        bars = client.command(
+            "find", selector=".QTabBar", limit=20, include_invisible=False
+        )["widgets"]
+        layer_tab = next(
+            (
+                index
+                for index, widget in enumerate(bars)
+                if 180 <= widget["geometry"]["width"] < 300
+            ),
+            None,
+        )
+        if layer_tab is None:
+            raise RuntimeError("layout Layers tab not found")
+        client.command(
+            "click", target=".QTabBar", index=layer_tab, x=115, y=15, include_invisible=False
+        )
+        client.wait_idle(100)
+
+        hide_all = client.command(
+            "find", selector="@accessible:Hide all layers", limit=1, include_invisible=False
+        )["widgets"]
+        if hide_all:
+            client.command("click", target="@accessible:Hide all layers", include_invisible=False)
+        else:
+            client.command("click", target="@accessible:Show all layers", include_invisible=False)
+            client.wait_idle(50)
+            client.command("click", target="@accessible:Hide all layers", include_invisible=False)
+
+        # Keep the front-end device layers visible, then scroll to enable a
+        # representative lower routing layer. Rows outside the initial viewport
+        # require scrolling before they can be clicked.
+        layer_tree = "@accessible:Layer visibility"
+        for row_y in (70, 90, 150, 230, 310, 330, 350):
+            client.command(
+                "click", target=layer_tree, x=8, y=row_y, include_invisible=False
+            )
+        client.command(
+            "wheel", target=layer_tree, x=150, y=320, delta=-1200, include_invisible=False
+        )
+        client.wait_idle(100)
+        client.command("click", target=layer_tree, x=8, y=150, include_invisible=False)  # Via1
+        client.command("click", target=layer_tree, x=28, y=190, include_invisible=False)  # Metal2 drawing
+
     def prepare(client):
         hide_activity_dock(client)
         client.ui("documents.activate", text="Layout")
-        client.command("click", target="text=Open", include_invisible=False)
+        client.ui("layout.open", name="mac_layout")
         client.wait_idle(250)
         client.ui("layout.frame")
+        show_device_and_routing_layers(client)
+        client.ui("layout.zoom", zoom=0.005, x=90000, y=86500)
         client.wait_idle(200)
+        # Show the completed run and its metrics briefly, then return to Layout
+        # for the cell and routing geometry that the stage preview does not draw.
+        client.ui("documents.activate", text="Physical Design")
+        client.wait_idle(200)
+        client.command(
+            "click", target=".QTreeWidget", index=0, x=80, y=30, include_invisible=False
+        )
+        client.wait_idle(200)
+        client.command(
+            "click", target=".QTabBar", index=1, x=115, y=15, include_invisible=False
+        )
 
     def action(client):
+        wait(1.2)
+        client.ui("documents.activate", text="Layout")
+        client.wait_idle(150)
         client.pointer(target="root", x=700, y=330, move_ms=0)
-        wait(0.9)
-        client.ui("layout.frame")
-        wait(0.6)
-        for zoom in (0.0035, 0.0050, 0.0080):
-            client.ui("layout.zoom", zoom=zoom, x=90000, y=85000)
-            wait(0.22)
-        wait(0.6)
-        for step in range(12):
-            x = 76000 + (104000 - 76000) * step / 11
-            y = 72000 + (96000 - 72000) * step / 11
-            client.ui("layout.zoom", zoom=0.0080, x=x, y=y)
-            wait(0.09)
-        wait(0.6)
-        client.ui("layout.zoom", zoom=0.0035, x=90000, y=85000)
-        wait(0.4)
-        client.ui("layout.frame")
-        wait(1.0)
+        wait(0.8)
+        for zoom in (0.008, 0.012):
+            client.ui("layout.zoom", zoom=zoom, x=90000, y=86500)
+            wait(0.4)
+        wait(0.8)
+        client.ui("layout.zoom", zoom=0.008, x=96000, y=90000)
+        wait(0.45)
+        client.ui("layout.zoom", zoom=0.005, x=90000, y=86500)
+        wait(0.8)
 
-    capture_clip(app, project, destination, prepare, action, poster_fraction=0.12, size=(960, 540))
+    capture_clip(
+        app, project, destination, prepare, action, poster_fraction=0.88, size=(960, 540)
+    )
 
 
 def python_clip(app, project, destination):

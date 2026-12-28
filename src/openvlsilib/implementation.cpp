@@ -788,14 +788,14 @@ ImplementationTopPins implementationTopLevelPins(const Project &project, const I
         }
         if (std::filesystem::is_directory(rtlStatus)) {
             std::vector<std::filesystem::path> files;
-            for (std::filesystem::directory_iterator iterator(rtlDirectory, status), end;
-                 !status && iterator != end; iterator.increment(status)) {
+            for (std::filesystem::directory_iterator iterator(rtlDirectory, status), end; !status && iterator != end;
+                 iterator.increment(status)) {
                 if (iterator->is_regular_file())
                     files.push_back(iterator->path());
             }
             if (status) {
-                return fail("Unable to read prepared RTL directory '" + rtlDirectory.string() + "': " +
-                            status.message());
+                return fail("Unable to read prepared RTL directory '" + rtlDirectory.string() +
+                            "': " + status.message());
             }
             std::sort(files.begin(), files.end());
             for (const auto &file : files) {
@@ -846,8 +846,7 @@ ImplementationTopPins implementationTopLevelPins(const Project &project, const I
         return fail("No mapped netlist, prepared RTL sources, or configured RTL sources are available");
     const auto parsed = parseSystemVerilogModule(source, run.config.top);
     if (!parsed.ok) {
-        return fail(parsed.error.empty() ? "Unable to parse SystemVerilog source for top-level pins"
-                                         : parsed.error);
+        return fail(parsed.error.empty() ? "Unable to parse SystemVerilog source for top-level pins" : parsed.error);
     }
     if (!run.config.top.empty() && parsed.module.name != run.config.top)
         return fail("Module '" + run.config.top + "' was not found in the configured RTL sources");
@@ -1078,8 +1077,8 @@ bool implementationPinPlacementsEqual(const std::vector<ImplementationPinPlaceme
     return true;
 }
 
-void applyImplementationPinUpdates(ImplementationConfig &config,
-                                   const std::vector<ImplementationPinPlacement> &updates, bool clear) {
+void applyImplementationPinUpdates(ImplementationConfig &config, const std::vector<ImplementationPinPlacement> &updates,
+                                   bool clear) {
     if (clear)
         config.pins.clear();
     for (const auto &placement : updates) {
@@ -1102,7 +1101,15 @@ void applyImplementationMacroUpdates(ImplementationConfig &config,
                                      const std::vector<ImplementationMacroPlacement> &updates, bool clear) {
     if (clear)
         config.macros.clear();
-    config.macros.insert(config.macros.end(), updates.begin(), updates.end());
+    for (const auto &update : updates) {
+        auto existing =
+            std::find_if(config.macros.begin(), config.macros.end(),
+                         [&](const ImplementationMacroPlacement &entry) { return entry.cell == update.cell; });
+        if (existing != config.macros.end())
+            *existing = update;
+        else
+            config.macros.push_back(update);
+    }
 }
 
 void replaceImplementationMacros(ImplementationConfig &config,
@@ -1423,8 +1430,7 @@ std::vector<Diagnostic> validateImplementationConfig(const Project &project, con
         }
         if (!validImplementationPinSide(pin.side))
             addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
-                          "Invalid pin placement side '" + pin.side +
-                              "'; expected left, right, top, or bottom");
+                          "Invalid pin placement side '" + pin.side + "'; expected left, right, top, or bottom");
     }
     return result;
 }

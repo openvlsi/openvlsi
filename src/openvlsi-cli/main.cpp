@@ -1,4 +1,5 @@
 #include "openvlsilib/agent_api.hpp"
+#include "openvlsilib/batch.hpp"
 #include "openvlsilib/connectivity.hpp"
 #include "openvlsilib/core.hpp"
 #include "openvlsilib/diagnostics.hpp"
@@ -163,7 +164,8 @@ std::optional<openvlsi::ObjectId> parseUnsigned(const std::string &text) {
     return std::nullopt;
 }
 
-template <typename Map> openvlsi::ObjectId resolveByIdOrName(const Map &map, const std::string &text, const char *kind) {
+template <typename Map>
+openvlsi::ObjectId resolveByIdOrName(const Map &map, const std::string &text, const char *kind) {
     if (const auto id = parseUnsigned(text); id && map.contains(*id))
         return *id;
     for (const auto &[id, entry] : map) {
@@ -181,7 +183,8 @@ openvlsi::ObjectId resolveLayout(const openvlsi::Project &project, const std::st
     return resolveByIdOrName(project.layoutCells, text, "layout cell");
 }
 
-openvlsi::ObjectId resolveSchematicInstance(const openvlsi::Project &project, openvlsi::ObjectId cellId, const std::string &text) {
+openvlsi::ObjectId resolveSchematicInstance(const openvlsi::Project &project, openvlsi::ObjectId cellId,
+                                            const std::string &text) {
     const auto cell = project.schematicCells.find(cellId);
     if (cell == project.schematicCells.end())
         argumentError("Unknown schematic cell");
@@ -194,7 +197,8 @@ openvlsi::ObjectId resolveSchematicInstance(const openvlsi::Project &project, op
     argumentError("Unknown schematic instance: " + text);
 }
 
-openvlsi::ObjectId resolveLayoutShape(const openvlsi::Project &project, openvlsi::ObjectId cellId, const std::string &text) {
+openvlsi::ObjectId resolveLayoutShape(const openvlsi::Project &project, openvlsi::ObjectId cellId,
+                                      const std::string &text) {
     const auto cell = project.layoutCells.find(cellId);
     if (cell == project.layoutCells.end())
         argumentError("Unknown layout cell");
@@ -207,7 +211,8 @@ openvlsi::ObjectId resolveLayoutShape(const openvlsi::Project &project, openvlsi
     argumentError("Unknown layout shape: " + text);
 }
 
-openvlsi::ObjectId resolveLayoutDevice(const openvlsi::Project &project, openvlsi::ObjectId cellId, const std::string &text) {
+openvlsi::ObjectId resolveLayoutDevice(const openvlsi::Project &project, openvlsi::ObjectId cellId,
+                                       const std::string &text) {
     const auto cell = project.layoutCells.find(cellId);
     if (cell == project.layoutCells.end())
         argumentError("Unknown layout cell");
@@ -475,8 +480,9 @@ openvlsi::ObjectId resolvePin(const openvlsi::SchematicCell &cell, const std::st
 
 openvlsi::Orientation parseOrientation(const std::string &text) {
     static const std::map<std::string, openvlsi::Orientation> values = {
-        {"r0", openvlsi::Orientation::r0},     {"r90", openvlsi::Orientation::r90},  {"r180", openvlsi::Orientation::r180},
-        {"r270", openvlsi::Orientation::r270}, {"mx", openvlsi::Orientation::mx},    {"my", openvlsi::Orientation::my},
+        {"r0", openvlsi::Orientation::r0},     {"r90", openvlsi::Orientation::r90},
+        {"r180", openvlsi::Orientation::r180}, {"r270", openvlsi::Orientation::r270},
+        {"mx", openvlsi::Orientation::mx},     {"my", openvlsi::Orientation::my},
         {"m45", openvlsi::Orientation::m45},   {"m135", openvlsi::Orientation::m135}};
     const auto it = values.find(text);
     if (it == values.end())
@@ -733,14 +739,16 @@ std::string readStdin() {
     return stream.str();
 }
 
-std::filesystem::path projectRootForCli(const std::filesystem::path &path) { return openvlsi::projectRootDirectory(path); }
+std::filesystem::path projectRootForCli(const std::filesystem::path &path) {
+    return openvlsi::projectRootDirectory(path);
+}
 
 void requireImportTargetAvailable(const std::filesystem::path &path, bool force) {
     std::error_code status;
     const auto projectFile = projectRootForCli(path) / "project.ovpro";
     if (!force && std::filesystem::exists(projectFile, status) && !status)
         throw openvlsi::ProjectError("project.exists", "A project already exists at " + projectFile.string() +
-                                                      "; choose another path or pass --force to replace it.");
+                                                           "; choose another path or pass --force to replace it.");
 }
 
 std::filesystem::path defaultProjectPath() {
@@ -865,7 +873,8 @@ openvlsi::ObjectId resolveSimulation(const openvlsi::Project &project, const std
     return resolveByIdOrName(project.simulations, text, "simulation");
 }
 
-const openvlsi::SimulationGraph &resolveSimulationGraph(const openvlsi::SimulationItem &simulation, const std::string &text) {
+const openvlsi::SimulationGraph &resolveSimulationGraph(const openvlsi::SimulationItem &simulation,
+                                                        const std::string &text) {
     if (const auto id = parseUnsigned(text)) {
         for (const auto &graph : simulation.graphs) {
             if (graph.id == *id)
@@ -1206,8 +1215,7 @@ json buildJson(const std::filesystem::path &executablePath) {
             {"build_time", info.buildTime},
             {"build_type", info.buildType},
             {"executable", executablePath.string()},
-            {"build_targets",
-             {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
+            {"build_targets", {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
             {"features", info.features}};
 }
 
@@ -1316,6 +1324,9 @@ void printHelp() {
               << "  project-validate <folder|project.ovpro>\n"
               << "  project-trust <folder|project.ovpro> <pdk|package> [trusted|untrusted]\n"
               << "  project-repair <folder|project.ovpro>\n"
+              << "  project-undo <folder|project.ovpro>\n"
+              << "  project-redo <folder|project.ovpro>\n"
+              << "  batch <project> <json-file|-> [--dry-run]\n"
               << "  doctor [project] [--probe] [--text] [--strict] [--require <capability>]\n"
               << "  pdk-info [pdk] [--probe]\n"
               << "  pdk-build <pdk-or-package>\n\n"
@@ -1330,14 +1341,21 @@ void printHelp() {
               << "  schematic-info <project> <cell>\n"
               << "  schematic-add-symbol <project> <cell> <name> [source-cell] [--blank]\n"
               << "  schematic-add-pin <project> <cell> <symbol> <name> [x] [y] [direction]\n"
-              << "  schematic-add-instance <project> <cell> <symbol> <name> <x> <y>\n"
+              << "  schematic-add-instance <project> <cell> <symbol> <name> <x> <y> [orientation]\n"
               << "  schematic-add-component <project> <cell> <type> [name] [x] [y] [param=value ...]\n"
               << "  schematic-list-symbols [pdk] [query]\n"
               << "  schematic-add-circuit <project> <cell> <json-file|->\n"
               << "  schematic-set-parameter <project> <cell> <instance> <name> <value>\n"
               << "  schematic-set-cell-parameter <project> <cell> <name> <value>\n"
               << "  schematic-remove-cell-parameter <project> <cell> <name>\n"
-              << "  schematic-add-net <project> <cell> <name> <pin> <pin> ...\n"
+              << "  schematic-add-net <project> <cell> <name> <pin> <pin> ... [--merge]\n"
+              << "  schematic-update-net <project> <cell> <net> [--name <name>] [--add <pin>]... "
+                 "[--remove <pin>]...\n"
+              << "  schematic-remove-net <project> <cell> <net>\n"
+              << "  schematic-merge-nets <project> <cell> <source-net> <target-net>\n"
+              << "  schematic-update-instance <project> <cell> <instance> [--x <x>] [--y <y>] "
+                 "[--orientation <orientation>]\n"
+              << "  schematic-remove-instances <project> <cell> <instance> ...\n"
               << "  schematic-wrap <project> <cell> <instance> <instance> ... [--name <name>]\n"
               << "  schematic-validate <project> <cell>\n"
               << "  schematic-import-spice <project> <name> [--pdk <pdk>] [--mode text|drawn|auto] <file|->\n"
@@ -1505,8 +1523,7 @@ int main(int argc, char **argv) {
 
     try {
         if (command == "doctor") {
-            expectArguments(args, 1, 34,
-                            "doctor [project] [--probe] [--text] [--strict] [--require <capability>]");
+            expectArguments(args, 1, 34, "doctor [project] [--probe] [--text] [--strict] [--require <capability>]");
             std::optional<std::filesystem::path> projectPath;
             std::vector<std::string> requiredCapabilities;
             bool probe = false;
@@ -1652,8 +1669,13 @@ int main(int argc, char **argv) {
             expectArguments(args, 2, 2, "project-validate <folder|project.ovpro>");
             const auto project = openvlsi::Project::load(args[1]);
             const auto diagnostics = diagnosticsJson(project);
-            printJson({{"valid", diagnostics.empty()}, {"diagnostics", diagnostics}});
-            return 0;
+            const auto errors = openvlsi::hasErrors(project.validate());
+            bool hasWarnings = false;
+            for (const auto &diagnostic : project.validate())
+                if (diagnostic.severity == openvlsi::Diagnostic::Severity::warning)
+                    hasWarnings = true;
+            printJson({{"valid", !errors}, {"has_warnings", hasWarnings}, {"diagnostics", diagnostics}});
+            return errors ? 1 : 0;
         }
 
         if (command == "lvs") {
@@ -1753,8 +1775,7 @@ int main(int argc, char **argv) {
         }
 
         if (command == "project-trust") {
-            expectArguments(args, 3, 4,
-                            "project-trust <folder|project.ovpro> <pdk|package> [trusted|untrusted]");
+            expectArguments(args, 3, 4, "project-trust <folder|project.ovpro> <pdk|package> [trusted|untrusted]");
             auto project = openvlsi::Project::load(args[1]);
             const auto package = resolvePackageName(args[2]);
             bool trusted = true;
@@ -1783,16 +1804,60 @@ int main(int argc, char **argv) {
 
         if (command == "project-repair") {
             expectArguments(args, 2, 2, "project-repair <folder|project.ovpro>");
-            openvlsi::ProjectLoadOptions options;
-            options.recover = true;
-            openvlsi::ProjectLoadReport loadReport;
-            auto project = openvlsi::Project::load(args[1], options, &loadReport);
-            openvlsi::ProjectSession session(std::move(project));
-            session.save(args[1]);
+            const auto repaired = openvlsi::repairProject(args[1]);
+            if (!repaired.ok) {
+                printJson(
+                    {{"repaired", false}, {"error", repaired.error}, {"backup_directory", repaired.backupDirectory}});
+                return 1;
+            }
             printJson({{"repaired", true},
-                       {"warnings", loadReport.warnings},
-                       {"quarantined_files", loadReport.quarantinedFiles}});
+                       {"warnings", repaired.warnings},
+                       {"skipped_files", repaired.quarantinedFiles},
+                       {"adopted_files", repaired.adoptedFiles},
+                       {"backup_directory", repaired.backupDirectory}});
             return 0;
+        }
+
+        if (command == "project-undo" || command == "project-redo") {
+            expectArguments(args, 2, 2, command + " <folder|project.ovpro>");
+            const auto root = projectRootForCli(args[1]);
+            const auto restored = command == "project-undo" ? openvlsi::restorePreviousCheckpoint(root)
+                                                            : openvlsi::restoreNextCheckpoint(root);
+            if (!restored.ok) {
+                printJson({{"ok", false}, {"error", restored.error}});
+                return 1;
+            }
+            printJson({{"ok", true}, {"label", restored.label}});
+            return 0;
+        }
+
+        if (command == "batch") {
+            expectArguments(args, 3, 4, "batch <project> <json-file|-> [--dry-run]");
+            bool dryRun = false;
+            if (args.size() == 4) {
+                if (args[3] != "--dry-run")
+                    argumentError("Usage: openvlsi-cli batch <project> <json-file|-> [--dry-run]");
+                dryRun = true;
+            }
+            const auto input = args[2] == "-" ? readStdin() : readTextFile(args[2]);
+            json spec;
+            try {
+                spec = json::parse(input);
+            } catch (const std::exception &error) {
+                throw openvlsi::ProjectError("cli.json", std::string("Invalid batch JSON: ") + error.what());
+            }
+            openvlsi::ProjectSession session(openvlsi::Project::load(args[1]));
+            auto result = openvlsi::executeProjectBatch(session, spec, dryRun);
+            auto output = result.toJson();
+            if (result.ok && !dryRun) {
+                const auto checkpoint =
+                    openvlsi::pushProjectUndoCheckpoint(projectRootForCli(args[1]), "Before batch edit");
+                session.save(args[1]);
+                if (!checkpoint.empty())
+                    output["checkpoint"] = checkpoint;
+            }
+            printJson(output);
+            return result.ok ? 0 : 1;
         }
 
         if (command == "schematic-add-cell") {
@@ -1897,8 +1962,8 @@ int main(int argc, char **argv) {
                                    target.parameters.empty();
                 if (!convert || !empty)
                     throw openvlsi::ProjectError("schematic.convert",
-                                            "Schematic '" + target.name +
-                                                "' is a drawn schematic; pass --convert only for an empty cell");
+                                                 "Schematic '" + target.name +
+                                                     "' is a drawn schematic; pass --convert only for an empty cell");
             }
             const auto text = file == "-" ? readStdin() : readTextFile(file);
             openvlsi::ProjectSession session(project);
@@ -1983,8 +2048,9 @@ int main(int argc, char **argv) {
                 argumentError("Too many positional arguments for schematic-add-component");
             openvlsi::ProjectSession session(project);
             openvlsi::ComponentPlacement placement;
-            session.execute("schematic-add-component",
-                            [&](openvlsi::Project &p) { placement = openvlsi::addSchematicComponent(p, cell, request); });
+            session.execute("schematic-add-component", [&](openvlsi::Project &p) {
+                placement = openvlsi::addSchematicComponent(p, cell, request);
+            });
             session.save(args[1]);
             auto result = componentPlacementJson(placement);
             result["cell"] = cell;
@@ -2122,7 +2188,7 @@ int main(int argc, char **argv) {
             }
             printJson(
                 {{"schematic", project.schematicCells.at(cell).name}, {"ok", ok}, {"diagnostics", std::move(items)}});
-            return 0;
+            return ok ? 0 : 1;
         }
 
         if (command == "schematic-import-spice") {
@@ -2152,7 +2218,7 @@ int main(int argc, char **argv) {
             openvlsi::SpiceImportResult imported;
             session.execute("schematic-import-spice", [&](openvlsi::Project &project) {
                 imported = openvlsi::createSchematicFromSpice(project, args[2], pdk, source, drawn,
-                                                         file == "-" ? std::string{} : file);
+                                                              file == "-" ? std::string{} : file);
             });
             session.save(args[1]);
             printJson({{"id", imported.cell},
@@ -2463,14 +2529,15 @@ int main(int argc, char **argv) {
                 }
             } else if (!blank) {
                 try {
-                    const auto definition = openvlsi::resolveSchematicSymbol(project.schematicCells.at(cell).pdk, args[3]);
+                    const auto definition =
+                        openvlsi::resolveSchematicSymbol(project.schematicCells.at(cell).pdk, args[3]);
                     artwork = definition.svg;
                     templatePins = definition.pins;
                 } catch (const openvlsi::ProjectError &error) {
                     throw openvlsi::ProjectError("schematic.symbol",
-                                            std::string(error.what()) +
-                                                ". Use schematic-add-component, or pass --blank and add pins "
-                                                "explicitly with schematic-add-pin.");
+                                                 std::string(error.what()) +
+                                                     ". Use schematic-add-component, or pass --blank and add pins "
+                                                     "explicitly with schematic-add-pin.");
                 }
             }
             openvlsi::ProjectSession session(project);
@@ -2523,23 +2590,30 @@ int main(int argc, char **argv) {
         }
 
         if (command == "schematic-add-instance") {
-            expectArguments(args, 7, 7, "schematic-add-instance <project> <cell> <symbol> <name> <x> <y>");
+            expectArguments(args, 7, 8,
+                            "schematic-add-instance <project> <cell> <symbol> <name> <x> <y> [orientation]");
             const auto project = openvlsi::Project::load(args[1]);
             const auto cell = resolveSchematic(project, args[2]);
             const auto symbol = resolveSymbol(project.schematicCells.at(cell), args[3]);
             const auto &symbolRef = project.schematicCells.at(cell).symbols.at(symbol);
             if (symbolRef.pins.empty())
                 throw openvlsi::ProjectError("schematic.symbol.pins",
-                                        "Symbol '" + symbolRef.name +
-                                            "' has no pins; use schematic-add-component or add pins explicitly");
+                                             "Symbol '" + symbolRef.name +
+                                                 "' has no pins; use schematic-add-component or add pins explicitly");
             const auto x = parseInteger(args[5], "x");
             const auto y = parseInteger(args[6], "y");
+            const auto orientation = args.size() == 8 ? parseOrientation(args[7]) : openvlsi::Orientation::r0;
             openvlsi::ProjectSession session(project);
             openvlsi::ObjectId id = 0;
-            session.execute("schematic-add-instance",
-                            [&](openvlsi::Project &p) { id = openvlsi::addSchematicInstance(p, cell, symbol, args[4], x, y); });
+            session.execute("schematic-add-instance", [&](openvlsi::Project &p) {
+                id = openvlsi::addSchematicInstance(p, cell, symbol, args[4], x, y, orientation);
+            });
             session.save(args[1]);
-            printJson({{"id", id}, {"cell", cell}, {"symbol", symbol}, {"name", args[4]}});
+            printJson({{"id", id},
+                       {"cell", cell},
+                       {"symbol", symbol},
+                       {"name", args[4]},
+                       {"orientation", openvlsi::orientationName(orientation)}});
             return 0;
         }
 
@@ -2575,8 +2649,9 @@ int main(int argc, char **argv) {
             auto project = openvlsi::Project::load(args[1]);
             const auto cell = resolveSchematic(project, args[2]);
             openvlsi::ProjectSession session(project);
-            session.execute("schematic-set-cell-parameter",
-                            [&](openvlsi::Project &p) { openvlsi::setSchematicCellParameter(p, cell, args[3], args[4]); });
+            session.execute("schematic-set-cell-parameter", [&](openvlsi::Project &p) {
+                openvlsi::setSchematicCellParameter(p, cell, args[3], args[4]);
+            });
             session.save(args[1]);
             printJson({{"cell", cell}, {"name", args[3]}, {"value", args[4]}});
             return 0;
@@ -2588,8 +2663,9 @@ int main(int argc, char **argv) {
             const auto cell = resolveSchematic(project, args[2]);
             openvlsi::ProjectSession session(project);
             bool removed = false;
-            session.execute("schematic-remove-cell-parameter",
-                            [&](openvlsi::Project &p) { removed = openvlsi::removeSchematicCellParameter(p, cell, args[3]); });
+            session.execute("schematic-remove-cell-parameter", [&](openvlsi::Project &p) {
+                removed = openvlsi::removeSchematicCellParameter(p, cell, args[3]);
+            });
             session.save(args[1]);
             printJson({{"cell", cell}, {"name", args[3]}, {"removed", removed}});
             return 0;
@@ -2597,17 +2673,144 @@ int main(int argc, char **argv) {
 
         if (command == "schematic-add-net") {
             expectArguments(args, 5, static_cast<std::size_t>(-1),
-                            "schematic-add-net <project> <cell> <name> <pin> <pin> ...");
+                            "schematic-add-net <project> <cell> <name> <pin> <pin> ... [--merge]");
             const auto project = openvlsi::Project::load(args[1]);
             const auto cell = resolveSchematic(project, args[2]);
             std::vector<openvlsi::ObjectId> pins;
-            for (std::size_t index = 4; index < args.size(); ++index)
-                pins.push_back(resolvePin(project.schematicCells.at(cell), args[index]));
+            bool merge = false;
+            for (std::size_t index = 4; index < args.size(); ++index) {
+                if (args[index] == "--merge")
+                    merge = true;
+                else
+                    pins.push_back(resolvePin(project.schematicCells.at(cell), args[index]));
+            }
             openvlsi::ProjectSession session(project);
             openvlsi::ObjectId id = 0;
-            session.execute("schematic-add-net", [&](openvlsi::Project &p) { id = openvlsi::addNet(p, cell, args[3], pins); });
+            session.execute("schematic-add-net",
+                            [&](openvlsi::Project &p) { id = openvlsi::addNet(p, cell, args[3], pins, 0, 0, merge); });
             session.save(args[1]);
-            printJson({{"id", id}, {"cell", cell}, {"name", args[3]}, {"pins", pins}});
+            const auto &net = session.project().schematicCells.at(cell).nets.at(id);
+            printJson({{"id", id}, {"cell", cell}, {"name", net.name}, {"pins", net.pins}});
+            return 0;
+        }
+
+        if (command == "schematic-update-net") {
+            expectArguments(args, 5, static_cast<std::size_t>(-1),
+                            "schematic-update-net <project> <cell> <net> [--name <name>] [--add <pin>]... "
+                            "[--remove <pin>]...");
+            const auto project = openvlsi::Project::load(args[1]);
+            const auto cellId = resolveSchematic(project, args[2]);
+            const auto &cell = project.schematicCells.at(cellId);
+            const auto netId = resolveByIdOrName(cell.nets, args[3], "schematic net");
+            std::string name;
+            std::vector<openvlsi::ObjectId> addPins;
+            std::vector<openvlsi::ObjectId> removePins;
+            for (std::size_t index = 4; index < args.size(); ++index) {
+                if (index + 1 >= args.size())
+                    argumentError("Missing value for " + args[index]);
+                if (args[index] == "--name")
+                    name = args[++index];
+                else if (args[index] == "--add")
+                    addPins.push_back(resolvePin(cell, args[++index]));
+                else if (args[index] == "--remove")
+                    removePins.push_back(resolvePin(cell, args[++index]));
+                else
+                    argumentError("Usage: openvlsi-cli schematic-update-net <project> <cell> <net> "
+                                  "[--name <name>] [--add <pin>]... [--remove <pin>]...");
+            }
+            openvlsi::ProjectSession session(project);
+            session.execute("schematic-update-net", [&](openvlsi::Project &p) {
+                openvlsi::updateSchematicNet(p, cellId, netId, name, addPins, removePins);
+            });
+            session.save(args[1]);
+            const auto &net = session.project().schematicCells.at(cellId).nets.at(netId);
+            printJson({{"id", net.id}, {"cell", cellId}, {"name", net.name}, {"pins", net.pins}});
+            return 0;
+        }
+
+        if (command == "schematic-remove-net") {
+            expectArguments(args, 4, 4, "schematic-remove-net <project> <cell> <net>");
+            const auto project = openvlsi::Project::load(args[1]);
+            const auto cellId = resolveSchematic(project, args[2]);
+            const auto netId = resolveByIdOrName(project.schematicCells.at(cellId).nets, args[3], "schematic net");
+            openvlsi::ProjectSession session(project);
+            session.execute("schematic-remove-net",
+                            [&](openvlsi::Project &p) { openvlsi::removeSchematicNet(p, cellId, netId); });
+            session.save(args[1]);
+            printJson({{"removed", netId}, {"cell", cellId}});
+            return 0;
+        }
+
+        if (command == "schematic-merge-nets") {
+            expectArguments(args, 5, 5, "schematic-merge-nets <project> <cell> <source-net> <target-net>");
+            const auto project = openvlsi::Project::load(args[1]);
+            const auto cellId = resolveSchematic(project, args[2]);
+            const auto &nets = project.schematicCells.at(cellId).nets;
+            const auto sourceNet = resolveByIdOrName(nets, args[3], "schematic net");
+            const auto targetNet = resolveByIdOrName(nets, args[4], "schematic net");
+            openvlsi::ProjectSession session(project);
+            session.execute("schematic-merge-nets", [&](openvlsi::Project &p) {
+                openvlsi::mergeSchematicNets(p, cellId, sourceNet, targetNet);
+            });
+            session.save(args[1]);
+            const auto &net = session.project().schematicCells.at(cellId).nets.at(targetNet);
+            printJson({{"cell", cellId},
+                       {"source", sourceNet},
+                       {"target", targetNet},
+                       {"name", net.name},
+                       {"pins", net.pins}});
+            return 0;
+        }
+
+        if (command == "schematic-update-instance") {
+            expectArguments(args, 5, static_cast<std::size_t>(-1),
+                            "schematic-update-instance <project> <cell> <instance> [--x <x>] [--y <y>] "
+                            "[--orientation <orientation>]");
+            const auto project = openvlsi::Project::load(args[1]);
+            const auto cellId = resolveSchematic(project, args[2]);
+            const auto instanceId = resolveSchematicInstance(project, cellId, args[3]);
+            openvlsi::SchematicInstanceUpdate update;
+            update.instance = instanceId;
+            for (std::size_t index = 4; index < args.size(); ++index) {
+                if (index + 1 >= args.size())
+                    argumentError("Missing value for " + args[index]);
+                if (args[index] == "--x")
+                    update.x = parseInteger(args[++index], "x");
+                else if (args[index] == "--y")
+                    update.y = parseInteger(args[++index], "y");
+                else if (args[index] == "--orientation")
+                    update.orientation = parseOrientation(args[++index]);
+                else
+                    argumentError("Usage: openvlsi-cli schematic-update-instance <project> <cell> <instance> "
+                                  "[--x <x>] [--y <y>] [--orientation <orientation>]");
+            }
+            openvlsi::ProjectSession session(project);
+            session.execute("schematic-update-instance",
+                            [&](openvlsi::Project &p) { openvlsi::updateSchematicInstances(p, cellId, {update}); });
+            session.save(args[1]);
+            const auto &instance = session.project().schematicCells.at(cellId).instances.at(instanceId);
+            printJson({{"id", instance.id},
+                       {"cell", cellId},
+                       {"name", instance.name},
+                       {"x", instance.x},
+                       {"y", instance.y},
+                       {"orientation", openvlsi::orientationName(instance.orientation)}});
+            return 0;
+        }
+
+        if (command == "schematic-remove-instances") {
+            expectArguments(args, 5, static_cast<std::size_t>(-1),
+                            "schematic-remove-instances <project> <cell> <instance> ...");
+            const auto project = openvlsi::Project::load(args[1]);
+            const auto cellId = resolveSchematic(project, args[2]);
+            std::vector<openvlsi::ObjectId> instanceIds;
+            for (std::size_t index = 3; index < args.size(); ++index)
+                instanceIds.push_back(resolveSchematicInstance(project, cellId, args[index]));
+            openvlsi::ProjectSession session(project);
+            session.execute("schematic-remove-instances",
+                            [&](openvlsi::Project &p) { openvlsi::removeSchematicInstances(p, cellId, instanceIds); });
+            session.save(args[1]);
+            printJson({{"cell", cellId}, {"removed_instances", instanceIds}});
             return 0;
         }
 
@@ -2959,7 +3162,7 @@ int main(int argc, char **argv) {
                        {"layout_quality", quality},
                        {"layout_plan", plan},
                        {"layout_review", review}});
-            return 0;
+            return issues.empty() ? 0 : 1;
         }
 
         if (command == "layout-remove") {
@@ -3044,8 +3247,8 @@ int main(int argc, char **argv) {
             const auto project = openvlsi::Project::load(args[1]);
             const auto cell = resolveLayout(project, args[2]);
             const auto layer = resolveLayer(project, args[3]);
-            const openvlsi::Rect rect{parseInteger(args[4], "x"), parseInteger(args[5], "y"), parseInteger(args[6], "width"),
-                                 parseInteger(args[7], "height")};
+            const openvlsi::Rect rect{parseInteger(args[4], "x"), parseInteger(args[5], "y"),
+                                      parseInteger(args[6], "width"), parseInteger(args[7], "height")};
             openvlsi::ProjectSession session(project);
             openvlsi::ObjectId id = 0;
             session.execute("layout-add-rectangle",
@@ -3065,8 +3268,9 @@ int main(int argc, char **argv) {
             const auto height = args.size() > 7 ? parseInteger(args[7], "height") : openvlsi::Coordinate{1000};
             openvlsi::ProjectSession session(project);
             openvlsi::ObjectId id = 0;
-            session.execute("layout-add-text",
-                            [&](openvlsi::Project &p) { id = openvlsi::addText(p, cell, layer, x, y, args[6], height); });
+            session.execute("layout-add-text", [&](openvlsi::Project &p) {
+                id = openvlsi::addText(p, cell, layer, x, y, args[6], height);
+            });
             session.save(args[1]);
             printJson({{"id", id}, {"cell", cell}, {"layer", layer}, {"text", args[6]}});
             return 0;
@@ -3094,8 +3298,8 @@ int main(int argc, char **argv) {
             const auto project = openvlsi::Project::load(args[1]);
             const auto cell = resolveLayout(project, args[2]);
             const auto layer = resolveLayer(project, args[4]);
-            const openvlsi::Rect rect{parseInteger(args[5], "x"), parseInteger(args[6], "y"), parseInteger(args[7], "width"),
-                                 parseInteger(args[8], "height")};
+            const openvlsi::Rect rect{parseInteger(args[5], "x"), parseInteger(args[6], "y"),
+                                      parseInteger(args[7], "width"), parseInteger(args[8], "height")};
             auto direction = openvlsi::PortDirection::inout;
             auto side = openvlsi::PortSide::left;
             openvlsi::ObjectId net = 0;
@@ -3230,7 +3434,8 @@ int main(int argc, char **argv) {
             const auto cell = resolveLayout(project, args[2]);
             openvlsi::ProjectSession session(project);
             openvlsi::ObjectId id = 0;
-            session.execute("layout-add-net", [&](openvlsi::Project &p) { id = openvlsi::createLayoutNet(p, cell, args[3]); });
+            session.execute("layout-add-net",
+                            [&](openvlsi::Project &p) { id = openvlsi::createLayoutNet(p, cell, args[3]); });
             session.save(args[1]);
             printJson({{"id", id}, {"cell", cell}, {"name", args[3]}});
             return 0;
@@ -3292,8 +3497,9 @@ int main(int argc, char **argv) {
                 argumentError("Select at least one layout shape to duplicate");
             openvlsi::ProjectSession session(project);
             std::vector<openvlsi::ObjectId> created;
-            session.execute("layout-duplicate",
-                            [&](openvlsi::Project &p) { created = openvlsi::duplicateLayoutShapes(p, cell, shapes, dx, dy); });
+            session.execute("layout-duplicate", [&](openvlsi::Project &p) {
+                created = openvlsi::duplicateLayoutShapes(p, cell, shapes, dx, dy);
+            });
             session.save(args[1]);
             printJson({{"cell", cell}, {"shapes", created}});
             return 0;
@@ -3641,8 +3847,8 @@ int main(int argc, char **argv) {
             expectArguments(args, 3, 3, "implementation-top-level-pins <project> <run>");
             const auto project = openvlsi::Project::load(args[1]);
             const auto runId = resolveImplementationRun(project, args[2]);
-            const auto pins = openvlsi::implementationTopLevelPins(
-                project, project.implementationRuns.at(runId), projectRootForCli(args[1]));
+            const auto pins = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(runId),
+                                                                   projectRootForCli(args[1]));
             printJson({{"ok", pins.ok}, {"pins", pins.pins}, {"error", pins.error}});
             return 0;
         }
@@ -3661,7 +3867,7 @@ int main(int argc, char **argv) {
             const auto package = packageForPdk(run.config.pdk);
             if (!package || !package->pdk)
                 throw openvlsi::ProjectError("implementation.pdk",
-                                        "No installed PDK package provides '" + run.config.pdk + "'");
+                                             "No installed PDK package provides '" + run.config.pdk + "'");
             std::vector<openvlsi::Diagnostic> diagnostics;
             const auto platform = openvlsi::resolveImplementationPlatform(*package, run.config.stack, diagnostics);
             auto preparation = openvlsi::prepareImplementationRun(project, run, platform, projectRootForCli(args[1]));
@@ -3677,13 +3883,14 @@ int main(int argc, char **argv) {
             json diagnosticArray = json::array();
             for (const auto &diagnostic : diagnostics)
                 diagnosticArray.push_back(diagnosticJson(diagnostic));
-            printJson({{"ready", preparation.ready},
-                       {"run", implementationSummary(session.project().implementationRuns.at(runId))},
-                       {"run_directory", preparation.runDirectory.generic_string()},
-                       {"scripts", std::move(scripts)},
-                       {"rtl_files", std::move(rtl)},
-                       {"diagnostics", std::move(diagnosticArray)},
-                       {"toolchain", openvlsi::implementationToolchainJson(openvlsi::discoverImplementationToolchain())}});
+            printJson(
+                {{"ready", preparation.ready},
+                 {"run", implementationSummary(session.project().implementationRuns.at(runId))},
+                 {"run_directory", preparation.runDirectory.generic_string()},
+                 {"scripts", std::move(scripts)},
+                 {"rtl_files", std::move(rtl)},
+                 {"diagnostics", std::move(diagnosticArray)},
+                 {"toolchain", openvlsi::implementationToolchainJson(openvlsi::discoverImplementationToolchain())}});
             return 0;
         }
 
@@ -3724,7 +3931,7 @@ int main(int argc, char **argv) {
             const auto package = packageForPdk(run.config.pdk);
             if (!package || !package->pdk)
                 throw openvlsi::ProjectError("implementation.pdk",
-                                        "No installed PDK package provides '" + run.config.pdk + "'");
+                                             "No installed PDK package provides '" + run.config.pdk + "'");
             std::vector<openvlsi::Diagnostic> diagnostics;
             const auto platform = openvlsi::resolveImplementationPlatform(*package, run.config.stack, diagnostics);
             if (!diagnostics.empty()) {
@@ -3797,7 +4004,7 @@ int main(int argc, char **argv) {
             const auto package = packageForPdk(run.config.pdk);
             if (!package || !package->pdk)
                 throw openvlsi::ProjectError("implementation.pdk",
-                                        "No installed PDK package provides '" + run.config.pdk + "'");
+                                             "No installed PDK package provides '" + run.config.pdk + "'");
             std::vector<openvlsi::Diagnostic> diagnostics;
             const auto platform = openvlsi::resolveImplementationPlatform(*package, run.config.stack, diagnostics);
             if (!diagnostics.empty()) {
@@ -3810,7 +4017,8 @@ int main(int argc, char **argv) {
             std::function<void(const std::string &)> logger;
             if (verbose)
                 logger = [](const std::string &chunk) { std::cerr << chunk; };
-            const auto result = openvlsi::mapImplementationRun(run, platform, projectRootForCli(args[1]), output, logger);
+            const auto result =
+                openvlsi::mapImplementationRun(run, platform, projectRootForCli(args[1]), output, logger);
             project.save(args[1]);
             printJson({{"success", result.success},
                        {"error", result.error},
@@ -3821,12 +4029,14 @@ int main(int argc, char **argv) {
 
         if (command == "implementation-log") {
             if (args.size() < 3)
-                argumentError("Usage: openvlsi-cli implementation-log <project> <run> [--stage <stage>] [--tail <lines>]");
+                argumentError(
+                    "Usage: openvlsi-cli implementation-log <project> <run> [--stage <stage>] [--tail <lines>]");
             const auto project = openvlsi::Project::load(args[1]);
             const auto runId = resolveImplementationRun(project, args[2]);
             const auto &run = project.implementationRuns.at(runId);
-            auto stage = run.currentStage == openvlsi::ImplementationStage::created ? openvlsi::ImplementationStage::final
-                                                                               : run.currentStage;
+            auto stage = run.currentStage == openvlsi::ImplementationStage::created
+                             ? openvlsi::ImplementationStage::final
+                             : run.currentStage;
             std::size_t maximumLines = 0;
             for (std::size_t index = 3; index < args.size(); ++index) {
                 const auto &option = args[index];
@@ -3873,7 +4083,8 @@ int main(int argc, char **argv) {
             const auto project = openvlsi::Project::load(args[1]);
             const auto runId = resolveImplementationRun(project, args[2]);
             std::string error;
-            if (!openvlsi::cancelImplementationRun(project.implementationRuns.at(runId), projectRootForCli(args[1]), error))
+            if (!openvlsi::cancelImplementationRun(project.implementationRuns.at(runId), projectRootForCli(args[1]),
+                                                   error))
                 throw openvlsi::ProjectError("implementation.cancel", error);
             printJson({{"run", runId}, {"name", project.implementationRuns.at(runId).name}, {"cancelled", true}});
             return 0;
@@ -3902,9 +4113,9 @@ int main(int argc, char **argv) {
             const auto package = packageForPdk(run.config.pdk);
             if (!package || !package->pdk)
                 throw openvlsi::ProjectError("implementation.pdk",
-                                        "No installed PDK package provides '" + run.config.pdk + "'");
+                                             "No installed PDK package provides '" + run.config.pdk + "'");
             auto imported = openvlsi::importImplementationLayout(project, run, *package, projectRootForCli(args[1]),
-                                                            layoutName, replace);
+                                                                 layoutName, replace);
             project.save(args[1]);
             json response = {{"layout", imported.layout},
                              {"stream", imported.referencePath.generic_string()},
@@ -3922,10 +4133,10 @@ int main(int argc, char **argv) {
             response["instances"] = layout.instances.size();
             json diagnostics = json::array();
             for (const auto &diagnostic : imported.diagnostics) {
-                diagnostics.push_back(
-                    json{{"severity", diagnostic.severity == openvlsi::Diagnostic::Severity::error ? "error" : "warning"},
-                         {"code", diagnostic.code},
-                         {"message", diagnostic.message}});
+                diagnostics.push_back(json{
+                    {"severity", diagnostic.severity == openvlsi::Diagnostic::Severity::error ? "error" : "warning"},
+                    {"code", diagnostic.code},
+                    {"message", diagnostic.message}});
             }
             response["diagnostics"] = std::move(diagnostics);
             printJson(response);
@@ -3951,7 +4162,7 @@ int main(int argc, char **argv) {
             const auto package = packageForPdk(run.config.pdk);
             if (!package || !package->pdk)
                 throw openvlsi::ProjectError("implementation.pdk",
-                                        "No installed PDK package provides '" + run.config.pdk + "'");
+                                             "No installed PDK package provides '" + run.config.pdk + "'");
             std::vector<openvlsi::Diagnostic> diagnostics;
             const auto platform = openvlsi::resolveImplementationPlatform(*package, run.config.stack, diagnostics);
             const auto fatal = std::find_if(diagnostics.begin(), diagnostics.end(), [](const auto &diagnostic) {
@@ -3961,7 +4172,7 @@ int main(int argc, char **argv) {
                 throw openvlsi::ProjectError(fatal->code, fatal->message);
             openvlsi::ProjectSession session(project);
             auto exported = openvlsi::exportImplementationGds(session.project().implementationRuns.at(runId), platform,
-                                                         projectRootForCli(args[1]), output);
+                                                              projectRootForCli(args[1]), output);
             session.save(args[1]);
             json diagnosticArray = json::array();
             for (const auto &diagnostic : exported.diagnostics)
@@ -4222,8 +4433,9 @@ int main(int argc, char **argv) {
             if (schematic == session.project().schematicCells.end())
                 throw openvlsi::ProjectError("simulation.schematic", "Simulation references a missing schematic");
             const auto corners = openvlsi::pdkSimulationCorners(schematic->second.pdk);
-            session.execute("populate simulation corners",
-                            [&](openvlsi::Project &project) { project.simulations.at(simulationId).corners = corners; });
+            session.execute("populate simulation corners", [&](openvlsi::Project &project) {
+                project.simulations.at(simulationId).corners = corners;
+            });
             session.save(args[1]);
             printJson({{"simulation", simulationId}, {"corners", corners.size()}});
             return 0;
@@ -4306,9 +4518,10 @@ int main(int argc, char **argv) {
                 sweep.values.push_back(parseDouble(args[index], "sweep value"));
             session.execute("add simulation sweep", [&](openvlsi::Project &project) {
                 auto &sweeps = project.simulations.at(simulationId).sweeps;
-                const auto found = std::find_if(sweeps.begin(), sweeps.end(), [&](const openvlsi::SimulationSweep &entry) {
-                    return entry.parameter == sweep.parameter;
-                });
+                const auto found =
+                    std::find_if(sweeps.begin(), sweeps.end(), [&](const openvlsi::SimulationSweep &entry) {
+                        return entry.parameter == sweep.parameter;
+                    });
                 if (found == sweeps.end())
                     sweeps.push_back(sweep);
                 else
@@ -4336,7 +4549,8 @@ int main(int argc, char **argv) {
             session.execute("remove simulation sweep", [&](openvlsi::Project &project) {
                 auto &sweeps = project.simulations.at(simulationId).sweeps;
                 const auto before = sweeps.size();
-                std::erase_if(sweeps, [&](const openvlsi::SimulationSweep &entry) { return entry.parameter == args[3]; });
+                std::erase_if(sweeps,
+                              [&](const openvlsi::SimulationSweep &entry) { return entry.parameter == args[3]; });
                 removed = sweeps.size() != before;
             });
             session.save(args[1]);
@@ -4381,8 +4595,9 @@ int main(int argc, char **argv) {
                 } else
                     argumentError("Unknown simulation-monte-carlo option: " + option);
             }
-            session.execute("configure simulation monte carlo",
-                            [&](openvlsi::Project &project) { project.simulations.at(simulationId).monteCarlo = options; });
+            session.execute("configure simulation monte carlo", [&](openvlsi::Project &project) {
+                project.simulations.at(simulationId).monteCarlo = options;
+            });
             session.save(args[1]);
             const auto &stored = session.project().simulations.at(simulationId).monteCarlo;
             printJson({{"simulation", simulationId},
@@ -4427,9 +4642,9 @@ int main(int argc, char **argv) {
             }
             session.execute("add simulation measurement", [&](openvlsi::Project &project) {
                 auto &measurements = project.simulations.at(simulationId).measurements;
-                const auto found =
-                    std::find_if(measurements.begin(), measurements.end(),
-                                 [&](const openvlsi::SimulationMeasurementSpec &entry) { return entry.name == spec.name; });
+                const auto found = std::find_if(
+                    measurements.begin(), measurements.end(),
+                    [&](const openvlsi::SimulationMeasurementSpec &entry) { return entry.name == spec.name; });
                 if (found == measurements.end())
                     measurements.push_back(spec);
                 else
@@ -4486,7 +4701,8 @@ int main(int argc, char **argv) {
                 } else if (option.starts_with("--")) {
                     argumentError("Unknown simulation-experiment option: " + option);
                 } else {
-                    timeout = std::chrono::milliseconds(std::max<openvlsi::Coordinate>(1, parseInteger(option, "timeout")));
+                    timeout =
+                        std::chrono::milliseconds(std::max<openvlsi::Coordinate>(1, parseInteger(option, "timeout")));
                 }
             }
             const auto root = projectRootForCli(args[1]);
@@ -4547,7 +4763,8 @@ int main(int argc, char **argv) {
                 throw openvlsi::ProjectError("simulation.schematic", "Simulation references a missing schematic");
 
             std::vector<std::string> notes;
-            const auto request = openvlsi::simulationRequestForItem(project, simulation, projectRootForCli(args[1]), &notes);
+            const auto request =
+                openvlsi::simulationRequestForItem(project, simulation, projectRootForCli(args[1]), &notes);
             openvlsi::SimulationRunner runner;
             const auto result = runner.run(request, timeout, [](const openvlsi::SimulationProgress &progress) {
                 std::clog << "progress: " << progress.fraction << " " << progress.message << "\n";
@@ -4778,8 +4995,9 @@ int main(int argc, char **argv) {
             }
             openvlsi::ProjectSession session(project);
             openvlsi::ObjectId graphId = 0;
-            session.execute("simulation-graph-add",
-                            [&](openvlsi::Project &p) { graphId = openvlsi::addSimulationGraph(p, simulationId, graph); });
+            session.execute("simulation-graph-add", [&](openvlsi::Project &p) {
+                graphId = openvlsi::addSimulationGraph(p, simulationId, graph);
+            });
             session.save(args[1]);
             const auto &stored = session.project().simulations.at(simulationId);
             for (const auto &entry : stored.graphs) {
@@ -4859,9 +5077,9 @@ int main(int argc, char **argv) {
                     const auto label = separator == std::string::npos ? std::string{} : text.substr(separator + 1);
                     if (runId.empty())
                         argumentError("Overlay run id must not be empty");
-                    const auto found =
-                        std::find_if(updated.overlays.begin(), updated.overlays.end(),
-                                     [&](const openvlsi::SimulationOverlayRun &overlay) { return overlay.runId == runId; });
+                    const auto found = std::find_if(
+                        updated.overlays.begin(), updated.overlays.end(),
+                        [&](const openvlsi::SimulationOverlayRun &overlay) { return overlay.runId == runId; });
                     openvlsi::SimulationOverlayRun overlay{runId, label};
                     if (found == updated.overlays.end())
                         updated.overlays.push_back(std::move(overlay));
@@ -4888,8 +5106,9 @@ int main(int argc, char **argv) {
             }
             openvlsi::ProjectSession session(project);
             const auto graphId = updated.id;
-            session.execute("simulation-graph-update",
-                            [&](openvlsi::Project &p) { openvlsi::updateSimulationGraph(p, simulationId, graphId, updated); });
+            session.execute("simulation-graph-update", [&](openvlsi::Project &p) {
+                openvlsi::updateSimulationGraph(p, simulationId, graphId, updated);
+            });
             session.save(args[1]);
             const auto &stored = session.project().simulations.at(simulationId);
             for (const auto &entry : stored.graphs) {
@@ -4923,8 +5142,9 @@ int main(int argc, char **argv) {
                     found->expression = args[5];
             }
             openvlsi::ProjectSession session(project);
-            session.execute(remove ? "remove graph derived trace" : "add graph derived trace",
-                            [&](openvlsi::Project &p) { openvlsi::updateSimulationGraph(p, simulationId, updated.id, updated); });
+            session.execute(
+                remove ? "remove graph derived trace" : "add graph derived trace",
+                [&](openvlsi::Project &p) { openvlsi::updateSimulationGraph(p, simulationId, updated.id, updated); });
             session.save(args[1]);
             printJson(simulationGraphJson(updated));
             return 0;
@@ -4949,17 +5169,18 @@ int main(int argc, char **argv) {
                         stored && !stored->variant.empty())
                         overlay.label = stored->variant;
                 }
-                const auto found =
-                    std::find_if(updated.overlays.begin(), updated.overlays.end(),
-                                 [&](const openvlsi::SimulationOverlayRun &entry) { return entry.runId == overlay.runId; });
+                const auto found = std::find_if(
+                    updated.overlays.begin(), updated.overlays.end(),
+                    [&](const openvlsi::SimulationOverlayRun &entry) { return entry.runId == overlay.runId; });
                 if (found == updated.overlays.end())
                     updated.overlays.push_back(std::move(overlay));
                 else
                     *found = std::move(overlay);
             }
             openvlsi::ProjectSession session(project);
-            session.execute(remove ? "remove graph overlay" : "add graph overlay",
-                            [&](openvlsi::Project &p) { openvlsi::updateSimulationGraph(p, simulationId, updated.id, updated); });
+            session.execute(remove ? "remove graph overlay" : "add graph overlay", [&](openvlsi::Project &p) {
+                openvlsi::updateSimulationGraph(p, simulationId, updated.id, updated);
+            });
             session.save(args[1]);
             printJson(simulationGraphJson(updated));
             return 0;
@@ -4999,13 +5220,15 @@ int main(int argc, char **argv) {
                         argumentError("Unknown marker option: " + option);
                     }
                 }
-                std::erase_if(updated.markers,
-                              [&](const openvlsi::SimulationGraphMarker &entry) { return entry.label == marker.label; });
+                std::erase_if(updated.markers, [&](const openvlsi::SimulationGraphMarker &entry) {
+                    return entry.label == marker.label;
+                });
                 updated.markers.push_back(std::move(marker));
             }
             openvlsi::ProjectSession session(project);
-            session.execute(remove ? "remove graph marker" : "add graph marker",
-                            [&](openvlsi::Project &p) { openvlsi::updateSimulationGraph(p, simulationId, updated.id, updated); });
+            session.execute(remove ? "remove graph marker" : "add graph marker", [&](openvlsi::Project &p) {
+                openvlsi::updateSimulationGraph(p, simulationId, updated.id, updated);
+            });
             session.save(args[1]);
             printJson(simulationGraphJson(updated));
             return 0;
@@ -5054,8 +5277,9 @@ int main(int argc, char **argv) {
                 applyLimit(args[7], updated.yMax, "y-max");
             openvlsi::ProjectSession session(project);
             const auto graphId = updated.id;
-            session.execute("simulation-graph-limits",
-                            [&](openvlsi::Project &p) { openvlsi::updateSimulationGraph(p, simulationId, graphId, updated); });
+            session.execute("simulation-graph-limits", [&](openvlsi::Project &p) {
+                openvlsi::updateSimulationGraph(p, simulationId, graphId, updated);
+            });
             session.save(args[1]);
             const auto &stored = session.project().simulations.at(simulationId);
             for (const auto &entry : stored.graphs) {
@@ -5192,7 +5416,7 @@ int main(int argc, char **argv) {
                 throw openvlsi::ProjectError("script.timeout", "Simulation script timed out");
             if (result.exitCode != 0)
                 throw openvlsi::ProjectError("script.failed",
-                                        "Simulation script exited with code " + std::to_string(result.exitCode));
+                                             "Simulation script exited with code " + std::to_string(result.exitCode));
             return 0;
         }
 

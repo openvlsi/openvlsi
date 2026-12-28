@@ -146,7 +146,7 @@ class LayoutBuilder {
         if (!parsedDirection || !parsedSide)
             throw ProjectError("openvlsipy.port", "Unknown port direction or side");
         return openvlsi::addPort(*project_, cellId_, name, layerId(layer), Rect{x, y, width, height}, *parsedDirection,
-                            *parsedSide, layoutNet(net), label);
+                                 *parsedSide, layoutNet(net), label);
     }
 
     bool updatePort(const Port &port) { return openvlsi::updatePort(*project_, cellId_, port); }
@@ -294,12 +294,41 @@ class SchematicBuilder {
         return id;
     }
 
-    ObjectId instance(ObjectId symbolId, const std::string &name, Coordinate x = 0, Coordinate y = 0) {
-        return openvlsi::addSchematicInstance(*project_, cellId_, symbolId, name, x, y);
+    ObjectId instance(ObjectId symbolId, const std::string &name, Coordinate x = 0, Coordinate y = 0,
+                      const std::string &orientation = "r0") {
+        return openvlsi::addSchematicInstance(*project_, cellId_, symbolId, name, x, y,
+                                              parseOrientationName(orientation));
     }
 
-    ObjectId net(const std::string &name, const std::vector<ObjectId> &pins, Coordinate x = 0, Coordinate y = 0) {
-        return openvlsi::addNet(*project_, cellId_, name, pins, x, y);
+    ObjectId net(const std::string &name, const std::vector<ObjectId> &pins, Coordinate x = 0, Coordinate y = 0,
+                 bool merge = false) {
+        return openvlsi::addNet(*project_, cellId_, name, pins, x, y, merge);
+    }
+
+    void update_net(ObjectId netId, const std::string &name = {}, const std::vector<ObjectId> &addPins = {},
+                    const std::vector<ObjectId> &removePins = {}) {
+        openvlsi::updateSchematicNet(*project_, cellId_, netId, name, addPins, removePins);
+    }
+
+    void remove_net(ObjectId netId) { openvlsi::removeSchematicNet(*project_, cellId_, netId); }
+
+    void merge_nets(ObjectId sourceNetId, ObjectId targetNetId) {
+        openvlsi::mergeSchematicNets(*project_, cellId_, sourceNetId, targetNetId);
+    }
+
+    void update_instance(ObjectId instanceId, std::optional<Coordinate> x, std::optional<Coordinate> y,
+                         const std::string &orientation = "") {
+        openvlsi::SchematicInstanceUpdate update;
+        update.instance = instanceId;
+        update.x = x;
+        update.y = y;
+        if (!orientation.empty())
+            update.orientation = parseOrientationName(orientation);
+        openvlsi::updateSchematicInstances(*project_, cellId_, {update});
+    }
+
+    void remove_instances(const std::vector<ObjectId> &instanceIds) {
+        openvlsi::removeSchematicInstances(*project_, cellId_, instanceIds);
     }
 
     ObjectId component(const std::string &type, const std::string &name, Coordinate x = 0, Coordinate y = 0,
@@ -331,8 +360,8 @@ class SchematicBuilder {
         if (cell.textSchematic)
             return openvlsi::buildSimulationNetlist(*project_, cellId_);
         return openvlsi::buildSchematicNetlist(*project_, cellId_, nullptr,
-                                          mixed ? SchematicNetlistMode::mixed : SchematicNetlistMode::analog,
-                                          openvlsi::pdkNetlistGeometryScale(cell.pdk));
+                                               mixed ? SchematicNetlistMode::mixed : SchematicNetlistMode::analog,
+                                               openvlsi::pdkNetlistGeometryScale(cell.pdk));
     }
 
     SchematicWrapResult wrap(const std::vector<ObjectId> &instances, const std::string &name = {}) {
@@ -943,8 +972,16 @@ NB_MODULE(openvlsipy, module) {
         .def("pin", &SchematicBuilder::pin, nb::arg("symbol"), nb::arg("name"), nb::arg("direction") = "right",
              nb::arg("x") = 0, nb::arg("y") = 0, nb::arg("width") = 1, nb::arg("width_known") = true)
         .def("instance", &SchematicBuilder::instance, nb::arg("symbol"), nb::arg("name"), nb::arg("x") = 0,
-             nb::arg("y") = 0)
-        .def("net", &SchematicBuilder::net, nb::arg("name"), nb::arg("pins"), nb::arg("x") = 0, nb::arg("y") = 0)
+             nb::arg("y") = 0, nb::arg("orientation") = "r0")
+        .def("net", &SchematicBuilder::net, nb::arg("name"), nb::arg("pins"), nb::arg("x") = 0, nb::arg("y") = 0,
+             nb::arg("merge") = false)
+        .def("update_net", &SchematicBuilder::update_net, nb::arg("net"), nb::arg("name") = "",
+             nb::arg("add_pins") = std::vector<ObjectId>{}, nb::arg("remove_pins") = std::vector<ObjectId>{})
+        .def("remove_net", &SchematicBuilder::remove_net, nb::arg("net"))
+        .def("merge_nets", &SchematicBuilder::merge_nets, nb::arg("source_net"), nb::arg("target_net"))
+        .def("update_instance", &SchematicBuilder::update_instance, nb::arg("instance"), nb::arg("x") = nb::none(),
+             nb::arg("y") = nb::none(), nb::arg("orientation") = "")
+        .def("remove_instances", &SchematicBuilder::remove_instances, nb::arg("instances"))
         .def("component", &SchematicBuilder::component, nb::arg("type"), nb::arg("name") = "", nb::arg("x") = 0,
              nb::arg("y") = 0, nb::arg("parameters") = std::map<std::string, std::string>{})
         .def("set_parameter", &SchematicBuilder::set_parameter, nb::arg("instance"), nb::arg("name"), nb::arg("value"))
@@ -1316,9 +1353,9 @@ NB_MODULE(openvlsipy, module) {
                     throw ProjectError("openvlsipy.schematic", "Schematic does not exist");
                 if (cell->second.textSchematic)
                     return openvlsi::buildSimulationNetlist(project, id);
-                return openvlsi::buildSchematicNetlist(project, id, nullptr,
-                                                  mixed ? SchematicNetlistMode::mixed : SchematicNetlistMode::analog,
-                                                  openvlsi::pdkNetlistGeometryScale(cell->second.pdk));
+                return openvlsi::buildSchematicNetlist(
+                    project, id, nullptr, mixed ? SchematicNetlistMode::mixed : SchematicNetlistMode::analog,
+                    openvlsi::pdkNetlistGeometryScale(cell->second.pdk));
             },
             nb::arg("schematic"), nb::arg("mixed") = false)
         .def_prop_ro("simulations",
@@ -1466,7 +1503,7 @@ NB_MODULE(openvlsipy, module) {
                 if (cell == project.schematicCells.end())
                     throw ProjectError("openvlsipy.schematic", "Schematic cell does not exist");
                 const auto id = openvlsi::createLayoutFromSchematic(project, schematic, name,
-                                                               resolveLayoutStack(cell->second.pdk, stack));
+                                                                    resolveLayoutStack(cell->second.pdk, stack));
                 return LayoutBuilder(project, id);
             },
             nb::arg("schematic"), nb::arg("name") = "", nb::arg("stack") = "", nb::keep_alive<0, 1>())

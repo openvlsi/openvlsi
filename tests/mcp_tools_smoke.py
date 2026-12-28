@@ -179,17 +179,11 @@ def _run_digital_smoke(mcp):
     assert sv_run["state"] == "succeeded", sv_run
     assert sv_run["trace_count"] >= 2, sv_run
     sv_signals = set(sv_run["available_signals"])
-    assert any(name == "clk" or name.endswith(".clk") for name in sv_signals), (
-        sv_run
-    )
-    assert any(name == "q" or name.endswith(".q") for name in sv_signals), (
-        sv_run
-    )
+    assert any(name == "clk" or name.endswith(".clk") for name in sv_signals), sv_run
+    assert any(name == "q" or name.endswith(".q") for name in sv_signals), sv_run
     sv_graphs = mcp.tool("simulation_graph_list", simulation="sv_sim")
     assert sv_graphs and sv_graphs[0]["y_signals"], sv_graphs
-    assert any(name.endswith(".clk") for name in sv_graphs[0]["y_signals"]), (
-        sv_graphs
-    )
+    assert any(name.endswith(".clk") for name in sv_graphs[0]["y_signals"]), sv_graphs
     sv_stored = mcp.tool("simulation_result", simulation="sv_sim")
     assert sv_stored["state"] == "succeeded", sv_stored
     assert sv_stored["time_points"] > 1, sv_stored
@@ -217,9 +211,7 @@ def _create_mixed_fixtures(mcp):
         bus_mode="flatten",
     )
     bus_pins = {pin["name"] for pin in bus_instance["pins"]}
-    assert {"in[0]", "in[1]", "out[0]", "out[1]"}.issubset(bus_pins), (
-        bus_instance
-    )
+    assert {"in[0]", "in[1]", "out[0]", "out[1]"}.issubset(bus_pins), bus_instance
     bus_ports = mcp.tool("schematic_hdl_ports", schematic="bus_buffer")
     assert bus_ports["ports"][0]["width"] == 2, bus_ports
 
@@ -240,9 +232,7 @@ def _create_mixed_fixtures(mcp):
         name="auto_buffer_symbol",
         source_cell="mixed_buffer",
     )
-    assert {pin["name"] for pin in auto_symbol["pins"]} == {"in", "out"}, (
-        auto_symbol
-    )
+    assert {pin["name"] for pin in auto_symbol["pins"]} == {"in", "out"}, auto_symbol
     assert all(pin["width"] == 1 for pin in auto_symbol["pins"]), auto_symbol
     mcp.tool("schematic_create", name="mixed_top")
     mcp.tool(
@@ -335,16 +325,10 @@ def _create_mixed_fixtures(mcp):
     )
     hdl_ports = mcp.tool("schematic_hdl_ports", schematic="mixed_buffer")
     assert hdl_ports["module"] == "mixed_buffer", hdl_ports
-    assert {port["name"] for port in hdl_ports["ports"]} == {"in", "out"}, (
-        hdl_ports
-    )
-    mixed_validation = mcp.tool(
-        "schematic_validate_hierarchy", schematic="mixed_top"
-    )
+    assert {port["name"] for port in hdl_ports["ports"]} == {"in", "out"}, hdl_ports
+    mixed_validation = mcp.tool("schematic_validate_hierarchy", schematic="mixed_top")
     assert mixed_validation["ok"] is True, mixed_validation
-    assert mixed_validation["hdl_instances"][0]["instance"] == "U1", (
-        mixed_validation
-    )
+    assert mixed_validation["hdl_instances"][0]["instance"] == "U1", mixed_validation
 
 
 def _run_mixed_smoke(mcp):
@@ -364,9 +348,7 @@ def _run_mixed_smoke(mcp):
     assert any(
         name == "U1.out" or name.endswith(".U1.out") for name in mixed_signals
     ), mixed_run
-    assert any(name.lower() in {"v(out)", "out"} for name in mixed_signals), (
-        mixed_run
-    )
+    assert any(name.lower() in {"v(out)", "out"} for name in mixed_signals), mixed_run
     sampled = mcp.tool(
         "simulation_trace",
         simulation="mixed_sim",
@@ -385,9 +367,7 @@ def _run_mixed_smoke(mcp):
     )
     bad_probe = mcp.tool("simulation_run", simulation="mixed_bad_probe")
     assert bad_probe["state"] == "succeeded", bad_probe
-    assert any("without v(" in hint for hint in bad_probe.get("hints", [])), (
-        bad_probe
-    )
+    assert any("without v(" in hint for hint in bad_probe.get("hints", [])), bad_probe
 
 
 def _run_analog_smoke(mcp):
@@ -480,9 +460,7 @@ def _run_analog_smoke(mcp):
     )
     names = [series["name"] for series in waveform["series"]]
     assert "slope" in names, waveform
-    assert all(len(series["x"]) <= 65 for series in waveform["series"]), (
-        waveform
-    )
+    assert all(len(series["x"]) <= 65 for series in waveform["series"]), waveform
     spectrum = mcp.tool(
         "simulation_waveform",
         simulation="rc_sim",
@@ -595,15 +573,16 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     build_targets = version.get("build_targets")
     assert isinstance(build_targets, dict), version
     for target_name in ("gui", "python", "openroad"):
-        assert isinstance(build_targets.get(target_name), bool), (target_name, build_targets)
+        assert isinstance(build_targets.get(target_name), bool), (
+            target_name,
+            build_targets,
+        )
 
     pdks = mcp.tool("pdk_info").get("pdks", [])
     if pdks:
         pdk = pdks[0]
         package = pdk["package"]
-        trusted = mcp.tool(
-            "project_set_package_trust", package=pdk["id"], trusted=True
-        )
+        trusted = mcp.tool("project_set_package_trust", package=pdk["id"], trusted=True)
         assert package in trusted["trusted_packages"], trusted
         assert package in mcp.tool("project_summary")["trusted_packages"]
         untrusted = mcp.tool(
@@ -644,26 +623,18 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
             name for name in api["devices"]["names"] if name not in method_names
         )
         device_detail = mcp.tool("layout_api", name=device_name, pdk=pdk["id"])
-        assert "device" in device_detail or "devices" in device_detail, (
-            device_detail
-        )
+        assert "device" in device_detail or "devices" in device_detail, device_detail
         search = mcp.tool("layout_api", query="route")
-        assert any(item["name"] == "route" for item in search["methods"]), (
-            search
-        )
+        assert any(item["name"] == "route" for item in search["methods"]), search
         canonical = api["canonical_example"]
-        validated = mcp.tool(
-            "layout_validate_script", script=canonical, pdk=pdk["id"]
-        )
+        validated = mcp.tool("layout_validate_script", script=canonical, pdk=pdk["id"])
         assert validated["ok"], validated
         bad_script = (
             'layout.plan(devices=["X1"], rows=1)\n'
             'X1 = layout.add("X1", "sg13_lv_nmos", w=20, l=0.13)\n'
             "layout.finish_placement()\n"
         )
-        rejected = mcp.tool(
-            "layout_validate_script", script=bad_script, pdk=pdk["id"]
-        )
+        rejected = mcp.tool("layout_validate_script", script=bad_script, pdk=pdk["id"])
         codes = {item["code"] for item in rejected["diagnostics"]}
         assert "layout.api.device_constructor_misuse" in codes, rejected
         missing_finish = mcp.tool(
@@ -720,9 +691,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         x=200,
         y=0,
     )
-    mcp.tool(
-        "schematic_add_net", cell="ring_test", name="n1", pins=["I1.Y", "I2.A"]
-    )
+    mcp.tool("schematic_add_net", cell="ring_test", name="n1", pins=["I1.Y", "I2.A"])
 
     info = mcp.tool("schematic_info", schematic="ring_test")
     assert len(info["symbols"]) == 2
@@ -816,9 +785,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         schematic="bind_test",
         schematic_device=str(bind_component["instance"]),
     )
-    assert (
-        len(mcp.tool("layout_device_links", cell="bind_layout")["links"]) == 1
-    )
+    assert len(mcp.tool("layout_device_links", cell="bind_layout")["links"]) == 1
     bind_report = mcp.tool(
         "lvs_run",
         layout="bind_layout",
@@ -832,9 +799,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     mcp.tool("layout_unlink_schematic", cell="bind_layout")
     assert mcp.tool("layout_info", cell="bind_layout")["schematic"] is None
     mcp.tool("layout_link_schematic", cell="bind_layout", schematic="bind_test")
-    assert (
-        mcp.tool("layout_info", cell="bind_layout")["schematic"] == "bind_test"
-    )
+    assert mcp.tool("layout_info", cell="bind_layout")["schematic"] == "bind_test"
 
     procedural = mcp.tool("layout_create_procedural", name="proc_test")
     assert procedural["generated"], procedural
@@ -881,8 +846,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         "layout_connectivity", cell=str(procedural["generated_cell"])
     )
     assert any(
-        net["name"] == "A" and len(net["shapes"]) >= 3
-        for net in connectivity["nets"]
+        net["name"] == "A" and len(net["shapes"]) >= 3 for net in connectivity["nets"]
     ), connectivity
     mcp.tool("layout_add_layer", name="Metal1", number=8)
     mcp.tool("layout_add_net", cell="pin_test", name="VIN")
@@ -904,9 +868,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     assert len(layouts["layouts"]) == 1, layouts
     assert layouts["pagination"]["total"] >= 2, layouts
     dry_delete = mcp.tool("layout_delete", layout="pin_test", dry_run=True)
-    assert dry_delete["deleted"] is False and dry_delete["dry_run"] is True, (
-        dry_delete
-    )
+    assert dry_delete["deleted"] is False and dry_delete["dry_run"] is True, dry_delete
     ports = mcp.tool("layout_list_ports", cell="pin_test")["ports"]
     assert len(ports) == 1, ports
     assert ports[0]["direction"] == "input", ports
@@ -1008,23 +970,15 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         assert "help" in topic_help, topic_help
     toolchain = mcp.tool("implementation_toolchain")
     assert (
-        "openroad" in toolchain
-        and "yosys" in toolchain
-        and "klayout" in toolchain
+        "openroad" in toolchain and "yosys" in toolchain and "klayout" in toolchain
     ), toolchain
     symbols = mcp.tool("schematic_list_symbols", query="resistor")
-    assert any(symbol["name"] == "Resistor" for symbol in symbols["symbols"]), (
-        symbols
-    )
+    assert any(symbol["name"] == "Resistor" for symbol in symbols["symbols"]), symbols
 
     mcp.tool("schematic_create", name="alias_symbols")
-    alias_symbol = mcp.tool(
-        "schematic_add_symbol", cell="alias_symbols", name="RES"
-    )
+    alias_symbol = mcp.tool("schematic_add_symbol", cell="alias_symbols", name="RES")
     assert alias_symbol["artwork"] is True, alias_symbol
-    assert {pin["name"] for pin in alias_symbol["pins"]} == {"1", "2"}, (
-        alias_symbol
-    )
+    assert {pin["name"] for pin in alias_symbol["pins"]} == {"1", "2"}, alias_symbol
     mcp.tool(
         "schematic_add_instance",
         cell="alias_symbols",
@@ -1074,12 +1028,8 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         source="* RC\nV1 in 0 PULSE(0 1 1n 1n 1n 10n 20n)\nR1 in out 1k\nC1 out 0 1n\n.end\n",
     )
     assert imported["mode"] == "drawn", imported
-    dry_delete = mcp.tool(
-        "schematic_delete", schematic="agent_import_rc", dry_run=True
-    )
-    assert dry_delete["dry_run"] is True and dry_delete["blocked"] is False, (
-        dry_delete
-    )
+    dry_delete = mcp.tool("schematic_delete", schematic="agent_import_rc", dry_run=True)
+    assert dry_delete["dry_run"] is True and dry_delete["blocked"] is False, dry_delete
 
     _create_mixed_fixtures(mcp)
 
@@ -1305,7 +1255,9 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         text=True,
     )
     assert invalid_cli.returncode != 0, invalid_cli
-    assert "Invalid pin placement side" in (invalid_cli.stdout + invalid_cli.stderr), invalid_cli
+    assert "Invalid pin placement side" in (invalid_cli.stdout + invalid_cli.stderr), (
+        invalid_cli
+    )
     assert stored_pins() == before_invalid, stored_pins()
 
     # Macro parity: MCP `macros` replaces the full list in supplied order;
@@ -1513,7 +1465,9 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     for name in expected_capabilities:
         assert isinstance(capabilities[name]["ready"], bool), capabilities[name]
         assert isinstance(capabilities[name]["missing"], list), capabilities[name]
-        assert capabilities[name]["ready"] == (len(capabilities[name]["missing"]) == 0), (
+        assert capabilities[name]["ready"] == (
+            len(capabilities[name]["missing"]) == 0
+        ), (
             name,
             capabilities[name],
         )
@@ -1527,7 +1481,10 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     cli_doctor_json = json.loads(cli_doctor.stdout)
     assert {entry["name"] for entry in cli_doctor_json["tools"]} == tool_names
     assert set(cli_doctor_json["capabilities"]) == set(capabilities)
-    assert cli_doctor_json["build"].get("build_targets") == doctor["build"]["build_targets"]
+    assert (
+        cli_doctor_json["build"].get("build_targets")
+        == doctor["build"]["build_targets"]
+    )
     cli_doctor_text = subprocess.run(
         [str(OPENVLSI_CLI), "doctor", "--text"], capture_output=True, text=True
     )
@@ -1557,21 +1514,25 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
         cli_doctor_strict.stdout[:400],
     )
 
-    # Recovery: a malformed sidecar file is quarantined instead of
-    # preventing the project from opening.
+    # Recovery: project_open(recover=true) is a non-destructive in-memory
+    # salvage; project_repair backs up files and persists the repaired project.
     (project / "sch" / "broken.ovsch").write_text(
         '{"type":"text","pdk":"generic","text":"* broken"}'
     )
     reopened = mcp.tool("project_open", path=str(project), recover=True)
-    assert reopened.get("quarantined_files"), reopened
-    assert not (project / "sch" / "broken.ovsch").exists()
+    assert reopened.get("skipped_files"), reopened
+    assert (project / "sch" / "broken.ovsch").exists()
 
     (project / "sch" / "broken2.ovsch").write_text(
         '{"type":"text","pdk":"generic","text":"* broken again"}'
     )
     repaired = mcp.tool("project_repair")
     assert repaired.get("repaired") is True, repaired
-    assert repaired.get("quarantined_files"), repaired
+    assert repaired.get("skipped_files"), repaired
+    assert repaired.get("backup_directory"), repaired
+    backup_dir = Path(repaired["backup_directory"])
+    assert backup_dir.is_dir() and (backup_dir / "project.ovpro").is_file(), repaired
+    assert not (project / "sch" / "broken2.ovsch").exists()
 
     # Project-aware model validation reports missing include files.
     mcp.tool(
@@ -1617,9 +1578,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     paged_info = mcp.tool("schematic_info", cell="ports_test", limit=1)
     assert len(paged_info["parameters"]) <= 1, paged_info
     assert paged_info["pagination"]["parameters"]["total"] >= 1, paged_info
-    removed = mcp.tool(
-        "schematic_remove_cell_parameter", cell="ports_test", name="R"
-    )
+    removed = mcp.tool("schematic_remove_cell_parameter", cell="ports_test", name="R")
     assert removed["removed"] is True, removed
 
     mcp.tool("schematic_create", name="pin_test")
@@ -1634,6 +1593,130 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
     assert pin["pins"], pin
     pin_netlist = mcp.tool("schematic_netlist", schematic="pin_test")
     assert pin_netlist["ports"] == ["P1"], pin_netlist
+
+    # Net/instance editing tools: conflict handling, merge, update, removal.
+    mcp.tool("schematic_create", name="edit_ops")
+    for symbol_name in ("block_a", "block_b"):
+        mcp.tool(
+            "schematic_add_symbol",
+            cell="edit_ops",
+            name=symbol_name,
+            pins=[
+                {"name": "A", "x": 0, "y": 0, "direction": "left"},
+                {"name": "Y", "x": 100, "y": 0, "direction": "right"},
+                {"name": "Z", "x": 50, "y": 100, "direction": "up"},
+            ],
+        )
+    mcp.tool(
+        "schematic_add_instance",
+        cell="edit_ops",
+        symbol="block_a",
+        name="R1",
+        x=0,
+        y=0,
+        orientation="r90",
+    )
+    mcp.tool(
+        "schematic_add_instance",
+        cell="edit_ops",
+        symbol="block_b",
+        name="R2",
+        x=200,
+        y=0,
+    )
+    net_a = mcp.tool(
+        "schematic_add_net", schematic="edit_ops", name="net_a", pins=["R1.A", "R2.A"]
+    )
+    net_b = mcp.tool(
+        "schematic_add_net", schematic="edit_ops", name="net_b", pins=["R1.Y", "R2.Y"]
+    )
+    conflict = mcp.tool_error(
+        "schematic_add_net",
+        cell="edit_ops",
+        name="net_conflict",
+        pins=["R1.Y", "R1.A"],
+    )
+    assert "pin_conflict" in conflict or "already belong" in conflict, conflict
+    renamed = mcp.tool(
+        "schematic_update_net",
+        schematic="edit_ops",
+        net=net_a["id"],
+        name="mid",
+        remove_pins=["R2.A"],
+        add_pins=["R1.Z"],
+    )
+    assert renamed["name"] == "mid" and len(renamed["pins"]) == 2, renamed
+    merged = mcp.tool(
+        "schematic_merge_nets",
+        cell="edit_ops",
+        source_net=net_b["id"],
+        target_net=net_a["id"],
+    )
+    assert len(merged["pins"]) == 4, merged
+    updated = mcp.tool(
+        "schematic_update_instances",
+        cell="edit_ops",
+        instances=[{"instance": "R1", "x": 40, "y": 20, "orientation": "mx"}],
+    )
+    assert updated["instances"][0]["orientation"] == "mx", updated
+    assert updated["instances"][0]["x"] == 40, updated
+    removed_instances = mcp.tool(
+        "schematic_remove_instances", cell="edit_ops", instances=["R2"]
+    )
+    assert removed_instances["removed_instances"], removed_instances
+    removed_net = mcp.tool("schematic_remove_net", cell="edit_ops", net=net_a["id"])
+    assert removed_net["removed"] == net_a["id"], removed_net
+    edit_info = mcp.tool("schematic_info", schematic="edit_ops")
+    assert len(edit_info["instances"]) == 1 and edit_info["nets"] == [], edit_info
+
+    # CLI batch executor: dry-run, checkpointed save, undo, and redo.
+    batch_spec = json.dumps(
+        [{"op": "schematic_create_cell", "args": {"name": "batch_cell"}}]
+    )
+    dry_batch = subprocess.run(
+        [str(OPENVLSI_CLI), "batch", str(project), "-", "--dry-run"],
+        input=batch_spec,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    dry_json = json.loads(dry_batch.stdout)
+    assert dry_json["ok"] is True and dry_json["dry_run"] is True, dry_json
+    assert not any(
+        cell["name"] == "batch_cell"
+        for cell in mcp.tool("project_summary")["schematics"]
+    )
+    applied_batch = subprocess.run(
+        [str(OPENVLSI_CLI), "batch", str(project), "-"],
+        input=batch_spec,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    applied_json = json.loads(applied_batch.stdout)
+    assert applied_json["ok"] is True and applied_json.get("checkpoint"), applied_json
+    assert any(
+        cell["name"] == "batch_cell"
+        for cell in mcp.tool("project_summary")["schematics"]
+    )
+    subprocess.run(
+        [str(OPENVLSI_CLI), "project-undo", str(project)],
+        check=True,
+        capture_output=True,
+    )
+    assert not any(
+        cell["name"] == "batch_cell"
+        for cell in mcp.tool("project_summary")["schematics"]
+    )
+    subprocess.run(
+        [str(OPENVLSI_CLI), "project-redo", str(project)],
+        check=True,
+        capture_output=True,
+    )
+    assert any(
+        cell["name"] == "batch_cell"
+        for cell in mcp.tool("project_summary")["schematics"]
+    )
 
     # A mutation whose automatic save fails must be reported and rolled
     # back instead of leaving the server unable to save anything.
@@ -1678,9 +1761,7 @@ def _run_fast_suite(mcp: MCP, project: Path, temporary: str) -> None:
 
     paged_summary = mcp.tool("project_summary", limit=1)
     assert len(paged_summary["schematics"]) <= 1, paged_summary
-    assert paged_summary["pagination"]["schematics"]["total"] >= 1, (
-        paged_summary
-    )
+    assert paged_summary["pagination"]["schematics"]["total"] >= 1, paged_summary
     chunk = mcp.call(
         "resources/read", {"uri": "openvlsi://project/json?offset=0&limit=64"}
     )
@@ -1719,13 +1800,19 @@ def _run_external_suite(mcp: MCP, *, create_fixtures: bool) -> None:
 
     missing = missing_tools(("iverilog", "vvp"))
     if missing:
-        skip("digital simulation smoke", "missing external tool(s): " + ", ".join(missing))
+        skip(
+            "digital simulation smoke",
+            "missing external tool(s): " + ", ".join(missing),
+        )
     else:
         _run_digital_smoke(mcp)
 
     missing = missing_tools(("iverilog", "vvp", "ngspice"))
     if missing:
-        skip("mixed-signal simulation smoke", "missing external tool(s): " + ", ".join(missing))
+        skip(
+            "mixed-signal simulation smoke",
+            "missing external tool(s): " + ", ".join(missing),
+        )
     else:
         _run_mixed_smoke(mcp)
 
@@ -1792,7 +1879,9 @@ def _run_external_suite(mcp: MCP, *, create_fixtures: bool) -> None:
             )
             restricted_doctor = restricted.tool("openvlsi_doctor")
             restricted_caps = restricted_doctor["capabilities"]
-            assert restricted_caps["simulation_digital"]["ready"] is False, restricted_doctor
+            assert restricted_caps["simulation_digital"]["ready"] is False, (
+                restricted_doctor
+            )
             assert {"iverilog", "vvp"}.issubset(
                 set(restricted_caps["simulation_digital"]["missing"])
             ), restricted_doctor
@@ -1837,7 +1926,10 @@ def main(argv: list[str] | None = None) -> int:
     cli_targets = cli_version.get("build_targets")
     assert isinstance(cli_targets, dict), cli_version
     for target_name in ("gui", "python", "openroad"):
-        assert isinstance(cli_targets.get(target_name), bool), (target_name, cli_targets)
+        assert isinstance(cli_targets.get(target_name), bool), (
+            target_name,
+            cli_targets,
+        )
 
     with tempfile.TemporaryDirectory(prefix="openvlsi-mcp-smoke-") as temporary:
         project = Path(temporary) / "project"
@@ -1854,7 +1946,10 @@ def main(argv: list[str] | None = None) -> int:
             if run_external:
                 _run_external_suite(mcp, create_fixtures=not run_fast)
             else:
-                skip("digital simulation smoke", "excluded by --suite fast (requires iverilog and vvp)")
+                skip(
+                    "digital simulation smoke",
+                    "excluded by --suite fast (requires iverilog and vvp)",
+                )
                 skip(
                     "mixed-signal simulation smoke",
                     "excluded by --suite fast (requires iverilog, vvp, and ngspice)",

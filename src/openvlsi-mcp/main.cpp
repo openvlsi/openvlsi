@@ -185,9 +185,8 @@ void addTrustedPackage(openvlsi::Project &project, const std::string &package) {
 }
 
 void removeTrustedPackage(openvlsi::Project &project, const std::string &package) {
-    project.trustedPackages.erase(
-        std::remove(project.trustedPackages.begin(), project.trustedPackages.end(), package),
-        project.trustedPackages.end());
+    project.trustedPackages.erase(std::remove(project.trustedPackages.begin(), project.trustedPackages.end(), package),
+                                  project.trustedPackages.end());
 }
 
 double numberValue(const json &value, const char *name) {
@@ -224,8 +223,9 @@ std::vector<openvlsi::LayoutPoint> parsePoints(const json &arguments) {
 
 openvlsi::Orientation parseOrientation(const std::string &text) {
     static const std::map<std::string, openvlsi::Orientation> values = {
-        {"r0", openvlsi::Orientation::r0},     {"r90", openvlsi::Orientation::r90},  {"r180", openvlsi::Orientation::r180},
-        {"r270", openvlsi::Orientation::r270}, {"mx", openvlsi::Orientation::mx},    {"my", openvlsi::Orientation::my},
+        {"r0", openvlsi::Orientation::r0},     {"r90", openvlsi::Orientation::r90},
+        {"r180", openvlsi::Orientation::r180}, {"r270", openvlsi::Orientation::r270},
+        {"mx", openvlsi::Orientation::mx},     {"my", openvlsi::Orientation::my},
         {"m45", openvlsi::Orientation::m45},   {"m135", openvlsi::Orientation::m135}};
     const auto it = values.find(text);
     if (it == values.end())
@@ -271,7 +271,7 @@ openvlsi::ObjectId resolveSchematic(const openvlsi::Project &project, const json
 }
 
 openvlsi::ObjectId resolveSchematicArgument(const openvlsi::Project &project, const json &arguments,
-                                       std::initializer_list<const char *> keys) {
+                                            std::initializer_list<const char *> keys) {
     for (const auto *key : keys) {
         const auto value = arguments.find(key);
         if (value != arguments.end() && !value->is_null())
@@ -405,6 +405,17 @@ openvlsi::ObjectId resolvePin(const openvlsi::SchematicCell &cell, const json &v
     if (matches.size() > 1)
         throw ToolError("Pin name is ambiguous; use <instance>.<pin> or <symbol>.<pin>: " + text);
     throw ToolError("Unknown pin: " + text);
+}
+
+std::vector<openvlsi::ObjectId> resolvePinArray(const openvlsi::SchematicCell &cell, const json &value,
+                                                const char *name) {
+    if (!value.is_array())
+        throw ToolError(std::string("Argument '") + name + "' must be an array of pin ids or names.");
+    std::vector<openvlsi::ObjectId> pins;
+    pins.reserve(value.size());
+    for (const auto &pin : value)
+        pins.push_back(resolvePin(cell, pin));
+    return pins;
 }
 
 json symbolJson(const openvlsi::Symbol &symbol) {
@@ -585,7 +596,7 @@ std::optional<PageRequest> pageFromUri(const std::string &uri) {
 // object ids and remapping every layer, net, shape, port, instance, planned
 // device, and connection reference.
 std::vector<openvlsi::ObjectId> mergeImportedLayoutProject(openvlsi::Project &target, const openvlsi::Project &imported,
-                                                      const std::string &namePrefix) {
+                                                           const std::string &namePrefix) {
     if (imported.layoutCells.empty())
         return {};
     auto nextId = target.nextId();
@@ -829,11 +840,11 @@ json helpJson(const std::string &requestedTopic) {
         {"analog-layout",
          {{"summary", "Build compact procedural analog layouts with composition handles, constraints, and cell "
                       "generators, then verify area utilization, LVS, DRC, and PEX."},
-          {"tools", json::array({"layout_api", "layout_validate_script", "layout_create_procedural",
-                                 "layout_set_script", "layout_regenerate", "layout_get_script", "layout_info",
-                                 "layout_review", "layout_link_schematic", "layout_unlink_schematic",
-                                 "layout_bind_device", "layout_unbind_device", "layout_device_links", "lvs_run",
-                                 "drc_run", "pex_run"})},
+          {"tools",
+           json::array({"layout_api", "layout_validate_script", "layout_create_procedural", "layout_set_script",
+                        "layout_regenerate", "layout_get_script", "layout_info", "layout_review",
+                        "layout_link_schematic", "layout_unlink_schematic", "layout_bind_device",
+                        "layout_unbind_device", "layout_device_links", "lvs_run", "drc_run", "pex_run"})},
           {"steps",
            json::array({"Call layout_api(pdk=...) to list device names, then layout_api(name=\"device\") and "
                         "layout_api(class_name=\"Layout\") to inspect exact signatures and documentation. Use "
@@ -915,13 +926,12 @@ json helpJson(const std::string &requestedTopic) {
         {"digital",
          {{"summary", "Create SystemVerilog source/testbench cells, simulate them with Icarus Verilog, then run "
                       "Yosys synthesis and OpenROAD physical stages to a final GDS."},
-          {"tools",
-           json::array({"schematic_create_systemverilog", "schematic_set_text", "schematic_hdl_ports",
-                        "schematic_add_hdl_instance", "simulation_create", "simulation_run", "simulation_result",
-                        "implementation_create", "implementation_update", "implementation_prepare",
-                        "implementation_map", "implementation_run", "implementation_status",
-                        "implementation_top_level_pins", "implementation_log", "implementation_import_layout",
-                        "implementation_export_gds", "lvs_run", "drc_run"})},
+          {"tools", json::array({"schematic_create_systemverilog", "schematic_set_text", "schematic_hdl_ports",
+                                 "schematic_add_hdl_instance", "simulation_create", "simulation_run",
+                                 "simulation_result", "implementation_create", "implementation_update",
+                                 "implementation_prepare", "implementation_map", "implementation_run",
+                                 "implementation_status", "implementation_top_level_pins", "implementation_log",
+                                 "implementation_import_layout", "implementation_export_gds", "lvs_run", "drc_run"})},
           {"steps",
            json::array({"schematic_create_systemverilog(name=\"top\", text=\"module top(...); ... endmodule\") for RTL",
                         "schematic_create_systemverilog(name=\"top_tb\", text=\"...\") for a self-checking or "
@@ -940,12 +950,11 @@ json helpJson(const std::string &requestedTopic) {
         {"implementation",
          {{"summary", "Drive an RTL-to-GDS run through Yosys and OpenROAD, inspect metrics, import the final DEF, "
                       "and stream a merged GDS."},
-          {"tools",
-           json::array({"implementation_create", "implementation_update", "implementation_list",
-                        "implementation_status", "implementation_top_level_pins", "implementation_toolchain",
-                        "implementation_prepare", "implementation_map", "implementation_run", "implementation_log",
-                        "implementation_cancel", "implementation_import_layout", "implementation_export_gds",
-                        "implementation_delete"})},
+          {"tools", json::array({"implementation_create", "implementation_update", "implementation_list",
+                                 "implementation_status", "implementation_top_level_pins", "implementation_toolchain",
+                                 "implementation_prepare", "implementation_map", "implementation_run",
+                                 "implementation_log", "implementation_cancel", "implementation_import_layout",
+                                 "implementation_export_gds", "implementation_delete"})},
           {"notes", json::array({"Stages: elaboration, synthesis, floorplan, placement, cts, routing, final.",
                                  "implementation_run defaults to synthesis through final; use from/to to "
                                  "run one stage or resume from a checkpoint.",
@@ -1048,8 +1057,7 @@ json buildJson(const std::filesystem::path &executablePath) {
             {"build_time", info.buildTime},
             {"build_type", info.buildType},
             {"executable", executablePath.string()},
-            {"build_targets",
-             {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
+            {"build_targets", {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
             {"features", info.features}};
 }
 
@@ -1315,7 +1323,8 @@ json experimentPointJson(const openvlsi::ExperimentPoint &point) {
     return result;
 }
 
-openvlsi::ObjectId resolveLayoutCell(const openvlsi::Project &project, const json &arguments, const char *key = "cell") {
+openvlsi::ObjectId resolveLayoutCell(const openvlsi::Project &project, const json &arguments,
+                                     const char *key = "cell") {
     return lookupByIdOrName(project.layoutCells, requiredValue(arguments, key), "layout cell");
 }
 
@@ -1361,7 +1370,7 @@ json implementationRunSummaryJson(const openvlsi::ImplementationRun &run) {
 }
 
 openvlsi::ImplementationStage implementationStageArgument(const json &arguments, const char *key,
-                                                     openvlsi::ImplementationStage fallback) {
+                                                          openvlsi::ImplementationStage fallback) {
     const auto it = arguments.find(key);
     if (it == arguments.end() || it->is_null())
         return fallback;
@@ -1904,9 +1913,9 @@ void applyGraphArguments(openvlsi::SimulationGraph &graph, const json &arguments
             openvlsi::SimulationDerivedTrace trace;
             trace.name = requiredString(entry, "name");
             trace.expression = requiredString(entry, "expression");
-            const auto found =
-                std::find_if(graph.derivedTraces.begin(), graph.derivedTraces.end(),
-                             [&](const openvlsi::SimulationDerivedTrace &existing) { return existing.name == trace.name; });
+            const auto found = std::find_if(
+                graph.derivedTraces.begin(), graph.derivedTraces.end(),
+                [&](const openvlsi::SimulationDerivedTrace &existing) { return existing.name == trace.name; });
             if (found == graph.derivedTraces.end())
                 graph.derivedTraces.push_back(std::move(trace));
             else
@@ -1949,8 +1958,9 @@ void applyGraphArguments(openvlsi::SimulationGraph &graph, const json &arguments
                 marker.y = entry.at("y").get<double>();
                 marker.hasY = true;
             }
-            std::erase_if(graph.markers,
-                          [&](const openvlsi::SimulationGraphMarker &existing) { return existing.label == marker.label; });
+            std::erase_if(graph.markers, [&](const openvlsi::SimulationGraphMarker &existing) {
+                return existing.label == marker.label;
+            });
             graph.markers.push_back(std::move(marker));
         }
     }
@@ -2009,7 +2019,7 @@ agentsdk::mcp::tool_result jsonResult(const json &value, bool isError = false) {
 class OpenVLSIMcpServer {
   public:
     OpenVLSIMcpServer(std::optional<std::filesystem::path> projectPath, std::filesystem::path executablePath,
-                 bool recover = false)
+                      bool recover = false)
         : executablePath_(std::move(executablePath)) {
         if (!projectPath)
             return;
@@ -2213,9 +2223,10 @@ class OpenVLSIMcpServer {
             throw ToolError("No project is open.");
         json result = json::array();
         for (const auto &diagnostic : session_->project().validate()) {
-            json item = {{"severity", diagnostic.severity == openvlsi::Diagnostic::Severity::error ? "error" : "warning"},
-                         {"code", diagnostic.code},
-                         {"message", diagnostic.message}};
+            json item = {
+                {"severity", diagnostic.severity == openvlsi::Diagnostic::Severity::error ? "error" : "warning"},
+                {"code", diagnostic.code},
+                {"message", diagnostic.message}};
             if (diagnostic.object)
                 item["object"] = *diagnostic.object;
             result.push_back(std::move(item));
@@ -2314,8 +2325,9 @@ class OpenVLSIMcpServer {
             const auto currentStamp = projectStateStamp(projectPath_);
             if (currentStamp != projectStamp_) {
                 if (session_->dirty())
-                    throw ToolError("Project changed outside openvlsi-mcp while local changes are pending; save or reopen "
-                                    "the project before mutating it.");
+                    throw ToolError(
+                        "Project changed outside openvlsi-mcp while local changes are pending; save or reopen "
+                        "the project before mutating it.");
                 session_->replaceProject(openvlsi::Project::load(projectPath_), false);
                 projectStamp_ = projectStateStamp(projectPath_);
             }
@@ -2510,12 +2522,10 @@ class OpenVLSIMcpServer {
                          {"line", 1},
                          {"column", 1},
                          {"code", "layout.contract.existing_layout"},
-                         {"message",
-                          "A procedural layout named '" + layoutName +
-                              "' already exists. Update it instead of creating a duplicate."},
-                         {"suggestion",
-                          "Call layout_set_script(layout=\"" + layoutName +
-                              "\", script=...) then layout_regenerate(layout=\"" + layoutName + "\")."},
+                         {"message", "A procedural layout named '" + layoutName +
+                                         "' already exists. Update it instead of creating a duplicate."},
+                         {"suggestion", "Call layout_set_script(layout=\"" + layoutName +
+                                            "\", script=...) then layout_regenerate(layout=\"" + layoutName + "\")."},
                          {"signature", "layout_set_script(layout, script) then layout_regenerate(layout)"}});
                 }
             }
@@ -2582,8 +2592,10 @@ class OpenVLSIMcpServer {
             auto result = summary();
             if (!report.warnings.empty())
                 result["warnings"] = report.warnings;
-            if (!report.quarantinedFiles.empty())
-                result["quarantined_files"] = report.quarantinedFiles;
+            if (!report.skippedFiles.empty())
+                result["skipped_files"] = report.skippedFiles;
+            if (!report.adoptedFiles.empty())
+                result["adopted_files"] = report.adoptedFiles;
             return result;
         }
         if (name == "project_repair") {
@@ -2594,19 +2606,20 @@ class OpenVLSIMcpServer {
                 path = std::filesystem::path(requiredString(arguments, "path"));
             if (path.empty())
                 throw ToolError("Missing required argument: path (project is not open).");
-            openvlsi::ProjectLoadOptions options;
-            options.recover = true;
-            openvlsi::ProjectLoadReport report;
-            auto project = openvlsi::Project::load(path, options, &report);
-            session_ = std::make_unique<openvlsi::ProjectSession>(std::move(project));
-            projectPath_ = path;
+            const auto repaired = openvlsi::repairProject(path);
+            if (!repaired.ok)
+                throw ToolError(repaired.error.empty() ? "Project repair failed" : repaired.error);
+            const auto root = openvlsi::projectRootDirectory(path);
+            session_ = std::make_unique<openvlsi::ProjectSession>(openvlsi::Project::load(root));
+            projectPath_ = root;
             projectStamp_ = projectStateStamp(projectPath_);
-            session_->save(projectPath_);
             startupWarning_.clear();
             auto result = summary();
             result["repaired"] = true;
-            result["warnings"] = report.warnings;
-            result["quarantined_files"] = report.quarantinedFiles;
+            result["warnings"] = repaired.warnings;
+            result["skipped_files"] = repaired.quarantinedFiles;
+            result["adopted_files"] = repaired.adoptedFiles;
+            result["backup_directory"] = repaired.backupDirectory;
             return result;
         }
         if (name == "project_summary")
@@ -2626,15 +2639,15 @@ class OpenVLSIMcpServer {
             openvlsi::ProjectLoadReport report;
             session_->replaceProject(openvlsi::Project::load(projectPath_, options, &report), false);
             projectStamp_ = projectStateStamp(projectPath_);
-            if (recover) {
-                session_->save(projectPath_);
+            if (recover)
                 startupWarning_.clear();
-            }
             auto result = summary();
             if (!report.warnings.empty())
                 result["warnings"] = report.warnings;
-            if (!report.quarantinedFiles.empty())
-                result["quarantined_files"] = report.quarantinedFiles;
+            if (!report.skippedFiles.empty())
+                result["skipped_files"] = report.skippedFiles;
+            if (!report.adoptedFiles.empty())
+                result["adopted_files"] = report.adoptedFiles;
             return result;
         }
 
@@ -2649,12 +2662,18 @@ class OpenVLSIMcpServer {
                 else
                     removeTrustedPackage(project, package);
             });
-            return {{"package", package},
-                    {"trusted", trusted},
-                    {"trusted_packages", session.project().trustedPackages}};
+            return {
+                {"package", package}, {"trusted", trusted}, {"trusted_packages", session.project().trustedPackages}};
         }
-        if (name == "project_validate")
-            return {{"valid", session.project().validate().empty()}, {"diagnostics", diagnostics()}};
+        if (name == "project_validate") {
+            const auto all = session.project().validate();
+            bool hasWarnings = false;
+            for (const auto &diagnostic : all)
+                if (diagnostic.severity == openvlsi::Diagnostic::Severity::warning)
+                    hasWarnings = true;
+            return {
+                {"valid", !openvlsi::hasErrors(all)}, {"has_warnings", hasWarnings}, {"diagnostics", diagnostics()}};
+        }
         if (name == "project_undo") {
             const bool changed = session.undo();
             return {{"changed", changed}};
@@ -2833,7 +2852,8 @@ class OpenVLSIMcpServer {
                     "tools (tools/capabilities, ngspice, iverilog, vvp) and PDK paths.";
                 suggested.push_back(
                     {{"tool", "schematic_validate"}, {"arguments", {{"schematic", schematic->second.name}}}});
-                suggested.push_back({{"tool", "openvlsi_doctor"}, {"arguments", {{"schematic", schematic->second.name}}}});
+                suggested.push_back(
+                    {{"tool", "openvlsi_doctor"}, {"arguments", {{"schematic", schematic->second.name}}}});
                 suggested.push_back({{"tool", "simulation_signals"}, {"arguments", {{"simulation", simulation.name}}}});
             } else {
                 suggested.push_back({{"tool", "simulation_trace"}, {"arguments", {{"simulation", simulation.name}}}});
@@ -2910,7 +2930,8 @@ class OpenVLSIMcpServer {
                 results.push_back(experimentPointJson(point));
                 if (!store || projectRootPath().empty())
                     continue;
-                const auto request = openvlsi::simulationRequestForItem(session.project(), simulation, projectRootPath());
+                const auto request =
+                    openvlsi::simulationRequestForItem(session.project(), simulation, projectRootPath());
                 openvlsi::SimulationRunContext context;
                 context.projectRoot = projectRootPath();
                 context.projectIdentity = session.project().identity;
@@ -3044,8 +3065,8 @@ class OpenVLSIMcpServer {
             for (const auto &trace : stored->result.traces) {
                 if (!selected.empty() && trace.name != selected)
                     continue;
-                measurements.push_back(
-                    measurementJson(openvlsi::measureSignal(trace, stored->result.time, threshold, start, settleTolerance)));
+                measurements.push_back(measurementJson(
+                    openvlsi::measureSignal(trace, stored->result.time, threshold, start, settleTolerance)));
             }
             json declarative = json::array();
             if (const auto simulation = session.project().simulations.find(id);
@@ -3365,7 +3386,8 @@ class OpenVLSIMcpServer {
             if (dryRun)
                 return {{"id", id},         {"name", script.name}, {"path", script.path},
                         {"deleted", false}, {"dry_run", true},     {"purge", purge}};
-            session.execute("mcp simulation-script-delete", [&](openvlsi::Project &project) { project.reports.erase(id); });
+            session.execute("mcp simulation-script-delete",
+                            [&](openvlsi::Project &project) { project.reports.erase(id); });
             if (purge) {
                 std::error_code status;
                 std::filesystem::remove(projectReportPath(projectRootPath(), script), status);
@@ -3911,12 +3933,51 @@ class OpenVLSIMcpServer {
             const auto netName = optionalString(arguments, "name");
             const auto x = optionalInteger(arguments, "x").value_or(0);
             const auto y = optionalInteger(arguments, "y").value_or(0);
+            const bool merge = optionalBoolean(arguments, "merge", false);
             openvlsi::ObjectId netId = 0;
-            session.execute("mcp schematic-add-net",
-                            [&](openvlsi::Project &project) { netId = openvlsi::addNet(project, cellId, netName, pins, x, y); });
+            session.execute("mcp schematic-add-net", [&](openvlsi::Project &project) {
+                netId = openvlsi::addNet(project, cellId, netName, pins, x, y, merge);
+            });
             const auto &net = session.project().schematicCells.at(cellId).nets.at(netId);
             return {{"id", net.id},     {"cell", cellId}, {"name", net.name},
                     {"pins", net.pins}, {"x", net.x},     {"y", net.y}};
+        }
+        if (name == "schematic_update_net") {
+            const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
+            const auto &cell = session.project().schematicCells.at(cellId);
+            const auto netId = lookupByIdOrName(cell.nets, requiredValue(arguments, "net"), "schematic net");
+            const auto newName = optionalString(arguments, "name");
+            std::vector<openvlsi::ObjectId> addPins;
+            std::vector<openvlsi::ObjectId> removePins;
+            if (const auto it = arguments.find("add_pins"); it != arguments.end() && !it->is_null())
+                addPins = resolvePinArray(cell, *it, "add_pins");
+            if (const auto it = arguments.find("remove_pins"); it != arguments.end() && !it->is_null())
+                removePins = resolvePinArray(cell, *it, "remove_pins");
+            session.execute("mcp schematic-update-net", [&](openvlsi::Project &project) {
+                openvlsi::updateSchematicNet(project, cellId, netId, newName, addPins, removePins);
+            });
+            const auto &net = session.project().schematicCells.at(cellId).nets.at(netId);
+            return {{"id", net.id}, {"cell", cellId}, {"name", net.name}, {"pins", net.pins}};
+        }
+        if (name == "schematic_remove_net") {
+            const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
+            const auto netId = lookupByIdOrName(session.project().schematicCells.at(cellId).nets,
+                                                requiredValue(arguments, "net"), "schematic net");
+            session.execute("mcp schematic-remove-net",
+                            [&](openvlsi::Project &project) { openvlsi::removeSchematicNet(project, cellId, netId); });
+            return {{"removed", netId}, {"cell", cellId}};
+        }
+        if (name == "schematic_merge_nets") {
+            const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
+            const auto &nets = session.project().schematicCells.at(cellId).nets;
+            const auto sourceNet = lookupByIdOrName(nets, requiredValue(arguments, "source_net"), "schematic net");
+            const auto targetNet = lookupByIdOrName(nets, requiredValue(arguments, "target_net"), "schematic net");
+            session.execute("mcp schematic-merge-nets", [&](openvlsi::Project &project) {
+                openvlsi::mergeSchematicNets(project, cellId, sourceNet, targetNet);
+            });
+            const auto &net = session.project().schematicCells.at(cellId).nets.at(targetNet);
+            return {
+                {"cell", cellId}, {"source", sourceNet}, {"target", targetNet}, {"name", net.name}, {"pins", net.pins}};
         }
         if (name == "schematic_netlist") {
             const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
@@ -3993,6 +4054,7 @@ class OpenVLSIMcpServer {
             const auto instanceName = requiredString(arguments, "name");
             const auto x = requiredInteger(arguments, "x");
             const auto y = requiredInteger(arguments, "y");
+            const auto orientation = parseOrientation(optionalString(arguments, "orientation", "r0"));
             const auto &symbol = cell.symbols.at(symbolId);
             if (symbol.pins.empty()) {
                 throw ToolError("Symbol '" + symbol.name +
@@ -4000,7 +4062,7 @@ class OpenVLSIMcpServer {
                                 "or schematic_add_hdl_instance, or add pins explicitly with schematic_add_pin.");
             }
             session.execute("mcp schematic-add-instance", [&](openvlsi::Project &project) {
-                id = openvlsi::addSchematicInstance(project, cellId, symbolId, instanceName, x, y);
+                id = openvlsi::addSchematicInstance(project, cellId, symbolId, instanceName, x, y, orientation);
             });
             // addSchematicInstance clones the symbol when it is already used, so
             // report the symbol the new instance really references.
@@ -4008,8 +4070,57 @@ class OpenVLSIMcpServer {
             return {{"id", id},
                     {"cell", cellId},
                     {"name", instanceName},
+                    {"orientation", openvlsi::orientationName(orientation)},
                     {"symbol", usedSymbol},
                     {"symbol_name", session.project().schematicCells.at(cellId).symbols.at(usedSymbol).name}};
+        }
+        if (name == "schematic_update_instances") {
+            const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
+            const auto &cell = session.project().schematicCells.at(cellId);
+            const auto &updatesValue = requiredValue(arguments, "instances");
+            if (!updatesValue.is_array() || updatesValue.empty())
+                throw ToolError("Argument 'instances' must be a non-empty array.");
+            std::vector<openvlsi::SchematicInstanceUpdate> updates;
+            for (const auto &entry : updatesValue) {
+                if (!entry.is_object())
+                    throw ToolError("Each instance update must be an object.");
+                openvlsi::SchematicInstanceUpdate update;
+                update.instance = lookupByIdOrName(cell.instances, requiredValue(entry, "instance"), "instance");
+                if (entry.contains("x"))
+                    update.x = coordinateValue(entry.at("x"), "instance x");
+                if (entry.contains("y"))
+                    update.y = coordinateValue(entry.at("y"), "instance y");
+                if (entry.contains("orientation"))
+                    update.orientation = parseOrientation(requiredString(entry, "orientation"));
+                updates.push_back(update);
+            }
+            session.execute("mcp schematic-update-instances", [&](openvlsi::Project &project) {
+                openvlsi::updateSchematicInstances(project, cellId, updates);
+            });
+            json instances = json::array();
+            for (const auto &update : updates) {
+                const auto &instance = session.project().schematicCells.at(cellId).instances.at(update.instance);
+                instances.push_back({{"id", instance.id},
+                                     {"name", instance.name},
+                                     {"x", instance.x},
+                                     {"y", instance.y},
+                                     {"orientation", openvlsi::orientationName(instance.orientation)}});
+            }
+            return {{"cell", cellId}, {"instances", std::move(instances)}};
+        }
+        if (name == "schematic_remove_instances") {
+            const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
+            const auto &cell = session.project().schematicCells.at(cellId);
+            const auto &instancesValue = requiredValue(arguments, "instances");
+            if (!instancesValue.is_array() || instancesValue.empty())
+                throw ToolError("Argument 'instances' must be a non-empty array.");
+            std::vector<openvlsi::ObjectId> instanceIds;
+            for (const auto &entry : instancesValue)
+                instanceIds.push_back(lookupByIdOrName(cell.instances, entry, "instance"));
+            session.execute("mcp schematic-remove-instances", [&](openvlsi::Project &project) {
+                openvlsi::removeSchematicInstances(project, cellId, instanceIds);
+            });
+            return {{"cell", cellId}, {"removed_instances", instanceIds}};
         }
         if (name == "schematic_set_parameter") {
             const auto cellId = resolveSchematicArgument(session.project(), arguments, {"cell", "schematic"});
@@ -4055,7 +4166,7 @@ class OpenVLSIMcpServer {
             openvlsi::ObjectId symbolId = 0;
             session.execute("mcp schematic-add-hdl-instance", [&](openvlsi::Project &project) {
                 instanceId = openvlsi::addSystemVerilogInstance(project, parentCell, sourceCell, instanceName, x, y,
-                                                           &symbolId, flattenBuses);
+                                                                &symbolId, flattenBuses);
             });
             json pins = json::array();
             const auto &symbol = session.project().schematicCells.at(parentCell).symbols.at(symbolId);
@@ -4086,7 +4197,8 @@ class OpenVLSIMcpServer {
             openvlsi::ObjectId instanceId = 0;
             openvlsi::ObjectId symbolId = 0;
             session.execute("mcp schematic-add-spice-instance", [&](openvlsi::Project &project) {
-                instanceId = openvlsi::addTextSpiceInstance(project, parentCell, sourceCell, instanceName, x, y, &symbolId);
+                instanceId =
+                    openvlsi::addTextSpiceInstance(project, parentCell, sourceCell, instanceName, x, y, &symbolId);
             });
             json pins = json::array();
             const auto &symbol = session.project().schematicCells.at(parentCell).symbols.at(symbolId);
@@ -4154,7 +4266,8 @@ class OpenVLSIMcpServer {
                         {"blocked", blocked},
                         {"reason", reason},
                         {"references", std::move(references)}};
-            session.execute("mcp layout-delete", [&](openvlsi::Project &project) { openvlsi::removeLayoutItem(project, id); });
+            session.execute("mcp layout-delete",
+                            [&](openvlsi::Project &project) { openvlsi::removeLayoutItem(project, id); });
             return {{"id", id}, {"name", layoutName}, {"deleted", true}};
         }
 
@@ -4214,8 +4327,7 @@ class OpenVLSIMcpServer {
                     {"layout_plan", parsedMetadata(run.layoutPlan)},
                     {"layout_review", parsedMetadata(run.layoutReview)},
                     {"generation_error", run.ok || !shouldRegenerate ? json(nullptr) : json(run.error)},
-                    {"generation_hint",
-                     run.ok || !shouldRegenerate ? std::string{} : layoutGenerationHint(run.error)},
+                    {"generation_hint", run.ok || !shouldRegenerate ? std::string{} : layoutGenerationHint(run.error)},
                     {"needs_regeneration",
                      openvlsi::proceduralLayoutNeedsRegeneration(session.project().proceduralLayouts.at(id))}};
         }
@@ -4223,10 +4335,9 @@ class OpenVLSIMcpServer {
             const auto id = resolveProceduralLayout(session.project(), requiredValue(arguments, "layout"));
             const auto timeout = static_cast<int>(optionalInteger(arguments, "timeout_seconds").value_or(60));
             openvlsi::ProceduralLayoutRunResult run;
-            session.execute("mcp layout-regenerate",
-                            [&](openvlsi::Project &project) {
-                                run = openvlsi::regenerateProceduralLayout(project, id, executablePath_, timeout);
-                            });
+            session.execute("mcp layout-regenerate", [&](openvlsi::Project &project) {
+                run = openvlsi::regenerateProceduralLayout(project, id, executablePath_, timeout);
+            });
             if (!run.ok) {
                 const auto hint = layoutGenerationHint(run.error);
                 throw ToolError(run.error + (hint.empty() ? "" : "\nSuggested fix: " + hint));
@@ -4406,9 +4517,10 @@ class OpenVLSIMcpServer {
             const auto cell = resolveLayoutCell(session.project(), arguments);
             const auto layer = resolveLayer(session.project(), arguments);
             const openvlsi::Rect rectangle{requiredInteger(arguments, "x"), requiredInteger(arguments, "y"),
-                                      requiredInteger(arguments, "width"), requiredInteger(arguments, "height")};
-            session.execute("mcp layout-add-rectangle",
-                            [&](openvlsi::Project &project) { id = openvlsi::addRectangle(project, cell, layer, rectangle); });
+                                           requiredInteger(arguments, "width"), requiredInteger(arguments, "height")};
+            session.execute("mcp layout-add-rectangle", [&](openvlsi::Project &project) {
+                id = openvlsi::addRectangle(project, cell, layer, rectangle);
+            });
             return {{"id", id}, {"cell", cell}, {"layer", layer}};
         }
         if (name == "layout_add_text") {
@@ -4429,8 +4541,9 @@ class OpenVLSIMcpServer {
             const auto cell = resolveLayoutCell(session.project(), arguments);
             const auto layer = resolveLayer(session.project(), arguments);
             const auto points = parsePoints(arguments);
-            session.execute("mcp layout-add-polygon",
-                            [&](openvlsi::Project &project) { id = openvlsi::addPolygon(project, cell, layer, points); });
+            session.execute("mcp layout-add-polygon", [&](openvlsi::Project &project) {
+                id = openvlsi::addPolygon(project, cell, layer, points);
+            });
             return {{"id", id}, {"cell", cell}, {"layer", layer}, {"points", points.size()}};
         }
         if (name == "layout_add_port") {
@@ -4439,7 +4552,7 @@ class OpenVLSIMcpServer {
             const auto layer = resolveLayer(session.project(), arguments);
             const auto portName = requiredString(arguments, "name");
             const openvlsi::Rect rectangle{requiredInteger(arguments, "x"), requiredInteger(arguments, "y"),
-                                      requiredInteger(arguments, "width"), requiredInteger(arguments, "height")};
+                                           requiredInteger(arguments, "width"), requiredInteger(arguments, "height")};
             const auto direction = parsePortDirectionArgument(optionalString(arguments, "direction", "inout"));
             const auto side = parsePortSideArgument(optionalString(arguments, "side", "left"));
             const auto netValue = optionalString(arguments, "net");
@@ -4537,8 +4650,9 @@ class OpenVLSIMcpServer {
             const auto cell = resolveLayoutCell(session.project(), arguments);
             const auto netName = requiredString(arguments, "name");
             openvlsi::ObjectId id = 0;
-            session.execute("mcp layout-add-net",
-                            [&](openvlsi::Project &project) { id = openvlsi::createLayoutNet(project, cell, netName); });
+            session.execute("mcp layout-add-net", [&](openvlsi::Project &project) {
+                id = openvlsi::createLayoutNet(project, cell, netName);
+            });
             return {{"id", id}, {"cell", cell}, {"name", netName}};
         }
         if (name == "layout_assign_port_net") {
@@ -4587,7 +4701,8 @@ class OpenVLSIMcpServer {
                 resolveLayoutShapes(session.project().layoutCells.at(cell), requiredValue(arguments, "shapes"));
             const auto rows = static_cast<int>(requiredInteger(arguments, "rows"));
             const auto columns = static_cast<int>(requiredInteger(arguments, "columns"));
-            const auto columnPitch = static_cast<openvlsi::Coordinate>(optionalInteger(arguments, "x_pitch").value_or(0));
+            const auto columnPitch =
+                static_cast<openvlsi::Coordinate>(optionalInteger(arguments, "x_pitch").value_or(0));
             const auto rowPitch = static_cast<openvlsi::Coordinate>(optionalInteger(arguments, "y_pitch").value_or(0));
             std::vector<openvlsi::ObjectId> created;
             session.execute("mcp layout-array", [&](openvlsi::Project &project) {
@@ -4600,8 +4715,9 @@ class OpenVLSIMcpServer {
             const auto shapes =
                 resolveLayoutShapes(session.project().layoutCells.at(cell), requiredValue(arguments, "shapes"));
             const auto operation = parseLayoutArrangeArgument(requiredString(arguments, "operation"));
-            session.execute("mcp layout-arrange",
-                            [&](openvlsi::Project &project) { openvlsi::arrangeLayoutShapes(project, cell, shapes, operation); });
+            session.execute("mcp layout-arrange", [&](openvlsi::Project &project) {
+                openvlsi::arrangeLayoutShapes(project, cell, shapes, operation);
+            });
             return {{"cell", cell}, {"operation", requiredString(arguments, "operation")}, {"shapes", shapes}};
         }
         if (name == "layout_bind_device") {
@@ -4642,8 +4758,9 @@ class OpenVLSIMcpServer {
             const auto cell = resolveLayoutCell(session.project(), arguments);
             const auto schematic =
                 resolveSchematicArgument(session.project(), arguments, {"schematic", "schematic_cell"});
-            session.execute("mcp layout-link-schematic",
-                            [&](openvlsi::Project &project) { openvlsi::linkLayoutToSchematic(project, cell, schematic); });
+            session.execute("mcp layout-link-schematic", [&](openvlsi::Project &project) {
+                openvlsi::linkLayoutToSchematic(project, cell, schematic);
+            });
             return {{"cell", cell}, {"schematic", schematic}};
         }
         if (name == "layout_unlink_schematic") {
@@ -4962,8 +5079,9 @@ class OpenVLSIMcpServer {
             if (config.stack.empty())
                 config.stack = resolveLayoutStack(config.pdk, {});
             openvlsi::ObjectId id = 0;
-            session.execute("mcp implementation-create",
-                            [&](openvlsi::Project &project) { id = openvlsi::createImplementationRun(project, config); });
+            session.execute("mcp implementation-create", [&](openvlsi::Project &project) {
+                id = openvlsi::createImplementationRun(project, config);
+            });
             return implementationRunSummaryJson(session.project().implementationRuns.at(id));
         }
         if (name == "implementation_update") {
@@ -5075,7 +5193,8 @@ class OpenVLSIMcpServer {
             if (!package || !package->pdk)
                 throw ToolError("No installed PDK package provides '" + run.config.pdk + "'");
             std::vector<openvlsi::Diagnostic> platformDiagnostics;
-            const auto platform = openvlsi::resolveImplementationPlatform(*package, run.config.stack, platformDiagnostics);
+            const auto platform =
+                openvlsi::resolveImplementationPlatform(*package, run.config.stack, platformDiagnostics);
             for (const auto &diagnostic : platformDiagnostics) {
                 if (diagnostic.severity == openvlsi::Diagnostic::Severity::error)
                     throw ToolError(diagnostic.message);
@@ -5119,8 +5238,9 @@ class OpenVLSIMcpServer {
         if (name == "implementation_log") {
             const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
             const auto &run = session.project().implementationRuns.at(runId);
-            auto stage = run.currentStage == openvlsi::ImplementationStage::created ? openvlsi::ImplementationStage::final
-                                                                               : run.currentStage;
+            auto stage = run.currentStage == openvlsi::ImplementationStage::created
+                             ? openvlsi::ImplementationStage::final
+                             : run.currentStage;
             if (const auto value = arguments.find("stage"); value != arguments.end() && !value->is_null()) {
                 const auto parsed = openvlsi::parseImplementationStage(value->get<std::string>());
                 if (!parsed || *parsed == openvlsi::ImplementationStage::created)
@@ -5143,17 +5263,17 @@ class OpenVLSIMcpServer {
             std::ostringstream output;
             for (const auto &entry : lines)
                 output << entry << "\n";
-            return {
-                {"stage", openvlsi::implementationStageName(stage)},
-                {"path",
-                 (projectRootPath() / run.directory / openvlsi::implementationStageLogRelativePath(stage)).generic_string()},
-                {"lines", lines.size()},
-                {"text", output.str()}};
+            return {{"stage", openvlsi::implementationStageName(stage)},
+                    {"path", (projectRootPath() / run.directory / openvlsi::implementationStageLogRelativePath(stage))
+                                 .generic_string()},
+                    {"lines", lines.size()},
+                    {"text", output.str()}};
         }
         if (name == "implementation_cancel") {
             const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
             std::string error;
-            if (!openvlsi::cancelImplementationRun(session.project().implementationRuns.at(runId), projectRootPath(), error))
+            if (!openvlsi::cancelImplementationRun(session.project().implementationRuns.at(runId), projectRootPath(),
+                                                   error))
                 throw ToolError(error);
             return {{"run", runId}, {"cancelled", true}};
         }
@@ -5172,8 +5292,8 @@ class OpenVLSIMcpServer {
                 auto found = project.implementationRuns.find(runId);
                 if (found == project.implementationRuns.end())
                     return;
-                auto imported = openvlsi::importImplementationLayout(project, found->second, *package, projectRootPath(),
-                                                                layoutName, replace);
+                auto imported = openvlsi::importImplementationLayout(project, found->second, *package,
+                                                                     projectRootPath(), layoutName, replace);
                 layoutId = imported.layout;
                 importedStream = imported.referencePath;
                 importedDiagnostics = std::move(imported.diagnostics);
@@ -5181,10 +5301,10 @@ class OpenVLSIMcpServer {
             const auto &layout = session.project().layoutCells.at(layoutId);
             json diagnostics = json::array();
             for (const auto &diagnostic : importedDiagnostics) {
-                diagnostics.push_back(
-                    json{{"severity", diagnostic.severity == openvlsi::Diagnostic::Severity::error ? "error" : "warning"},
-                         {"code", diagnostic.code},
-                         {"message", diagnostic.message}});
+                diagnostics.push_back(json{
+                    {"severity", diagnostic.severity == openvlsi::Diagnostic::Severity::error ? "error" : "warning"},
+                    {"code", diagnostic.code},
+                    {"message", diagnostic.message}});
             }
             return {{"layout", layoutId},
                     {"name", layout.name},
@@ -5327,11 +5447,12 @@ class OpenVLSIMcpServer {
                             .with_description("Return the OpenVLSI build fingerprint, enabled optional targets "
                                               "(gui/python/openroad), and feature flags.")
                             .build());
-        tools.push_back(tool_builder("pdk_info")
-                            .with_description("Inspect OpenVLSI PDK packages, ngspice models, OSDI setup, and sections.")
-                            .with_string_param("pdk", "Optional PDK id or path; omit to list all", false)
-                            .with_boolean_param("probe", "Run a minimal transistor probe", false)
-                            .build());
+        tools.push_back(
+            tool_builder("pdk_info")
+                .with_description("Inspect OpenVLSI PDK packages, ngspice models, OSDI setup, and sections.")
+                .with_string_param("pdk", "Optional PDK id or path; omit to list all", false)
+                .with_boolean_param("probe", "Run a minimal transistor probe", false)
+                .build());
         tools.push_back(tool_builder("pdk_build")
                             .with_description("Build an OpenVLSI PDK package's Verilog-A sources into the OSDI cache.")
                             .with_string_param("pdk", "PDK id, package name, or package path")
@@ -5359,12 +5480,13 @@ class OpenVLSIMcpServer {
                 .with_description("Open an OpenVLSI project; without path, searches cwd and parents for "
                                   "exactly one project.ovpro.")
                 .with_string_param("path", "Optional project folder or project.ovpro path", false)
-                .with_boolean_param("recover", "Quarantine invalid sidecar files and open the rest", false)
+                .with_boolean_param("recover", "Skip malformed sidecars in memory without modifying files", false)
                 .with_boolean_param("discard", "Discard unsaved changes in the currently open project", false)
                 .build());
         tools.push_back(
             tool_builder("project_repair")
-                .with_description("Recover a project by quarantining invalid sidecar files and saving it.")
+                .with_description(
+                    "Back up the project under .openvlsi/recovery/ and atomically save a repaired project.")
                 .with_string_param("path", "Optional project folder or project.ovpro path", false)
                 .with_boolean_param("discard", "Discard unsaved changes in the currently open project", false)
                 .build());
@@ -5381,7 +5503,7 @@ class OpenVLSIMcpServer {
         tools.push_back(
             tool_builder("project_reload")
                 .with_description("Reload the open project from disk.")
-                .with_boolean_param("recover", "Quarantine invalid sidecar files and reload the rest", false)
+                .with_boolean_param("recover", "Skip malformed sidecars in memory without modifying files", false)
                 .with_boolean_param("discard", "Throw unsaved in-memory changes away and reload from disk", false)
                 .build());
         tools.push_back(tool_builder("project_undo").with_description("Undo the last project mutation.").build());
@@ -5726,13 +5848,54 @@ class OpenVLSIMcpServer {
                             .build());
         agentsdk::mcp::tool netTool;
         netTool.name = "schematic_add_net";
-        netTool.description = "Connect two or more pins into a named schematic net.";
+        netTool.description = "Connect two or more pins into a schematic net. Pins already on another net are rejected "
+                              "unless merge=true.";
         netTool.input_schema =
             R"({"type":"object","properties":{"cell":{"type":"string","description":"Schematic name or id"},)"
+            R"("schematic":{"type":"string","description":"Alias for cell"},)"
             R"("name":{"type":"string"},"pins":{"type":"array","minItems":2,"items":{"oneOf":)"
             R"([{"type":"string","description":"Pin id or instance.pin/symbol.pin name"},{"type":"integer"}]}},)"
-            R"("x":{"type":"integer"},"y":{"type":"integer"}},"required":["cell","pins"]})";
+            R"("x":{"type":"integer"},"y":{"type":"integer"},"merge":{"type":"boolean","description":)"
+            R"("Merge nets that already own one of the pins"}},"required":["pins"],"anyOf":)"
+            R"([{"required":["cell"]},{"required":["schematic"]}]})";
         tools.push_back(std::move(netTool));
+        auto updateNetTool =
+            customTool("schematic_update_net",
+                       "Rename a schematic net and/or add/remove pins. Pins owned by another net are rejected.",
+                       R"({"type":"object","properties":{"cell":{"type":"string"},"schematic":{"type":"string"},)"
+                       R"("net":{"oneOf":[{"type":"string"},{"type":"integer"}]},"name":{"type":"string"},)"
+                       R"("add_pins":{"type":"array","items":{"oneOf":[{"type":"string"},{"type":"integer"}]}},)"
+                       R"("remove_pins":{"type":"array","items":{"oneOf":[{"type":"string"},{"type":"integer"}]}}},)"
+                       R"("required":["net"],"anyOf":[{"required":["cell"]},{"required":["schematic"]}]})");
+        tools.push_back(std::move(updateNetTool));
+        auto removeNetTool =
+            customTool("schematic_remove_net", "Delete a schematic net without deleting component instances",
+                       R"({"type":"object","properties":{"cell":{"type":"string"},"schematic":{"type":"string"},)"
+                       R"("net":{"oneOf":[{"type":"string"},{"type":"integer"}]}},"required":["net"],)"
+                       R"("anyOf":[{"required":["cell"]},{"required":["schematic"]}]})");
+        tools.push_back(std::move(removeNetTool));
+        auto mergeNetsTool = customTool(
+            "schematic_merge_nets",
+            "Merge source_net into target_net, keeping target_net's name and label anchor when set",
+            R"({"type":"object","properties":{"cell":{"type":"string"},"schematic":{"type":"string"},)"
+            R"("source_net":{"oneOf":[{"type":"string"},{"type":"integer"}]},)"
+            R"("target_net":{"oneOf":[{"type":"string"},{"type":"integer"}]}},)"
+            R"("required":["source_net","target_net"],"anyOf":[{"required":["cell"]},{"required":["schematic"]}]})");
+        tools.push_back(std::move(mergeNetsTool));
+        auto updateInstancesTool =
+            customTool("schematic_update_instances", "Move or reorient schematic instances atomically",
+                       R"({"type":"object","properties":{"cell":{"type":"string"},"schematic":{"type":"string"},)"
+                       R"("instances":{"type":"array","minItems":1,"items":{"type":"object","properties":{)"
+                       R"("instance":{"oneOf":[{"type":"string"},{"type":"integer"}]},"x":{"type":"integer"},)"
+                       R"("y":{"type":"integer"},"orientation":{"type":"string"}},"required":["instance"]}}},)"
+                       R"("required":["instances"],"anyOf":[{"required":["cell"]},{"required":["schematic"]}]})");
+        tools.push_back(std::move(updateInstancesTool));
+        auto removeInstancesTool = customTool(
+            "schematic_remove_instances", "Remove schematic instances and detach their pins from nets",
+            R"({"type":"object","properties":{"cell":{"type":"string"},"schematic":{"type":"string"},)"
+            R"("instances":{"type":"array","minItems":1,"items":{"oneOf":[{"type":"string"},{"type":"integer"}]}}},)"
+            R"("required":["instances"],"anyOf":[{"required":["cell"]},{"required":["schematic"]}]})");
+        tools.push_back(std::move(removeInstancesTool));
         tools.push_back(tool_builder("schematic_netlist")
                             .with_description("Return the SPICE netlist generated from a schematic cell.")
                             .with_string_param("schematic", "Schematic name or id")
@@ -5750,6 +5913,7 @@ class OpenVLSIMcpServer {
                             .with_string_param("name", "Instance name")
                             .with_integer_param("x", "X coordinate")
                             .with_integer_param("y", "Y coordinate")
+                            .with_string_param("orientation", "r0, r90, r180, r270, mx, my, m45, or m135", false)
                             .build());
         tools.push_back(tool_builder("schematic_add_hdl_instance")
                             .with_description("Create a symbol from a SystemVerilog module's ports and place it.")
@@ -5794,30 +5958,31 @@ class OpenVLSIMcpServer {
                             .with_string_param("pdk", "Optional PDK identifier", false)
                             .with_string_param("stack", "Optional PDK stack identifier", false)
                             .build());
-        tools.push_back(tool_builder("layout_api")
-                            .with_description("Introspect the live Python layout API: public classes, methods, "
-                                              "signatures, documentation, examples, and PDK device names. Start "
-                                              "with layout_api(pdk=...) and layout_api(name=\"device\").")
-                            .with_string_param("query", "Search methods, parameters, summaries, and device names", false)
-                            .with_string_param("name", "Return one full method, class, or device entry", false)
-                            .with_string_param("class_name", "Return the public methods of one class", false)
-                            .with_string_param("pdk", "Optional PDK identifier for device listing", false)
-                            .with_boolean_param("include_examples", "Include minimal examples", false)
-                            .with_integer_param("limit", "Maximum entries to return", false)
-                            .with_integer_param("offset", "Entry offset for pagination", false)
-                            .build());
-        tools.push_back(tool_builder("layout_validate_script")
-                            .with_description("Preflight a procedural Python layout script without executing package "
-                                              "code. Reports syntax errors, unknown methods, bad keywords, missing "
-                                              "plan/finish_placement, and planned devices that were not created or "
-                                              "added.")
-                            .with_string_param("script", "Procedural layout Python script")
-                            .with_string_param("pdk", "Optional PDK identifier for device checks", false)
-                            .with_string_param("layout", "Optional existing procedural layout name", false)
-                            .with_boolean_param("require_plan", "Require layout.plan(...) (default true)", false)
-                            .with_boolean_param("require_finish", "Require layout.finish_placement() (default true)",
-                                                false)
-                            .build());
+        tools.push_back(
+            tool_builder("layout_api")
+                .with_description("Introspect the live Python layout API: public classes, methods, "
+                                  "signatures, documentation, examples, and PDK device names. Start "
+                                  "with layout_api(pdk=...) and layout_api(name=\"device\").")
+                .with_string_param("query", "Search methods, parameters, summaries, and device names", false)
+                .with_string_param("name", "Return one full method, class, or device entry", false)
+                .with_string_param("class_name", "Return the public methods of one class", false)
+                .with_string_param("pdk", "Optional PDK identifier for device listing", false)
+                .with_boolean_param("include_examples", "Include minimal examples", false)
+                .with_integer_param("limit", "Maximum entries to return", false)
+                .with_integer_param("offset", "Entry offset for pagination", false)
+                .build());
+        tools.push_back(
+            tool_builder("layout_validate_script")
+                .with_description("Preflight a procedural Python layout script without executing package "
+                                  "code. Reports syntax errors, unknown methods, bad keywords, missing "
+                                  "plan/finish_placement, and planned devices that were not created or "
+                                  "added.")
+                .with_string_param("script", "Procedural layout Python script")
+                .with_string_param("pdk", "Optional PDK identifier for device checks", false)
+                .with_string_param("layout", "Optional existing procedural layout name", false)
+                .with_boolean_param("require_plan", "Require layout.plan(...) (default true)", false)
+                .with_boolean_param("require_finish", "Require layout.finish_placement() (default true)", false)
+                .build());
         tools.push_back(tool_builder("layout_create_procedural")
                             .with_description("Create a procedural layout and generate its static child. If the "
                                               "name already exists, reuse and update that layout instead of failing.")

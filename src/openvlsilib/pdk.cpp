@@ -1,4 +1,5 @@
 #include "openvlsilib/pdk.hpp"
+#include "openvlsilib/packages.hpp"
 
 #include "openvlsilib/platform.hpp"
 #include "openvlsilib/process.hpp"
@@ -581,9 +582,9 @@ std::vector<std::filesystem::path> defaultPdkRoots() {
         explicitRoots = true;
     }
     if (!explicitRoots) {
+        for (const auto &configured : configuredPackageRoots())
+            roots.push_back(configured);
         const auto home = homeDirectory();
-        if (!home.empty())
-            roots.emplace_back(home / ".openvlsi" / "packages");
         if (const auto *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
             roots.emplace_back(std::filesystem::path(xdg) / "openvlsi" / "packages");
         else if (!home.empty())
@@ -863,7 +864,8 @@ PdkSimulationSetup pdkSimulationSetupFor(const std::string &pdkId) {
     if (!selected)
         selected = &pdks.front();
     if (!selected->packageSimulation)
-        throw ProjectError("pdk.package", "OpenVLSI PDK package for '" + pdkId + "' does not declare [pdk.simulation].");
+        throw ProjectError("pdk.package",
+                           "OpenVLSI PDK package for '" + pdkId + "' does not declare [pdk.simulation].");
     if (!selected->simulationReady) {
         std::string missing;
         for (const auto &item : selected->missing) {

@@ -30,15 +30,34 @@ openvlsi-cli project-info [folder|project.ovpro]
 openvlsi-cli project-validate <folder|project.ovpro>
 openvlsi-cli project-trust <folder|project.ovpro> <pdk|package> [trusted|untrusted]
 openvlsi-cli project-repair <folder|project.ovpro>
+openvlsi-cli project-undo <folder|project.ovpro>
+openvlsi-cli project-redo <folder|project.ovpro>
+openvlsi-cli batch <project> <json-file|-> [--dry-run]
 openvlsi-cli doctor [project] [--probe] [--text] [--strict] [--require <capability>]
 openvlsi-cli pdk-info [pdk] [--probe]
 ```
 
 `project-create` initializes `project.ovpro`, `sch/`, `lay/`, `sim/`,
 `scripts/`, `build/`, `.gitignore`, and `AGENTS.md`. The generated `AGENTS.md`
-is written once when the project is created and is not rewritten on later
-saves. `project-info` can omit the path: OpenVLSI uses `OPENVLSI_PROJECT` or searches
-the current directory and its parents for a single `project.ovpro`.
+guidance block is refreshed between its `OpenVLSI generated guidance` markers
+when the project is saved; text outside the markers is preserved. `project-info`
+can omit the path: OpenVLSI uses `OPENVLSI_PROJECT` or searches the current
+directory and its parents for a single `project.ovpro`.
+
+`batch <project> <json-file|-> [--dry-run]` applies a JSON array of
+`{"op": "...", "args": {...}}` operations (or an object with `label` and
+`operations`) to an in-memory candidate copy. If any step fails, nothing is
+saved and the result reports `rolled_back: true`. Supported operations cover
+schematic, layout, and simulation create/update/remove, net/instance editing,
+schematic wrapping, and layout device bindings. A successful non-dry-run batch
+saves the project and pushes an undo checkpoint under `build/.checkpoints/`;
+`project-undo` and `project-redo` swap those cross-process snapshots.
+
+`project-repair` performs an exclusive, non-destructive salvage under
+`.openvlsi/recovery/<timestamp>/`: the original project file, sidecars, artwork,
+and scripts are copied to the backup directory before a repaired project is
+atomically saved. `skipped_files` lists rejected sidecars and
+`adopted_files` lists valid files outside the inventory that were kept in memory.
 
 `openvlsi-cli --version` prints the build fingerprint as JSON, including the git
 commit, build time, executable path, `build_targets` (`gui`, `python`,
@@ -95,14 +114,19 @@ openvlsi-cli schematic-info <project> <cell>
 openvlsi-cli schematic-remove <project> <cell> [--dry-run] [--cascade]
 openvlsi-cli schematic-add-symbol <project> <cell> <name> [source-cell] [--blank]
 openvlsi-cli schematic-add-pin <project> <cell> <symbol> <name> [x] [y] [direction]
-openvlsi-cli schematic-add-instance <project> <cell> <symbol> <name> <x> <y>
+openvlsi-cli schematic-add-instance <project> <cell> <symbol> <name> <x> <y> [orientation]
 openvlsi-cli schematic-add-component <project> <cell> <type> [name] [x] [y] [param=value ...]
 openvlsi-cli schematic-list-symbols [pdk] [query]
 openvlsi-cli schematic-add-circuit <project> <cell> <json-file|->
 openvlsi-cli schematic-set-parameter <project> <cell> <instance> <name> <value>
 openvlsi-cli schematic-set-cell-parameter <project> <cell> <name> <value>
 openvlsi-cli schematic-remove-cell-parameter <project> <cell> <name>
-openvlsi-cli schematic-add-net <project> <cell> <name> <pin> <pin> ...
+openvlsi-cli schematic-add-net <project> <cell> <name> <pin> <pin> ... [--merge]
+openvlsi-cli schematic-update-net <project> <cell> <net> [--name <name>] [--add <pin>]... [--remove <pin>]...
+openvlsi-cli schematic-remove-net <project> <cell> <net>
+openvlsi-cli schematic-merge-nets <project> <cell> <source-net> <target-net>
+openvlsi-cli schematic-update-instance <project> <cell> <instance> [--x <x>] [--y <y>] [--orientation <orientation>]
+openvlsi-cli schematic-remove-instances <project> <cell> <instance> ...
 openvlsi-cli schematic-wrap <project> <cell> <instance> <instance> ... [--name <name>]
 openvlsi-cli schematic-validate <project> <cell>
 openvlsi-cli schematic-import-spice <project> <name> [--pdk <pdk>] [--mode text|drawn|auto] <file|->
@@ -116,6 +140,12 @@ openvlsi-cli schematic-netlist <project> <cell>   # includes the subcircuit port
 Cells, symbols, pins, and instances may be referenced by name or id. Pins can
 use the `<instance>.<pin>` or `<symbol>.<pin>` form. `schematic-add-pin` adds a
 pin to an existing symbol; direction accepts `left`, `right`, `up`, or `down`.
+`schematic-add-instance` accepts an optional `r0`, `r90`, `r180`, `r270`, `mx`,
+`my`, `m45`, or `m135` orientation. `schematic-add-net` rejects duplicate pin
+conflicts with other nets unless `--merge` is passed; `schematic-update-net`,
+`schematic-remove-net`, and `schematic-merge-nets` edit nets without deleting
+instances. `schematic-update-instance` and `schematic-remove-instances` move,
+reorient, or remove instances and detach removed pins from nets.
 `schematic-set-parameter` creates or updates an instance parameter such as
 `resistance`, `capacitance`, or a source `value`. `schematic-set-cell-parameter`
 declares a parameter on the schematic cell itself; component values can then use
@@ -493,16 +523,19 @@ openvlsi-cli drc <project> <layout> [--no-flatten] [--output <dir>] [--suite <na
   [--top-cell <name>] [--timeout <seconds>]
 ```
 
-`project-repair` loads a project with recovery enabled: malformed sidecar files
-are moved under `build/recovery/`, the valid cells are kept, and the project is
-saved again. Use it when a hand-edited or partially written `sch/`, `lay/`,
-`impl/`, or `sim/` file prevents normal loading. Strict load errors now include the exact
-repair/recovery hint instead of requiring the user to guess.
+`project-repair` backs up the project under `.openvlsi/recovery/<timestamp>/`
+and saves a repaired project. Reading a project with recovery enabled
+(`project_open(recover=true)` in MCP, `Project::load` with `recover=true`)
+skips malformed sidecars in memory without moving or deleting files; invalid
+entries are reported in `skipped_files` and valid out-of-inventory sidecars in
+`adopted_files`. Use repair when a hand-edited or partially written `sch/`,
+`lay/`, `impl/`, or `sim/` file prevents normal loading. Strict load errors
+include the repair/recovery hint instead of requiring the user to guess.
 
-`openvlsi-mcp --project <path> --recover` provides the same recovery at MCP startup.
-Without `--recover`, a malformed startup project leaves the server running in a
-degraded state so `project_repair` and `project_open(recover=true)` remain
-callable.
+`openvlsi-mcp --project <path> --recover` uses the same non-destructive salvage at
+MCP startup. Without `--recover`, a malformed startup project leaves the server
+running in a degraded state so `project_repair` and `project_open(recover=true)`
+remain callable.
 
 `lvs` compares a schematic against a layout and prints the LVS report as JSON.
 The schematic may be drawn, text SPICE, or a structural SystemVerilog source

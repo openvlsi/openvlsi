@@ -102,12 +102,12 @@ and ask the user to rebuild/restart OpenVLSI.
 | `pdk_info` | Inspect OpenVLSI PDK packages, ngspice models, OSDI setup, sections, and optional transistor probe. |
 | `pdk_build` | Build an OpenVLSI PDK package's Verilog-A sources into the OSDI cache. |
 | `project_create` | Create and open a project file. Refuses to replace an existing project unless `overwrite=true`. Optional `trusted_package` records a project-local package trust entry. |
-| `project_open` | Open a project; without `path`, search cwd/parents for exactly one `project.ovpro`. Optional `recover` quarantines malformed sidecar files; `discard=true` closes unsaved changes. |
+| `project_open` | Open a project; without `path`, search cwd/parents for exactly one `project.ovpro`. Optional `recover=true` skips malformed sidecars in memory without modifying files; `discard=true` closes unsaved changes. |
 | `project_reload` | Reload the current project from disk; requires `discard=true` when local changes are pending. |
 | `project_summary` | List schematics, layouts, layers, simulations, simulation scripts, and trusted packages. |
 | `project_validate` | Return validation diagnostics. |
 | `project_set_package_trust` | Add or remove a project-local package trust entry. Trusted packages may execute package-owned code such as procedural-layout device generators. |
-| `project_repair` | Recover a project and save it after quarantining invalid files. |
+| `project_repair` | Back up the project under `.openvlsi/recovery/` and atomically save a repaired project. |
 | `project_undo` / `project_redo` | Move through project history. |
 | `openvlsi_doctor` | Inspect external tools/capabilities (tools, capabilities, warnings, blocked_reasons, summary), Python, ngspice, PDK readiness, model libraries, and optional schematic/simulation model includes. |
 | `schematic_create` | Create a schematic cell; use `kind="text"` for SPICE text or `kind="systemverilog"` for a digital source cell. |
@@ -128,10 +128,15 @@ and ask the user to rebuild/restart OpenVLSI.
 | `schematic_delete` | Inspect or delete a schematic; `dry_run` lists dependencies and `cascade` removes them. |
 | `schematic_add_symbol` | Add a symbol; known library names auto-load artwork and pins. Custom symbols may pass `pins`/`artwork`. |
 | `schematic_add_pin` | Add a pin to an existing symbol. |
-| `schematic_add_net` | Connect two or more pin ids or `<instance>.<pin>` names into a net. |
+| `schematic_add_net` | Connect two or more pin ids or `<instance>.<pin>` names into a net. Pins owned by another net are rejected unless `merge=true`. |
+| `schematic_update_net` | Rename a net and/or add or remove pins without deleting the net. |
+| `schematic_remove_net` | Delete a schematic net. |
+| `schematic_merge_nets` | Merge a source net into a target net, keeping the target name and label anchor. |
+| `schematic_update_instances` | Atomically move or reorient one or more schematic instances. |
+| `schematic_remove_instances` | Remove schematic instances and detach their pins from nets. |
 | `schematic_netlist` | Return the SPICE netlist generated from a schematic. |
 | `schematic_wrap` | Wrap selected instances into a generated hierarchical child block. |
-| `schematic_add_instance` | Place a symbol instance by id or symbol name. |
+| `schematic_add_instance` | Place a symbol instance by id or symbol name; supports optional `orientation`. |
 | `schematic_add_hdl_instance` | Generate a symbol from a SystemVerilog module's ports and place it. Use `bus_mode="flatten"` for buses. |
 | `schematic_set_parameter` | Set or create an instance parameter such as `resistance` or `value`. |
 | `schematic_validate_hierarchy` | Validate HDL instances, pin/port mapping, nets, buses, and mixed-signal support. |
@@ -544,10 +549,12 @@ the search.
 
 Project sidecar files are not an editing interface. Do not write
 `sch/*.ovsch`, `lay/*.ovlay`, or `sim/*.ovsim` by hand; use the tools instead.
-If one becomes malformed, call `project_repair` or `project_open` with
-`recover: true`. The recovered file is moved under `build/recovery/`. The
-generated `AGENTS.md` is written when a project is created and is not rewritten
-on later saves.
+If one becomes malformed, call `project_repair` to back up the project under
+`.openvlsi/recovery/` and persist the repaired model, or `project_open` with
+`recover: true` for a read-only in-memory salvage that leaves files untouched.
+`project_reload(recover=true)` also keeps files untouched. The generated
+`AGENTS.md` guidance block is refreshed between its markers on save while text
+outside the markers is preserved.
 
 Project mutations are recorded in project history and saved automatically after
 each successful tool call, so the GUI and `openvlsi-cli` see them immediately.

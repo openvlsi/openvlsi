@@ -1,5 +1,7 @@
 #include "openvlsilib/measure.hpp"
 
+#include "openvlsilib/signal_names.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -24,7 +26,15 @@ const SimulationTrace *findTrace(const SimulationResult &result, const std::stri
         if (lower(trace.name) == wanted)
             return &trace;
     }
-    return nullptr;
+    const SimulationTrace *match = nullptr;
+    for (const auto &trace : result.traces) {
+        if (!signalNamesMatch(trace.name, name))
+            continue;
+        if (match)
+            return nullptr; // Ambiguous after v(...) normalization; caller reports missing candidates.
+        match = &trace;
+    }
+    return match;
 }
 
 const SimulationTrace *findPhaseTrace(const SimulationResult &result, const std::string &name) {

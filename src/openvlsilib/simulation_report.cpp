@@ -367,8 +367,8 @@ ReportProcessResult runProjectReport(const std::filesystem::path &projectRoot, c
     ReportProcessResult result;
     result.timedOut = process.timedOut;
     result.exitCode = process.exitCode;
-    result.stdoutText = process.logTail;
-    result.stderrText = process.error;
+    result.stdoutText = process.stdoutText;
+    result.stderrText = process.stderrText.empty() ? process.error : process.stderrText;
     result.graphsText = readFile(graphsPath);
     if (result.exitCode == -1 && result.stderrText.empty())
         result.stderrText = "Unable to start the report process.";

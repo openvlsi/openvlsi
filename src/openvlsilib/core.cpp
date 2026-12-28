@@ -2,6 +2,11 @@
 
 #include "openvlsilib/implementation.hpp"
 
+#include "build_info_config.hpp"
+#include <atomic>
+#include <chrono>
+#include <openssl/evp.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -39,6 +44,25 @@ using json = nlohmann::ordered_json;
 ProjectError::ProjectError(std::string code, std::string message)
     : std::runtime_error(message), code_(std::move(code)) {}
 const std::string &ProjectError::code() const noexcept { return code_; }
+
+const char *diagnosticSeverityName(Diagnostic::Severity severity) {
+    switch (severity) {
+    case Diagnostic::Severity::info:
+        return "info";
+    case Diagnostic::Severity::warning:
+        return "warning";
+    case Diagnostic::Severity::error:
+        return "error";
+    }
+    return "error";
+}
+
+bool hasErrors(const std::vector<Diagnostic> &diagnostics) {
+    for (const auto &diagnostic : diagnostics)
+        if (diagnostic.severity == Diagnostic::Severity::error)
+            return true;
+    return false;
+}
 
 double DatabaseUnits::toNanometers(Coordinate value) const {
     if (denominator == 0)
@@ -228,16 +252,27 @@ std::vector<Diagnostic> Project::validate() const {
                 result.push_back({Diagnostic::Severity::error, "schematic.instance.symbol",
                                   "Instance references a missing symbol", instanceId});
         }
+        std::unordered_map<ObjectId, ObjectId> pinNetOwners;
         for (const auto &[netId, net] : cell.nets) {
             std::unordered_set<ObjectId> pinIds;
             pinIds.reserve(cell.symbols.size() * 2);
             for (const auto &[_, symbol] : cell.symbols)
                 for (const auto &pin : symbol.pins)
                     pinIds.insert(pin.id);
+            std::unordered_set<ObjectId> seenInNet;
             for (auto pinId : net.pins) {
                 if (!pinIds.contains(pinId))
                     result.push_back(
                         {Diagnostic::Severity::error, "schematic.net.pin", "Net references a missing pin", netId});
+                if (!seenInNet.insert(pinId).second)
+                    result.push_back({Diagnostic::Severity::error, "schematic.net.duplicate_pin",
+                                      "Net lists the same pin more than once", netId});
+                auto existing = pinNetOwners.find(pinId);
+                if (existing != pinNetOwners.end() && existing->second != netId)
+                    result.push_back({Diagnostic::Severity::error, "schematic.net.multi_assign",
+                                      "Pin is assigned to more than one net in the same schematic", netId});
+                else
+                    pinNetOwners[pinId] = netId;
             }
             if (net.labelAnchor) {
                 if (net.labelAnchor->fromPin == net.labelAnchor->toPin)
@@ -599,16 +634,17 @@ json projectDocument(const Project &project) {
             json c = {{"id", id}, {"name", cell.name}};
             if (!cell.pdk.empty() && cell.pdk != genericPdkId)
                 c["pdk"] = cell.pdk;
-            if (cell.textSchematic)
-                c["text_schematic"] = true;
-            if (!cell.spiceText.empty())
-                c["spice_text"] = cell.spiceText;
-            if (!cell.spiceSourcePath.empty())
-                c["spice_source_path"] = cell.spiceSourcePath;
-            if (cell.systemVerilogSchematic)
-                c["systemverilog"] = true;
-            if (!cell.systemVerilogText.empty())
-                c["systemverilog_text"] = cell.systemVerilogText;
+            if (cell.systemVerilogSchematic) {
+                c["kind"] = "systemverilog";
+                c["source"] = cell.systemVerilogText;
+            } else if (cell.textSchematic) {
+                c["kind"] = "text";
+                c["source"] = cell.spiceText;
+            } else {
+                c["kind"] = "drawn";
+            }
+            if (!cell.spiceSourcePath.empty() && cell.isTextSource())
+                c["source_path"] = cell.spiceSourcePath;
             if (!cell.parameters.empty())
                 c["parameters"] = parameterArray(cell.parameters);
             if (!cell.symbols.empty()) {
@@ -1036,15 +1072,20 @@ json projectDocument(const Project &project) {
 
 std::string Project::serialize() const { return projectDocument(*this).dump(2) + "\n"; }
 
-static Orientation parseOrientation(const std::string &value) {
+static Orientation parseOrientation(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     static const std::map<std::string, Orientation> values = {
         {"r0", Orientation::r0}, {"r90", Orientation::r90}, {"r180", Orientation::r180}, {"r270", Orientation::r270},
         {"mx", Orientation::mx}, {"my", Orientation::my},   {"m45", Orientation::m45},   {"m135", Orientation::m135}};
     auto it = values.find(value);
     if (it == values.end())
-        throw ProjectError("project.orientation", "Unknown orientation: " + value);
+        throw ProjectError("project.orientation",
+                           "Unknown orientation: " + value + " (expected r0, r90, r180, r270, mx, my, m45, or m135)");
     return it->second;
 }
+
+Orientation parseOrientationName(const std::string &value) { return parseOrientation(value); }
 
 static const char *pinDirectionName(PinDirection direction) {
     switch (direction) {
@@ -1182,7 +1223,20 @@ const json &arrayMember(const json &object, const char *key) {
     return *entry;
 }
 
-Project projectFromJson(const json &j) {
+[[noreturn]] void throwFirstValidationError(const std::vector<Diagnostic> &diagnostics) {
+    for (const auto &d : diagnostics)
+        if (d.severity == Diagnostic::Severity::error)
+            throw ProjectError(d.code, d.message);
+    throw ProjectError("project.invalid", "Project validation failed");
+}
+
+void requireNoValidationErrors(const Project &project) {
+    auto diagnostics = project.validate();
+    if (hasErrors(diagnostics))
+        throwFirstValidationError(diagnostics);
+}
+
+Project projectFromJsonImpl(const json &j, bool crossValidate) {
     try {
         if (j.value("format", std::string{}) != "openvlsi-project")
             throw ProjectError("project.format", "Unsupported project format");
@@ -1215,11 +1269,17 @@ Project projectFromJson(const json &j) {
             cell.pdk = c.value("pdk", std::string{genericPdkId});
             if (cell.pdk.empty())
                 cell.pdk = genericPdkId;
-            cell.textSchematic = c.value("text_schematic", false);
-            cell.spiceText = c.value("spice_text", std::string{});
-            cell.spiceSourcePath = c.value("spice_source_path", std::string{});
-            cell.systemVerilogSchematic = c.value("systemverilog", false);
-            cell.systemVerilogText = c.value("systemverilog_text", std::string{});
+            const auto kind = c.value("kind", std::string{"drawn"});
+            if (kind != "drawn" && kind != "text" && kind != "systemverilog")
+                throw ProjectError("project.format",
+                                   "Unknown schematic kind '" + kind + "' (expected drawn, text, or systemverilog)");
+            cell.textSchematic = kind == "text";
+            cell.systemVerilogSchematic = kind == "systemverilog";
+            cell.spiceSourcePath = c.value("source_path", std::string{});
+            if (kind == "text")
+                cell.spiceText = c.value("source", std::string{});
+            else if (kind == "systemverilog")
+                cell.systemVerilogText = c.value("source", std::string{});
             if (c.contains("parameters")) {
                 for (const auto &parameter : c.at("parameters"))
                     cell.parameters.push_back({parameter.at("id"), parameter.at("name"), parameter.at("value")});
@@ -1653,9 +1713,12 @@ Project projectFromJson(const json &j) {
             entry.path = report.at("path");
             insertUnique(p.reports, entry.id, std::move(entry), "simulation script");
         }
-        auto diagnostics = p.validate();
-        if (!diagnostics.empty())
-            throw ProjectError(diagnostics.front().code, diagnostics.front().message);
+        if (crossValidate) {
+            auto diagnostics = p.validate();
+            for (const auto &d : diagnostics)
+                if (d.severity == Diagnostic::Severity::error)
+                    throw ProjectError(d.code, d.message);
+        }
         return p;
     } catch (const ProjectError &) {
         throw;
@@ -1663,6 +1726,8 @@ Project projectFromJson(const json &j) {
         throw ProjectError("project.parse", e.what());
     }
 }
+
+Project projectFromJson(const json &j) { return projectFromJsonImpl(j, true); }
 
 } // namespace
 
@@ -1701,6 +1766,30 @@ std::string normalizedRoot(const std::filesystem::path &path) {
     const auto canonical = std::filesystem::weakly_canonical(path, status);
     return (status ? path.lexically_normal() : canonical).string();
 }
+} // namespace
+
+std::string hashTextSha256(const std::string &text) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digestSize = 0;
+    if (EVP_Digest(text.data(), text.size(), digest, &digestSize, EVP_sha256(), nullptr) != 1 || digestSize != 32)
+        throw ProjectError("hash.failed", "Unable to compute SHA-256 digest");
+    std::ostringstream output;
+    output << std::hex << std::setfill('0');
+    for (unsigned int i = 0; i < 32; ++i)
+        output << std::setw(2) << static_cast<unsigned int>(digest[i]);
+    return output.str();
+}
+
+std::string fileContentHash(const std::filesystem::path &path) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream)
+        throw ProjectError("project.load", "Unable to open file for hashing: " + path.string());
+    std::ostringstream buffer;
+    buffer << stream.rdbuf();
+    if (stream.bad())
+        throw ProjectError("project.load", "Unable to read file for hashing: " + path.string());
+    return hashTextSha256(buffer.str());
+}
 
 std::string projectRevision(const std::filesystem::path &root) {
     std::vector<std::filesystem::path> files;
@@ -1720,52 +1809,80 @@ std::string projectRevision(const std::filesystem::path &root) {
     addDirectory(root / "lay", ".ovlay");
     addDirectory(root / "impl", ".ovimpl");
     addDirectory(root / "sim", ".ovsim");
+    addDirectory(root / "scripts", ".py");
     std::sort(files.begin(), files.end());
 
-    constexpr std::uint64_t offset = 1469598103934665603ULL;
-    constexpr std::uint64_t prime = 1099511628211ULL;
-    std::uint64_t hash = offset;
-    const auto mix = [&](const std::string &text) {
-        for (const unsigned char character : text) {
-            hash ^= character;
-            hash *= prime;
-        }
-        hash ^= 0xff;
-        hash *= prime;
-    };
-    std::error_code status;
+    std::string material;
     for (const auto &file : files) {
-        mix(file.lexically_relative(root).generic_string());
-        const auto size = std::filesystem::file_size(file, status);
-        mix(status ? std::string("missing") : std::to_string(size));
-        const auto modified = std::filesystem::last_write_time(file, status);
-        mix(status ? std::string("missing")
-                   : std::to_string(static_cast<std::int64_t>(modified.time_since_epoch().count())));
+        material += file.lexically_relative(root).generic_string();
+        material.push_back('\0');
+        std::error_code existsStatus;
+        if (std::filesystem::is_regular_file(file, existsStatus))
+            material += fileContentHash(file);
+        else
+            material += "missing";
+        material.push_back('\n');
     }
-    std::ostringstream text;
-    text << std::hex << hash;
-    return text.str();
+    return hashTextSha256(material);
+}
+
+namespace {
+std::map<std::string, std::string> collectFileHashes(const std::filesystem::path &root) {
+    std::map<std::string, std::string> hashes;
+    const auto record = [&](const std::filesystem::path &file) {
+        std::error_code status;
+        if (std::filesystem::is_regular_file(file, status))
+            hashes[file.lexically_relative(root).generic_string()] = fileContentHash(file);
+    };
+    record(root / "project.ovpro");
+    for (const auto &[dir, ext] : std::vector<std::pair<std::string, std::string>>{{"sch", ".ovsch"},
+                                                                                   {"sch/artwork", ".svg"},
+                                                                                   {"lay", ".ovlay"},
+                                                                                   {"impl", ".ovimpl"},
+                                                                                   {"sim", ".ovsim"},
+                                                                                   {"scripts", ".py"}}) {
+        std::error_code status;
+        const auto path = root / dir;
+        if (!std::filesystem::is_directory(path, status) || status)
+            continue;
+        for (std::filesystem::directory_iterator it(path, status), end; !status && it != end; it.increment(status))
+            if (it->is_regular_file() && it->path().extension() == ext)
+                record(it->path());
+    }
+    return hashes;
 }
 
 class ProjectLock {
   public:
     ProjectLock(const std::filesystem::path &root, bool exclusive) {
         std::error_code status;
-        std::filesystem::create_directories(root / "build", status);
-        const auto path = root / "build" / ".openvlsi-save.lock";
+        const auto lockDir = root / ".openvlsi" / "locks";
+        std::filesystem::create_directories(lockDir, status);
+        if (status)
+            throw ProjectError("project.lock", "Unable to create project lock directory: " + lockDir.string());
+        const auto path = lockDir / "project.lock";
 #ifndef _WIN32
         descriptor_ = ::open(path.c_str(), O_CREAT | O_RDWR, 0666);
-        if (descriptor_ >= 0) {
-            const auto operation = exclusive ? LOCK_EX : LOCK_SH;
-            while (::flock(descriptor_, operation) != 0 && errno == EINTR) {
-            }
+        if (descriptor_ < 0)
+            throw ProjectError("project.lock", "Unable to open project lock file: " + path.string());
+        const auto operation = exclusive ? LOCK_EX : LOCK_SH;
+        while (::flock(descriptor_, operation) != 0) {
+            if (errno == EINTR)
+                continue;
+            ::close(descriptor_);
+            descriptor_ = -1;
+            throw ProjectError("project.lock", "Unable to lock project directory: " + path.string());
         }
 #else
         handle_ = CreateFileW(path.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle_ != INVALID_HANDLE_VALUE) {
-            OVERLAPPED overlapped{};
-            LockFileEx(handle_, exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0, 0, MAXDWORD, MAXDWORD, &overlapped);
+        if (handle_ == INVALID_HANDLE_VALUE)
+            throw ProjectError("project.lock", "Unable to open project lock file: " + path.string());
+        OVERLAPPED overlapped{};
+        if (LockFileEx(handle_, exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0, 0, MAXDWORD, MAXDWORD, &overlapped) == 0) {
+            CloseHandle(handle_);
+            handle_ = INVALID_HANDLE_VALUE;
+            throw ProjectError("project.lock", "Unable to lock project directory: " + path.string());
         }
 #endif
     }
@@ -1805,8 +1922,9 @@ class ProjectReadLock : public ProjectLock {
 };
 
 std::string recoveryHint() {
-    return " Open with recovery=true or run 'openvlsi-cli project-repair <project>' to quarantine the invalid file "
-           "instead of deleting it.";
+    return " Use non-destructive recovery (project_open recover=true or Project::load with recover=true) to inspect "
+           "salvageable data without moving files, or run 'openvlsi-cli project-repair <project>' / project_repair "
+           "to back up the original files and persist a repaired project.";
 }
 
 std::string safeFileStem(const std::string &name) {
@@ -1855,28 +1973,59 @@ std::string readTextFile(const std::filesystem::path &path, const char *code, co
     return content.str();
 }
 
-void writeTextFileAtomically(const std::filesystem::path &path, const std::string &content) {
-    auto temporary = path;
-    temporary += ".tmp";
-    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-    if (!stream)
-        throw ProjectError("project.save", "Unable to open file for writing: " + path.string());
-    stream << content;
-    stream.close();
-    if (!stream)
-        throw ProjectError("project.save", "Unable to write file: " + path.string());
+std::filesystem::path writeTempFileNextTo(const std::filesystem::path &path, const std::string &content) {
+    static std::atomic<unsigned long long> counter{0};
+    const auto id = ++counter;
+    std::filesystem::path temporary =
+        path.parent_path() / ("." + path.filename().string() + ".tmp." +
+#ifdef _WIN32
+                              std::to_string(static_cast<unsigned long long>(GetCurrentProcessId()))
+#else
+                              std::to_string(static_cast<unsigned long long>(::getpid()))
+#endif
+                              + "." + std::to_string(id));
+    {
+        std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+        if (!stream)
+            throw ProjectError("project.save", "Unable to open temporary file for writing: " + temporary.string());
+        stream << content;
+        stream.close();
+        if (!stream) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            throw ProjectError("project.save", "Unable to write file: " + path.string());
+        }
+    }
+#ifndef _WIN32
+    const int fd = ::open(temporary.c_str(), O_RDONLY);
+    if (fd >= 0) {
+        ::fsync(fd);
+        ::close(fd);
+    }
+#endif
+    return temporary;
+}
+
+void renameReplacing(const std::filesystem::path &from, const std::filesystem::path &to) {
     std::error_code status;
-    std::filesystem::rename(temporary, path, status);
+#ifndef _WIN32
+    std::filesystem::rename(from, to, status);
+#else
+    if (MoveFileExW(from.wstring().c_str(), to.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ==
+        0)
+        status = std::make_error_code(std::errc::io_error);
+#endif
     if (status) {
-        status.clear();
-        std::filesystem::remove(path, status);
-        status.clear();
-        std::filesystem::rename(temporary, path, status);
+        std::error_code ignored;
+        std::filesystem::remove(from, ignored);
+        throw ProjectError("project.save",
+                           "Unable to replace file atomically: " + to.string() + " (" + status.message() + ")");
     }
-    if (status) {
-        std::filesystem::remove(temporary, status);
-        throw ProjectError("project.save", "Unable to replace file atomically: " + path.string());
-    }
+}
+
+void writeTextFileAtomically(const std::filesystem::path &path, const std::string &content) {
+    const auto temporary = writeTempFileNextTo(path, content);
+    renameReplacing(temporary, path);
 }
 
 json readJsonFile(const std::filesystem::path &path) {
@@ -2007,210 +2156,90 @@ void ensureGitignore(const std::filesystem::path &root) {
             text += (text.empty() || text.back() == '\n' ? "" : "\n") + line + "\n";
     };
     ensureLine("build/");
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output)
-        throw ProjectError("project.save", "Unable to write .gitignore");
-    output << text;
+    ensureLine("/.openvlsi/");
+    std::string original;
+    {
+        std::ifstream input(path, std::ios::binary);
+        if (input)
+            original.assign(std::istreambuf_iterator<char>(input), {});
+    }
+    if (original == text)
+        return;
+    writeTextFileAtomically(path, text);
 }
 
 std::string generatedAgentsGuidance() {
-    std::ostringstream output;
-    output << "<!-- OpenVLSI generated guidance: begin -->\n"
-           << "This directory is an OpenVLSI project.\n\n"
-           << "- `project.ovpro` contains project metadata and the sidecar inventory.\n"
-           << "- `sch/*.ovsch` contains schematic cells.\n"
-           << "- `sch/artwork/*.svg` contains symbol artwork referenced by schematic cells.\n"
-           << "- `lay/*.ovlay` contains layout cells and procedural layouts.\n"
-           << "- `impl/*.ovimpl` contains RTL-to-GDS implementation runs.\n"
-           << "- `sim/*.ovsim` contains simulations.\n"
-           << "- `scripts/*.py` contains project-level simulation scripts.\n"
-           << "- `build/` contains generated simulation and implementation artifacts.\n\n"
-           << "Never write or edit the split project files (`sch/*.ovsch`, `lay/*.ovlay`, "
-              "`impl/*.ovimpl`, `sim/*.ovsim`) by hand. Use the OpenVLSI MCP, CLI, or GUI tools. If a project fails to "
-              "load, use `project_repair` or `project_open` with recovery instead of deleting files "
-              "with the shell. Symbol artwork in `sch/artwork/` is content-addressed and pruned on save.\n\n"
-           << "At the start of a session, call `openvlsi_version` (or `openvlsi-cli --version`) and confirm "
-              "that the features you need are present. If `project_repair`, `simulation_measure`, "
-              "`simulation_analyses`, `simulation_experiments`, `simulation_measurements`, "
-              "`waveform_analysis`, `schematic_cell_parameters`, text-schematic support, `digital_hdl`, "
-              "`mixed_signal`, or "
-              "`implementation_runs` is missing, stop and ask the user to "
-              "rebuild and restart OpenVLSI instead of working around the missing tools. Restart a "
-              "long-lived MCP server after installing a new build.\n\n"
-           << "When the user asks you to make a schematic or circuit, use this typical workflow:\n\n"
-           << "1. Clarify the expectations (waveforms, gain, bandwidth, settling, power, etc.). If "
-              "important or large schematic specifications are unclear, ask the user before drawing. "
-              "Examples include supply/voltage levels, topology, device types and sizes, performance "
-              "targets, external loads, constraints, and required simulations.\n"
-           << "2. Before drawing, open or create the project and inspect the available PDKs, model "
-              "libraries, ngspice, and Python with `project_summary`, `openvlsi_doctor`, and `pdk_info` "
-              "(or `openvlsi-cli doctor` / `openvlsi-cli pdk-info`). If the user has not specified a PDK, call "
-              "`pdk_info` without arguments to list the installed PDKs and ask the user which "
-              "installed PDK to use before drawing; mention any PDK already selected by the project "
-              "as the suggested default, but do not silently choose one. Do not guess an absolute "
-              "PDK `.lib` path; `pdk_info` returns the package setup. Simulation PDKs come only from "
-              "OpenVLSI packages; do not use `~/.volare`, `~/.ciel`, `PDK_ROOT`, or `PDK`. If a package is "
-              "missing, install it with `openvlsi-pkg`; if its OSDI models are missing, run "
-              "`openvlsi-cli pdk-build <pdk>`. Confirm that the chosen PDK reports "
-              "`simulation_ready: true` and prefer a ready PDK. If no installed PDK is ready, you "
-              "may still create the requested schematic and report the blocker, or ask the user "
-              "whether to install/build a PDK or use an explicitly labeled behavioral model. If the "
-              "user asked for transistor-level simulation, do not silently replace it with a "
-              "behavioral model.\n"
-           << "3. Prefer a drawn canvas schematic over a text SPICE schematic. Use `openvlsi_help` for the "
-              "current workflow and common tool names. In MCP use `schematic_create` and "
-              "`schematic_add_component` for common primitives, or `schematic_add_circuit` for a small "
-              "batch of components and nets. `schematic_list_symbols` shows valid PDK symbols and pin "
-              "names. `schematic_validate` checks connectivity and values before simulation. The lower-level "
-              "`schematic_add_symbol`, `schematic_add_instance`, and `schematic_add_net` calls remain "
-              "available for explicit control. `schematic_create` creates a drawn cell; "
-              "`schematic_create(kind=\"text\")` or `schematic_create_text` "
-              "create a text SPICE cell. `schematic_create(kind=\"systemverilog\")` and "
-              "`schematic_create_systemverilog` create a SystemVerilog source cell for digital HDL "
-              "simulation. Use `schematic_hdl_ports` to inspect its module ports and "
-              "`schematic_add_hdl_instance` to place it in a drawn schematic; a symbol with matching "
-              "pins is generated automatically. Set analog values with `schematic_set_parameter`, wire "
-              "HDL pins with names such as `U1.in`, and run `schematic_validate_hierarchy` before "
-              "simulating. For reusable parameterized blocks, declare parameters with "
-              "`schematic_set_cell_parameter`, use `{R}`-style expressions in component values, and "
-              "override them on a placed block with `schematic_set_parameter`. "
-              "Use text SPICE or SystemVerilog when the user explicitly asks for it, "
-              "provides existing source, or the canvas tools are unavailable; state the reason. "
-              "Canvas schematics keep connectivity, layout, LVS, and simulation workflows available.\n"
-           << "4. Create the simulation with `simulation_create` and optionally a `template` such as "
-              "`tran`, `mixed`, `pwm_dac`, or `digital`. Use `simulation_measure` "
-              "(or `openvlsi-cli simulation-measure`) for numerical checks; `simulation_trace` returns "
-              "decimated waveform samples, and `simulation_result` / `simulation_signals` expose trace "
-              "statistics and available signals. `simulation_run` reports the applied `pdk_setup` and "
-              "suggested follow-up calls. For a "
-              "SystemVerilog source cell, use the `iverilog` simulator with the `digital` analysis. "
-              "The run generates VCD traces; graph the traces or import an external VCD file in the "
-              "GUI with Load VCD. A drawn schematic containing SystemVerilog instances uses the "
-              "`mixed` simulator automatically; its result contains analog node traces and "
-              "`<instance>.<port>` digital traces. HDL instances may be nested inside drawn subcells; "
-              "their scoped names use underscores such as `U1_U2`. "
-              "Logic ports are thresholded, real ports are bridged directly, and buses must be "
-              "flattened with `bus_mode=\"flatten\"` before simulation. "
-              "`schematic_validate_hierarchy` reports `inout` ports, unflattened buses, missing "
-              "nets, and duplicate output drivers; resolve those errors before claiming success.\n"
-           << "5. Create graphs that showcase the schematic behavior: input/output waveforms, frequency "
-              "response, transfer curves, settling, or other views needed to judge the expectations.\n"
-           << "6. Choose the simplest simulation style that fits the task:\n"
-           << "   - Use a normal simulation (`simulation-add` + `simulation-run`) for a single "
-              "straightforward run when a few standard graphs are enough.\n"
-           << "   - Prefer a simulation script (`script-add` / `script-write` / `script-run`) when "
-              "there are useful circuit metrics to calculate (gain, bandwidth, phase margin, slew rate, "
-              "settling, overshoot, power, etc.) or when you need an array of simulations such as "
-              "parameter sweeps or corners. Scripts can compute metrics, compare results with the "
-              "expectations, and generate GUI graphs.\n"
-           << "   - Otherwise use a normal simulation for simplicity.\n"
-           << "7. Run the simulation or script and inspect its diagnostics before editing blindly: "
-              "`simulation_run` returns state, error, netlist context, trace details, and available "
-              "signals. Use `simulation_result`/`simulation_signals` for stored runs. If ngspice or the "
-              "PDK fails to initialize, return to `openvlsi_doctor` (with the schematic or simulation name) and "
-              "fix the environment first. Compare the results with the expectations and tweak the "
-              "schematic if needed. Continue the loop until the expectations are met.\n"
-           << "8. If you substitute a behavioral or RC approximation for a transistor-level circuit, say "
-              "so explicitly and ask whether that is acceptable. A successful transient run is not proof "
-              "of oscillation: use `simulation_measure` and report zero crossings, frequency or period, "
-              "amplitude, and startup behavior before claiming the circuit works.\n\n"
-           << "Analog, mixed-signal, and digital designs share the project model but use different "
-              "implementation paths. For analog physical design, create a layout from the drawn "
-              "schematic with `layout_create_from_schematic` (CLI `layout-create-from-schematic`), "
-              "place and route the devices, then run `lvs`/`lvs-auto` (`lvs_run` in MCP) and `pex` "
-              "(`pex_run` in MCP). PEX writes or updates a text SPICE schematic named `<layout> PEX`; "
-              "simulate that cell for post-layout checks.\n\n"
-           << "For procedural analog layouts, use the composition API instead of hand-placing every "
-              "device with `move` loops and fixed large gaps. Start with `layout.row(gap=0, "
-              "align=\"bottom\")`, `layout.column`, `layout.grid`, `layout.stack`, `layout.repeat`, "
-              "`layout.spacer`, or `layout.stretch`; these calculate bounds and abutment. Use "
-              "`layout.constraint(\"Order\", items=[...], abut=True)`, `layout.align`, "
-              "`layout.symmetric`, `layout.distribute`, and `layout.boundary` for ordering, matching, "
-              "and area limits. Use `layout.add(fragment, x=..., y=...)` to place composed rows and "
-              "columns. Use `layout.generate` for built-in generators such as `mos_pair`, "
-              "`resistor_bank`, `cap_array`, `guard_ring`, `rail`, and `route_bundle`, and "
-              "`@layout.generator` for reusable blocks.\n\n"
-           << "Before placing devices, declare `layout.plan(devices=..., rows=..., "
-              "target_utilization=0.20, max_gap_um=10, require_composition=True)`. After placement, "
-              "call `layout.finish_placement()` or `layout.compact()`. This is a hard gate: "
-              "`layout.route` and `layout.connect` reject calls until the plan's utilization, row-gap, "
-              "row-count, and composition requirements pass.\n\n"
-           << "Then run the quality check and review:\n"
-           << "   1. Call `layout.report(print_report=True)`. Devices are grouped into rows before "
-              "gaps are measured, so use `rows`, `row_count`, `max_horizontal_gap_um`, and "
-              "`large_gaps` rather than comparing every pair of devices.\n"
-           << "   2. Keep `utilization` above roughly 0.20 (higher is better) and row gaps below "
-              "roughly 10 um unless routing/DRC requires more. A fixed 30-60 um routing channel or "
-              "gap between every device is almost never necessary.\n"
-           << "   3. Start from `gap=0` rows and columns; add spacing only where the router or DRC "
-              "requires it. Prefer one shared routing channel over per-device padding.\n"
-           << "   4. Choose device orientation and finger/multiplier settings that reduce the "
-              "dominant row height; tall stacked multiplier devices can make an otherwise compact "
-              "floorplan very tall.\n"
-           << "   5. `layout_regenerate` returns structured `layout_quality`, `layout_plan`, and "
-              "`layout_review` objects. Read those directly instead of parsing `generation_log`.\n"
-           << "   6. Run the separate review step with `layout.review(min_utilization=..., "
-              "max_gap_um=..., require_composition=..., require_plan=True)`, or call MCP "
-              "`layout_review`/CLI `layout-review` after regeneration. Reject the layout if the review "
-              "fails.\n"
-           << "   7. Run LVS, DRC, and PEX after the layout is compact and the review passes; report "
-              "exact results and do not claim cleanliness without the reports.\n"
-           << "   8. For an open-loop AC bench, either use a DC-feedback inductor/capacitor or re-run "
-              "the operating point and update the input trim after resizing devices. Record the trim "
-              "value and verify the output is still in its linear range.\n\n"
-           << "For mixed signal, place SystemVerilog cells "
-              "in a drawn schematic with `schematic_add_hdl_instance`, connect their pins, validate "
-              "the hierarchy, and use the mixed simulator as described above. The digital block can "
-              "also be implemented through RTL-to-GDS and imported as a layout, but analog/digital "
-              "physical integration and merge are not automatic, so do not claim a complete "
-              "mixed-signal GDS unless it was actually produced.\n\n"
-           << "For digital logic, create SystemVerilog design and testbench cells with "
-              "`schematic_create_systemverilog` (or `schematic_create` with `kind=\"systemverilog\"`). "
-              "A source cell may contain both a design and its testbench; the module containing "
-              "`$dumpfile`/`$dumpvars` is preferred as the simulation top. A testbench cell may also "
-              "instantiate modules defined in other project SystemVerilog cells; OpenVLSI compiles the "
-              "referenced sources automatically. Create a simulation for a testbench cell and run it "
-              "with Icarus Verilog, then inspect VCD-derived traces with `simulation_result`, "
-              "`simulation_trace`, and `simulation_measure`. To build a digital chip, first confirm "
-              "that the PDK reports implementation data with `pdk_info` and that "
-              "`implementation_toolchain` finds Yosys, OpenROAD, and KLayout. Then create a run with "
-              "`implementation_create` (top module, PDK, source cells/files, optional SDC), inspect "
-              "the generated scripts with `implementation_prepare` if needed, and run the stages with "
-              "`implementation_run`. OpenVLSI maps the synthesized netlist automatically before floorplan "
-              "when `2_tech_map.v` is missing; `implementation_map` remains available for an explicit "
-              "export. Inspect `implementation_status`, `implementation_log`, and the recorded timing, "
-              "power, route-DRC, and antenna metrics before changing the design. `implementation_update` "
-              "edits run settings and invalidates the selected and later checkpoints. Import the final "
-              "DEF with `implementation_import_layout`, and export the merged GDS with "
-              "`implementation_export_gds`; the final stage may also write `final/6_final.gds` "
-              "automatically. Run `lvs_run` and `drc_run` on the imported layout for signoff. If a "
-              "stage fails, read the bounded stage log and fix the first actionable error instead of "
-              "rerunning blindly. Use `openvlsi_help(topic=\"digital\")`, "
-              "`openvlsi_help(topic=\"implementation\")`, and `openvlsi_help(topic=\"verification\")` for the "
-              "current tool lists. Do not claim timing closure, DRC cleanliness, or a manufacturable "
-              "GDS unless the relevant metrics, report, or file was actually produced; report missing "
-              "tools (Yosys, OpenROAD, KLayout, gdscheck) or PDK implementation data explicitly.\n\n"
-           << "This `AGENTS.md` was generated when the project was created and is not rewritten "
-              "automatically. Edit or replace it if the project's workflow or tool names change.\n\n"
-           << "For scripted work, use `openvlsi-cli` or `openvlsi-mcp`. Successful `openvlsi-mcp` project mutations "
-              "are saved to disk automatically.\n"
-           << "Run stored simulations with `openvlsi-cli simulation-run <project> <simulation>`; "
-              "its run is written under `build/` and loaded by the GUI graph tabs.\n\n"
-           << "Use the OpenVLSI GUI, `openvlsi-cli`, `openvlsipy`, or `openvlsi-mcp` to inspect and edit the project.\n"
-           << "<!-- OpenVLSI generated guidance: end -->\n";
-    return output.str();
+    return "<!-- OpenVLSI generated guidance: begin v=2 -->\n"
+           "This directory is an OpenVLSI project. The text between these markers is refreshed automatically on save; "
+           "edit freely outside the markers.\n\n"
+           "- `project.ovpro` holds project metadata and sidecar inventory; `sch/*.ovsch` schematic cells; "
+           "`sch/artwork/*.svg` external symbol artwork; `lay/*.ovlay` layouts and procedural layouts; "
+           "`impl/*.ovimpl` RTL-to-GDS runs; `sim/*.ovsim` simulations; `scripts/*.py` simulation scripts; `build/` "
+           "generated artifacts (git-ignored).\n"
+           "- Never hand-edit `project.ovpro` or `*.ovsch`/`*.ovlay`/`*.ovimpl`/`*.ovsim` with file-write tools. Use "
+           "`openvlsi-mcp` or `openvlsi-cli` so validation, schema stamps, inventory, and history stay correct.\n"
+           "- Create and edit simulation scripts ONLY via MCP `simulation_script_create`/`simulation_script_write` or "
+           "CLI `openvlsi-cli script-add`/`script-write` (or MCP `simulation_script_*` equivalents). Never write "
+           "`scripts/*.py` directly with file tools: `simulation_scripts` metadata in `project.ovpro` must be "
+           "registered "
+           "or the script will not appear in `simulation_script_list`, runs, or the GUI.\n"
+           "- Validate before simulating or claiming success: MCP `schematic_validate`/`schematic_validate_hierarchy`/"
+           "`project_validate` (CLI `openvlsi-cli schematic-validate`/`openvlsi-cli project-validate`), and check "
+           "`openvlsi-cli doctor --require <capability>` (`openvlsi_doctor` in MCP) for PDK/tool readiness.\n"
+           "- Canonical MCP target parameters are `schematic` for `schematic_*` tools and `layout` for `layout_*` "
+           "tools "
+           "(create tools take `name` for the new cell name).\n"
+           "- For corners/sweeps/Monte Carlo use built-in `simulation_update` (or "
+           "`simulation-corner-*`/`simulation-sweep-*` "
+           "CLI) with `simulation_experiment`. Use simulation scripts for custom metrics, comparisons, and graphs.\n"
+           "- Do not silently substitute behavioral models for transistor-level requests; verify oscillators with "
+           "measurements (frequency/period/amplitude), and never claim timing closure, DRC cleanliness, or GDS without "
+           "produced reports/artifacts.\n"
+           "- Discover current tools, schemas, and recipes live instead of guessing: MCP `openvlsi_help(topic='all')` "
+           "or MCP `tools/list` and prompts, or `openvlsi-cli --help`. Check `openvlsi_version` (or `openvlsi-cli "
+           "--version`) `commit` and `build_targets` to detect a stale server, and restart long-lived MCP clients "
+           "after "
+           "rebuilding or installing a new build.\n"
+           "- Non-destructive recovery: `project_open` with `recover=true` loads salvageable data in memory without "
+           "moving files; `project_repair` (or `openvlsi-cli project-repair`) backs up original files into "
+           "`.openvlsi/recovery/` and atomically saves a repaired project.\n"
+           "- To connect an external agent over stdio: run `openvlsi-mcp --project <absolute-project-dir>` (MCP "
+           "JSON-RPC "
+           "on stdin/stdout); sibling `openvlsi-cli` and `openvlsi-mcp` binaries sit next to each other.\n"
+           "<!-- OpenVLSI generated guidance: end -->\n";
 }
 
 bool ensureAgentsFile(const std::filesystem::path &root, const std::string &projectName) {
     const auto path = root / "AGENTS.md";
+    const std::string beginPrefix = "<!-- OpenVLSI generated guidance: begin";
+    const std::string endSentinel = "<!-- OpenVLSI generated guidance: end -->";
     std::error_code status;
-    if (std::filesystem::exists(path, status) && !status)
+    const auto existing = std::filesystem::exists(path, status) && !status
+                              ? readTextFile(path, "project.save", "Unable to read AGENTS.md")
+                              : std::string{};
+    if (existing.empty()) {
+        writeTextFileAtomically(path, "# " + projectName + "\n\n" + generatedAgentsGuidance());
+        return true;
+    }
+    const auto beginPos = existing.find(beginPrefix);
+    if (beginPos == std::string::npos)
         return false;
-
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output)
-        throw ProjectError("project.save", "Unable to write AGENTS.md");
-    output << "# " << projectName << "\n\n" << generatedAgentsGuidance();
+    const auto beginEndPos = existing.find("-->", beginPos);
+    if (beginEndPos == std::string::npos)
+        return false;
+    const auto endIdx = existing.find(endSentinel, beginEndPos);
+    if (endIdx == std::string::npos)
+        return false;
+    const auto endPos = endIdx + endSentinel.size();
+    std::string after = existing.substr(endPos);
+    while (!after.empty() && (after.front() == '\n' || after.front() == '\r'))
+        after.erase(after.begin());
+    std::string updated = existing.substr(0, beginPos) + generatedAgentsGuidance();
+    if (!after.empty())
+        updated += "\n" + after;
+    if (updated == existing)
+        return false;
+    writeTextFileAtomically(path, updated);
     return true;
 }
 
@@ -2230,12 +2259,14 @@ std::string uniqueStem(const std::string &name, ObjectId id, std::set<std::strin
 } // namespace
 
 void Project::save(const std::filesystem::path &path) const {
-    auto diagnostics = validate();
-    if (!diagnostics.empty())
-        throw ProjectError(diagnostics.front().code, diagnostics.front().message);
+    ProjectSaveLock saveLock(projectRoot(path));
+    saveUnlocked(path);
+}
+
+void Project::saveUnlocked(const std::filesystem::path &path) const {
+    requireNoValidationErrors(*this);
 
     const auto root = projectRoot(path);
-    ProjectSaveLock saveLock(root);
     if (!sourceRevision_.empty() && normalizedRoot(sourceRoot_) == normalizedRoot(root)) {
         const auto currentRevision = projectRevision(root);
         if (currentRevision != sourceRevision_)
@@ -2349,12 +2380,28 @@ void Project::save(const std::filesystem::path &path) const {
     ensureGitignore(root);
     ensureAgentsFile(root, name);
 
-    // Write sidecars first, then publish the inventory. A crash before the
-    // metadata write leaves the previous metadata in place; recovery can
-    // quarantine files that the old inventory does not know about.
-    for (const auto &file : pending)
-        writeJsonFile(file.path, file.document);
-    writeJsonFile(root / "project.ovpro", projectJson);
+    // Stage all sidecar temp files first, then publish them, and publish project.ovpro last
+    // as the commit point. Mid-stage failures (ENOSPC/permissions) leave prior files untouched.
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> staged;
+    try {
+        for (const auto &file : pending)
+            staged.emplace_back(writeTempFileNextTo(file.path, file.document.dump(2) + "\n"), file.path);
+        const auto metaTemp = writeTempFileNextTo(root / "project.ovpro", projectJson.dump(2) + "\n");
+        staged.emplace_back(metaTemp, root / "project.ovpro");
+        // Rename all sidecars before the metadata commit file.
+        const auto metaIt = staged.end() - 1;
+        for (auto it = staged.begin(); it != metaIt; ++it)
+            renameReplacing(it->first, it->second);
+        renameReplacing(metaIt->first, metaIt->second);
+        staged.clear();
+    } catch (...) {
+        std::error_code ignored;
+        for (const auto &[temp, target] : staged) {
+            (void)target;
+            std::filesystem::remove(temp, ignored);
+        }
+        throw;
+    }
     pruneDirectory(schematicDir, ".ovsch", schematicFiles);
     pruneDirectory(layoutDir, ".ovlay", layoutFiles);
     pruneDirectory(implementationDir, ".ovimpl", implementationFiles);
@@ -2362,30 +2409,24 @@ void Project::save(const std::filesystem::path &path) const {
     pruneDirectory(root / "sch" / "artwork", ".svg", referencedArtwork);
     sourceRoot_ = root;
     sourceRevision_ = projectRevision(root);
-    spdlog::info("Saved project {}", (root / "project.ovpro").string());
+    fileHashes_ = collectFileHashes(root);
+    spdlog::debug("Saved project {}", (root / "project.ovpro").string());
 }
 
 void Project::adoptSourceRevisionFrom(const Project &other) {
     sourceRoot_ = other.sourceRoot_;
     sourceRevision_ = other.sourceRevision_;
+    fileHashes_ = other.fileHashes_;
 }
 
 std::filesystem::path Project::saveCellFile(ObjectId id) const {
-    const auto diagnostics = validate();
-    if (!diagnostics.empty())
-        throw ProjectError(diagnostics.front().code, diagnostics.front().message);
+    requireNoValidationErrors(*this);
     if (sourceRoot_.empty())
         throw ProjectError("project.save", "Project has not been saved to disk yet");
 
     const auto root = sourceRoot_;
     ProjectSaveLock saveLock(root);
-    if (!sourceRevision_.empty()) {
-        const auto currentRevision = projectRevision(root);
-        if (currentRevision != sourceRevision_)
-            throw ProjectError("project.changed",
-                               "Project files changed on disk since this project was loaded (another OpenVLSI process "
-                               "may have saved). Reload the project before saving.");
-    }
+    const auto previousHashes = fileHashes_;
 
     const bool schematic = schematicCells.contains(id);
     const bool layout = layoutCells.contains(id);
@@ -2486,6 +2527,14 @@ std::filesystem::path Project::saveCellFile(ObjectId id) const {
     std::set<std::string> referencedArtwork = referencedArtworkNames(full);
     if (schematic)
         externalizeSchematicArtwork(envelope, root, referencedArtwork);
+    const auto relForGuard = path.lexically_relative(root).generic_string();
+    if (const auto it = fileHashes_.find(relForGuard); it != fileHashes_.end() && !it->second.empty()) {
+        if (std::filesystem::is_regular_file(path) && fileContentHash(path) != it->second)
+            throw ProjectError(
+                "project.changed",
+                "File '" + relForGuard +
+                    "' changed on disk externally since it was loaded; merge or reload before saving it.");
+    }
     writeJsonFile(path, envelope);
 
     // Single-cell saves must also publish the sidecar in the project
@@ -2507,31 +2556,85 @@ std::filesystem::path Project::saveCellFile(ObjectId id) const {
         cells[relative] = id;
         writeJsonFile(root / "project.ovpro", metadata);
     }
-    pruneDirectory(root / "sch" / "artwork", ".svg", referencedArtwork);
+    // Do not prune global SVG artwork on a single-cell save: another process
+    // may own unrelated artwork. Advance the baseline only when all other
+    // project files still match what this instance last loaded or saved.
+    const auto currentHashes = collectFileHashes(root);
+    bool externalChanges = false;
+    for (const auto &[file, hash] : currentHashes) {
+        if (file == relative || file == "project.ovpro")
+            continue;
+        const auto known = previousHashes.find(file);
+        if (known == previousHashes.end()) {
+            const std::filesystem::path path(file);
+            if (path.parent_path() == std::filesystem::path("sch/artwork") &&
+                referencedArtwork.contains(path.filename().string()))
+                continue;
+            externalChanges = true;
+            break;
+        }
+        if (known->second != hash) {
+            externalChanges = true;
+            break;
+        }
+    }
+    if (!externalChanges) {
+        for (const auto &[file, hash] : previousHashes) {
+            (void)hash;
+            if (file != relative && file != "project.ovpro" && !currentHashes.contains(file)) {
+                externalChanges = true;
+                break;
+            }
+        }
+    }
+    if (!externalChanges) {
+        fileHashes_ = currentHashes;
+        sourceRevision_ = projectRevision(root);
+    } else {
+        fileHashes_[relative] = currentHashes.at(relative);
+    }
     sourceRoot_ = root;
-    sourceRevision_ = projectRevision(root);
     return path;
 }
 
 Project Project::load(const std::filesystem::path &path) { return load(path, {}, nullptr); }
 
 Project Project::load(const std::filesystem::path &path, const ProjectLoadOptions &options, ProjectLoadReport *report) {
+    ProjectReadLock readLock(projectRoot(path));
+    return loadUnlocked(path, options, report);
+}
+
+Project Project::loadUnlocked(const std::filesystem::path &path, const ProjectLoadOptions &options,
+                              ProjectLoadReport *report) {
     const auto root = projectRoot(path);
-    ProjectReadLock readLock(root);
     const auto metadataPath = root / "project.ovpro";
     json full;
+    bool metadataValid = true;
     try {
         full = readJsonFile(metadataPath);
-    } catch (const std::exception &error) {
-        throw ProjectError("project.format", "Unable to load project metadata '" + metadataPath.string() +
-                                                 "': " + error.what() + recoveryHint());
+        if (full.value("format", std::string{}) != "openvlsi-project" ||
+            full.value("schema_version", 0) != Project::schemaVersion)
+            metadataValid = false;
+    } catch (const std::exception &) {
+        metadataValid = false;
     }
-    if (full.value("format", std::string{}) != "openvlsi-project")
-        throw ProjectError("project.format", "Invalid project metadata '" + metadataPath.string() +
-                                                 "': expected format 'openvlsi-project'" + recoveryHint());
-    if (full.value("schema_version", 0) != Project::schemaVersion)
-        throw ProjectError("project.schema",
-                           "Unsupported project schema version in '" + metadataPath.string() + "'" + recoveryHint());
+    if (!metadataValid) {
+        const auto message = "Unable to load valid project metadata from '" + metadataPath.string() + "'";
+        if (!options.recover)
+            throw ProjectError("project.format", message + recoveryHint());
+        if (report)
+            report->warnings.push_back(message + " — reconstructed metadata from sidecars in memory");
+        full = projectDocument(Project{});
+        const auto fallbackName = safeFileStem(root.filename().string());
+        full["identity"] = "project-" + fallbackName;
+        full["name"] = fallbackName.empty() ? "recovered" : fallbackName;
+        full["inventory"] = json::object();
+    } else {
+        if (!full.contains("identity") || !full.value("identity", std::string{}).size())
+            full["identity"] = "project-" + safeFileStem(full.value("name", root.filename().string()));
+        if (!full.contains("name"))
+            full["name"] = safeFileStem(root.filename().string());
+    }
     full["schematic_cells"] = json::array();
     full["layout_cells"] = json::array();
     full["procedural_layouts"] = json::array();
@@ -2549,48 +2652,38 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
     if (full.contains("inventory") && full.at("inventory").is_object()) {
         hasInventory = true;
         for (auto kind = full.at("inventory").begin(); kind != full.at("inventory").end(); ++kind) {
-            if (!kind.value().is_object())
-                throw ProjectError("project.inventory",
-                                   "Project inventory section '" + kind.key() + "' must be a mapping" + recoveryHint());
+            if (!kind.value().is_object()) {
+                const auto message = "Project inventory section '" + kind.key() + "' must be a mapping";
+                if (!options.recover)
+                    throw ProjectError("project.inventory", message + recoveryHint());
+                if (report)
+                    report->warnings.push_back(message + " (ignored during recovery)");
+                continue;
+            }
             for (auto entry = kind.value().begin(); entry != kind.value().end(); ++entry) {
                 InventoryEntry parsed;
                 parsed.file = entry.key();
-                if (!entry.value().is_number_integer())
-                    throw ProjectError("project.inventory", "Project inventory entry '" + entry.key() +
-                                                                "' must map to an object id" + recoveryHint());
+                const bool bad = !entry.value().is_number_integer() || parsed.file.empty() ||
+                                 parsed.file.is_absolute() || parsed.file.lexically_normal().string().starts_with("..");
+                if (bad) {
+                    const auto message = "Invalid project inventory entry '" + entry.key() + "'";
+                    if (!options.recover)
+                        throw ProjectError("project.inventory", message + recoveryHint());
+                    if (report)
+                        report->warnings.push_back(message + " (ignored during recovery)");
+                    continue;
+                }
                 parsed.id = entry.value().get<ObjectId>();
-                if (parsed.file.empty() || parsed.file.is_absolute() ||
-                    parsed.file.lexically_normal().string().starts_with(".."))
-                    throw ProjectError("project.inventory", "Project inventory contains an invalid sidecar path: " +
-                                                                parsed.file.string() + recoveryHint());
                 inventory[kind.key()].push_back(std::move(parsed));
             }
         }
     }
 
-    const auto quarantine = [&](const std::filesystem::path &file, const std::string &message) {
-        auto relative = file.lexically_relative(root);
-        if (relative.empty() || relative.string().starts_with(".."))
-            relative = file.filename();
-        auto directory = root / "build" / "recovery" / relative.parent_path();
-        std::error_code status;
-        std::filesystem::create_directories(directory, status);
-        auto target = directory / relative.filename();
-        for (int suffix = 1; std::filesystem::exists(target, status) && !status; ++suffix) {
-            target = directory / (file.stem().string() + "." + std::to_string(suffix) + file.extension().string());
-        }
-        status.clear();
-        std::filesystem::rename(file, target, status);
-        if (status) {
-            status.clear();
-            std::filesystem::copy_file(file, target, std::filesystem::copy_options::overwrite_existing, status);
-            if (!status)
-                std::filesystem::remove(file, status);
-        }
+    const auto skipInMemory = [&](const std::filesystem::path &file, const std::string &message) {
+        const auto relative = file.lexically_relative(root).generic_string();
         if (report) {
-            report->quarantinedFiles.push_back(target.string());
-            report->warnings.push_back(message + (status ? " (quarantine failed: " + status.message() + ")"
-                                                         : " (quarantined to " + target.string() + ")"));
+            report->skippedFiles.push_back(relative);
+            report->warnings.push_back(message + " (skipped in memory; file left untouched on disk)");
         }
     };
 
@@ -2604,26 +2697,28 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
                 if (!iterator->is_regular_file() || iterator->path().extension() != extension)
                     continue;
                 const auto relative = iterator->path().lexically_relative(root).generic_string();
-                if (expected && !expected->contains(relative)) {
+                if (expected && !expected->contains(relative) && !options.recover) {
                     const auto message = "Unexpected project file outside the project inventory: '" + relative + "'";
-                    if (!options.recover)
-                        throw ProjectError("project.inventory.extra", message + recoveryHint());
-                    quarantine(iterator->path(), message);
-                    continue;
+                    throw ProjectError("project.inventory.extra", message + recoveryHint());
                 }
                 files.push_back(iterator->path());
             }
         }
         std::sort(files.begin(), files.end());
         for (const auto &file : files) {
+            const auto relative = file.lexically_relative(root).generic_string();
             try {
-                consume(readJsonFile(file), file);
+                const auto document = readJsonFile(file);
+                consume(document, file);
+                if (options.recover && expected && !expected->contains(relative) && report) {
+                    report->adoptedFiles.push_back(relative);
+                    report->warnings.push_back("Adopted sidecar outside inventory during recovery: '" + relative + "'");
+                }
             } catch (const std::exception &error) {
-                const auto relative = file.lexically_relative(root).string();
                 const auto message = "Invalid project file '" + relative + "': " + error.what();
                 if (!options.recover)
                     throw ProjectError("project.format", message + recoveryHint());
-                quarantine(file, message);
+                skipInMemory(file, message);
             }
         }
     };
@@ -2667,6 +2762,46 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
         layoutDirectoryExpected->insert(proceduralExpected->begin(), proceduralExpected->end());
     }
 
+    auto appendRecoverable = [&](auto &itemsJson, const std::vector<json> &candidates, const std::string &collectionKey,
+                                 const std::vector<std::string> &filePaths) {
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const auto &item = candidates[i];
+            // Structurally validate this sidecar alone (field types, required keys) without cross-collection checks.
+            json one = full;
+            one["schematic_cells"] = json::array();
+            one["layout_cells"] = json::array();
+            one["procedural_layouts"] = json::array();
+            one["implementation_runs"] = json::array();
+            one["simulations"] = json::array();
+            if (collectionKey == "schematic_cells")
+                one["schematic_cells"] = json::array({item});
+            else if (collectionKey == "layout_cells")
+                one["layout_cells"] = json::array({item});
+            else if (collectionKey == "procedural_layouts")
+                one["procedural_layouts"] = json::array({item});
+            else if (collectionKey == "implementation_runs")
+                one["implementation_runs"] = json::array({item});
+            else if (collectionKey == "simulations")
+                one["simulations"] = json::array({item});
+            try {
+                (void)projectFromJsonImpl(one, false);
+            } catch (const std::exception &error) {
+                if (report) {
+                    const auto rel = i < filePaths.size() ? filePaths[i] : std::string{};
+                    report->skippedFiles.push_back(rel);
+                    report->warnings.push_back("Invalid sidecar '" + rel +
+                                               "' skipped during recovery: " + error.what());
+                }
+                continue;
+            }
+            itemsJson.push_back(item);
+        }
+    };
+
+    // Gather raw candidate JSON arrays and their source file paths first so recover mode can filter per sidecar.
+    std::vector<json> schematicCand, layoutCand, procCand, implCand, simCand;
+    std::vector<std::string> schematicFilesList, layoutFilesList, procFilesList, implFilesList, simFilesList;
+
     readDirectory(root / "sch", ".ovsch", schematicExpected ? &*schematicExpected : nullptr,
                   [&](const json &document, const std::filesystem::path &file) {
                       if (document.value("format", std::string{}) != "openvlsi-schematic")
@@ -2678,26 +2813,44 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
                       cell.erase("format");
                       cell.erase("schema_version");
                       resolveSchematicArtwork(cell, file.parent_path(), root);
-                      full["schematic_cells"].push_back(std::move(cell));
+                      if (options.recover) {
+                          schematicCand.push_back(std::move(cell));
+                          schematicFilesList.push_back(file.lexically_relative(root).generic_string());
+                      } else
+                          full["schematic_cells"].push_back(std::move(cell));
                   });
     readDirectory(root / "lay", ".ovlay", layoutDirectoryExpected ? &*layoutDirectoryExpected : nullptr,
-                  [&](const json &document, const std::filesystem::path &) {
+                  [&](const json &document, const std::filesystem::path &file) {
                       if (document.value("schema_version", 0) != Project::schemaVersion)
                           throw ProjectError("project.schema", "Unsupported layout schema version");
                       auto format = document.value("format", std::string{});
                       auto cell = document;
                       cell.erase("format");
                       cell.erase("schema_version");
-                      if (format == "openvlsi-layout")
-                          full["layout_cells"].push_back(std::move(cell));
-                      else if (format == "openvlsi-procedural-layout")
-                          full["procedural_layouts"].push_back(std::move(cell));
-                      else
-                          throw ProjectError("project.format", "Invalid layout file: expected 'openvlsi-layout' or "
-                                                               "'openvlsi-procedural-layout'");
+                      const char *targetKey = nullptr;
+                      std::vector<json> *targetVec = nullptr;
+                      std::vector<std::string> *targetFiles = nullptr;
+                      if (format == "openvlsi-layout") {
+                          targetKey = "layout_cells";
+                          targetVec = &layoutCand;
+                          targetFiles = &layoutFilesList;
+                      } else if (format == "openvlsi-procedural-layout") {
+                          targetKey = "procedural_layouts";
+                          targetVec = &procCand;
+                          targetFiles = &procFilesList;
+                      } else {
+                          throw ProjectError(
+                              "project.format",
+                              "Invalid layout file: expected 'openvlsi-layout' or 'openvlsi-procedural-layout'");
+                      }
+                      if (options.recover) {
+                          targetVec->push_back(std::move(cell));
+                          targetFiles->push_back(file.lexically_relative(root).generic_string());
+                      } else
+                          full[targetKey].push_back(std::move(cell));
                   });
     readDirectory(root / "impl", ".ovimpl", implementationExpected ? &*implementationExpected : nullptr,
-                  [&](const json &document, const std::filesystem::path &) {
+                  [&](const json &document, const std::filesystem::path &file) {
                       if (document.value("format", std::string{}) != "openvlsi-implementation")
                           throw ProjectError("project.format",
                                              "Invalid implementation file: expected format 'openvlsi-implementation'");
@@ -2706,10 +2859,14 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
                       auto run = document;
                       run.erase("format");
                       run.erase("schema_version");
-                      full["implementation_runs"].push_back(std::move(run));
+                      if (options.recover) {
+                          implCand.push_back(std::move(run));
+                          implFilesList.push_back(file.lexically_relative(root).generic_string());
+                      } else
+                          full["implementation_runs"].push_back(std::move(run));
                   });
     readDirectory(root / "sim", ".ovsim", simulationExpected ? &*simulationExpected : nullptr,
-                  [&](const json &document, const std::filesystem::path &) {
+                  [&](const json &document, const std::filesystem::path &file) {
                       if (document.value("format", std::string{}) != "openvlsi-simulation")
                           throw ProjectError("project.format",
                                              "Invalid simulation file: expected format 'openvlsi-simulation'");
@@ -2718,8 +2875,20 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
                       auto simulation = document;
                       simulation.erase("format");
                       simulation.erase("schema_version");
-                      full["simulations"].push_back(std::move(simulation));
+                      if (options.recover) {
+                          simCand.push_back(std::move(simulation));
+                          simFilesList.push_back(file.lexically_relative(root).generic_string());
+                      } else
+                          full["simulations"].push_back(std::move(simulation));
                   });
+
+    if (options.recover) {
+        appendRecoverable(full["schematic_cells"], schematicCand, "schematic_cells", schematicFilesList);
+        appendRecoverable(full["layout_cells"], layoutCand, "layout_cells", layoutFilesList);
+        appendRecoverable(full["procedural_layouts"], procCand, "procedural_layouts", procFilesList);
+        appendRecoverable(full["implementation_runs"], implCand, "implementation_runs", implFilesList);
+        appendRecoverable(full["simulations"], simCand, "simulations", simFilesList);
+    }
 
     // An inventory that names an id which was not loaded indicates a corrupt
     // or misnamed sidecar. Without this check the project would silently lose
@@ -2740,7 +2909,7 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
             if (!options.recover)
                 throw ProjectError("project.inventory.object", message + recoveryHint());
             if (report)
-                report->warnings.push_back(message);
+                report->warnings.push_back(message + " (rebuilt from salvaged sidecars on repair)");
         }
     };
     verifyInventory("schematics", full.at("schematic_cells"));
@@ -2749,22 +2918,269 @@ Project Project::load(const std::filesystem::path &path, const ProjectLoadOption
     verifyInventory("implementation_runs", full.at("implementation_runs"));
     verifyInventory("simulations", full.at("simulations"));
 
-    auto project = projectFromJson(full);
+    if (!options.recover) {
+        auto project = projectFromJson(full);
+        project.sourceRoot_ = root;
+        project.sourceRevision_ = projectRevision(root);
+        project.fileHashes_ = collectFileHashes(root);
+        return project;
+    }
+
+    // Recover mode: filter duplicate IDs and cross-reference errors deterministically on a Project assembly.
+    const auto dedupeIds = [&](json &arr) {
+        json kept = json::array();
+        std::unordered_set<ObjectId> seen;
+        for (const auto &entry : arr) {
+            const auto id = entry.value("id", ObjectId{0});
+            if (seen.insert(id).second)
+                kept.push_back(entry);
+            else if (report)
+                report->warnings.push_back("Duplicate object id " + std::to_string(id) + " dropped during recovery");
+        }
+        arr = std::move(kept);
+    };
+    dedupeIds(full["schematic_cells"]);
+    dedupeIds(full["layout_cells"]);
+    dedupeIds(full["procedural_layouts"]);
+    dedupeIds(full["implementation_runs"]);
+    dedupeIds(full["simulations"]);
+
+    Project project = projectFromJsonImpl(full, false);
+    // Drop objects that still fail cross-object validation (missing parent cell, etc.) in bounded passes.
+    for (int pass = 0; pass < 50 && hasErrors(project.validate()); ++pass) {
+        const auto diagnostics = project.validate();
+        bool removedAny = false;
+        for (const auto &d : diagnostics) {
+            if (d.severity != Diagnostic::Severity::error)
+                continue;
+            if (d.object) {
+                const auto oid = *d.object;
+                for (auto &[_, cell] : project.layoutCells) {
+                    if (cell.instances.erase(oid) > 0) {
+                        removedAny = true;
+                        break;
+                    }
+                }
+                if (removedAny)
+                    continue;
+                if (project.layoutCells.erase(oid) > 0 || project.proceduralLayouts.erase(oid) > 0 ||
+                    project.implementationRuns.erase(oid) > 0 || project.simulations.erase(oid) > 0) {
+                    removedAny = true;
+                    continue;
+                }
+                for (auto &[_, cell] : project.schematicCells) {
+                    if (cell.instances.erase(oid) > 0 || cell.nets.erase(oid) > 0 || cell.symbols.erase(oid) > 0) {
+                        removedAny = true;
+                        break;
+                    }
+                }
+            }
+            if (!removedAny) {
+                // Name-based cross errors (e.g. duplicate names) -> rename or remove first offending item by code
+                if (d.code.rfind("schematic.net", 0) == 0) {
+                    for (auto &[_, cell] : project.schematicCells) {
+                        for (auto it = cell.nets.begin(); it != cell.nets.end(); ++it) {
+                            if (!d.message.empty() && d.message.find(cell.name) == std::string::npos)
+                                continue;
+                        }
+                        if (!cell.nets.empty() && d.code == "schematic.net.multi_assign") {
+                            // Clear the second-assigned pin from one net by removing conflicting duplicate assignments
+                            std::unordered_set<ObjectId> owner;
+                            for (auto it = cell.nets.begin(); it != cell.nets.end(); ++it) {
+                                auto &pins = it->second.pins;
+                                std::vector<ObjectId> cleaned;
+                                for (auto pid : pins) {
+                                    if (owner.insert(pid).second)
+                                        cleaned.push_back(pid);
+                                }
+                                pins = std::move(cleaned);
+                            }
+                            for (auto it = cell.nets.begin(); it != cell.nets.end();) {
+                                if (it->second.pins.size() < 2)
+                                    it = cell.nets.erase(it);
+                                else
+                                    ++it;
+                            }
+                            removedAny = true;
+                            break;
+                        }
+                        if (d.code == "schematic.net.duplicate_pin") {
+                            for (auto &[_, net] : cell.nets) {
+                                std::vector<ObjectId> uniq;
+                                std::unordered_set<ObjectId> seen;
+                                for (auto pid : net.pins)
+                                    if (seen.insert(pid).second)
+                                        uniq.push_back(pid);
+                                net.pins = std::move(uniq);
+                            }
+                            removedAny = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!removedAny)
+                break;
+        }
+        if (!removedAny)
+            break;
+    }
+    // Clear any stale layout schematicInstance links referencing schematics dropped in salvage so save is clean.
+    for (auto &[_, layout] : project.layoutCells) {
+        if (layout.schematicCell != 0 && !project.schematicCells.contains(layout.schematicCell))
+            layout.schematicCell = 0;
+    }
     project.sourceRoot_ = root;
     project.sourceRevision_ = projectRevision(root);
+    project.fileHashes_ = collectFileHashes(root);
     return project;
 }
 
-ProjectSession::ProjectSession(Project project) : project_(std::move(project)), historyStates_{project_} {}
+ProjectRepairResult repairProject(const std::filesystem::path &path) {
+    ProjectRepairResult result;
+    const auto root = projectRootDirectory(path);
+    ProjectSaveLock saveLock(root);
+
+    std::filesystem::path originalMeta;
+    {
+        const auto metaPath = root / "project.ovpro";
+        if (std::filesystem::is_regular_file(metaPath))
+            originalMeta = metaPath;
+    }
+
+    ProjectLoadReport report;
+    Project salvaged;
+    try {
+        salvaged = Project::loadUnlocked(root, ProjectLoadOptions{true}, &report);
+    } catch (const std::exception &error) {
+        result.error = std::string("Salvage failed before any files were changed: ") + error.what();
+        return result;
+    }
+
+    // Back up the complete pre-repair source tree (metadata, all sidecars, artwork, and scripts) first.
+    std::error_code ec;
+    std::filesystem::create_directories(root / ".openvlsi" / "recovery", ec);
+    const auto nowTime = std::chrono::system_clock::now();
+    const auto timeT = std::chrono::system_clock::to_time_t(nowTime);
+    std::tm tmUtc{};
+#ifdef _WIN32
+    gmtime_s(&tmUtc, &timeT);
+#else
+    gmtime_r(&timeT, &tmUtc);
+#endif
+    std::ostringstream stamp;
+    stamp << std::put_time(&tmUtc, "%Y%m%dT%H%M%SZ");
+    std::filesystem::path backupDir = root / ".openvlsi" / "recovery" / stamp.str();
+    for (int suffix = 1; std::filesystem::exists(backupDir, ec); ++suffix)
+        backupDir = root / ".openvlsi" / "recovery" / (stamp.str() + "-" + std::to_string(suffix));
+
+    try {
+        std::filesystem::create_directories(backupDir, ec);
+        const auto copyDirFiltered = [&](const std::filesystem::path &srcDir, const std::filesystem::path &dstDir,
+                                         const std::set<std::string> &extensions) {
+            if (!std::filesystem::is_directory(srcDir, ec))
+                return;
+            std::filesystem::create_directories(dstDir, ec);
+            for (std::filesystem::directory_iterator it(srcDir, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file() && extensions.contains(it->path().extension().string()))
+                    std::filesystem::copy_file(it->path(), dstDir / it->path().filename(),
+                                               std::filesystem::copy_options::overwrite_existing);
+            }
+        };
+        if (std::filesystem::is_regular_file(root / "project.ovpro", ec))
+            std::filesystem::copy_file(root / "project.ovpro", backupDir / "project.ovpro",
+                                       std::filesystem::copy_options::overwrite_existing);
+        copyDirFiltered(root / "sch", backupDir / "sch", {".ovsch"});
+        copyDirFiltered(root / "sch" / "artwork", backupDir / "sch" / "artwork", {".svg"});
+        copyDirFiltered(root / "lay", backupDir / "lay", {".ovlay"});
+        copyDirFiltered(root / "impl", backupDir / "impl", {".ovimpl"});
+        copyDirFiltered(root / "sim", backupDir / "sim", {".ovsim"});
+        copyDirFiltered(root / "scripts", backupDir / "scripts", {".py"});
+        if (!originalMeta.empty() && std::filesystem::is_regular_file(backupDir / "project.ovpro", ec))
+            std::filesystem::copy_file(backupDir / "project.ovpro", backupDir / "project.ovpro.orig",
+                                       std::filesystem::copy_options::overwrite_existing);
+        else
+            (void)originalMeta;
+
+        json manifest = {{"created_at", stamp.str()},
+                         {"warnings", report.warnings},
+                         {"skipped_files", report.skippedFiles},
+                         {"adopted_files", report.adoptedFiles}};
+        writeJsonFile(backupDir / "manifest.json", manifest);
+        if (!std::filesystem::is_regular_file(backupDir / "manifest.json", ec)) {
+            result.error = "Backup verification failed; project files were not modified";
+            return result;
+        }
+    } catch (const std::exception &error) {
+        result.error = std::string("Unable to write recovery backup; project files were not modified: ") + error.what();
+        return result;
+    }
+
+    try {
+        requireNoValidationErrors(salvaged);
+        salvaged.saveUnlocked(root);
+    } catch (const std::exception &error) {
+        result.backupDirectory = backupDir.string();
+        result.warnings = report.warnings;
+        result.error =
+            std::string("Backed up original project, but could not persist salvaged model cleanly: ") + error.what();
+        return result;
+    }
+
+    result.ok = true;
+    result.quarantinedFiles = report.skippedFiles;
+    result.adoptedFiles = report.adoptedFiles;
+    result.warnings = report.warnings;
+    result.backupDirectory = backupDir.string();
+    return result;
+}
+
+std::string writeProjectReportSourceChecked(const std::filesystem::path &projectRoot, const std::string &relativePath,
+                                            const std::string &source, const std::string &expectedHash, bool force) {
+    const auto root = projectRootDirectory(projectRoot);
+    std::filesystem::path rel(relativePath);
+    if (rel.is_absolute() || rel.lexically_normal().string().starts_with(".."))
+        throw ProjectError("project.path", "Invalid report script path: " + relativePath);
+    const auto normalized = rel.lexically_normal();
+    if (normalized.empty() || *normalized.begin() != "scripts")
+        throw ProjectError("project.path", "Report script path must live under scripts/: " + relativePath);
+    const auto fullPath = root / normalized;
+    ProjectSaveLock lock(root);
+    if (!force && !expectedHash.empty()) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(fullPath, ec)) {
+            const auto currentHash = fileContentHash(fullPath);
+            if (currentHash != expectedHash)
+                throw ProjectError("project.changed",
+                                   "Report script '" + relativePath +
+                                       "' changed on disk since it was loaded; reload or pass force to overwrite");
+        }
+    }
+    std::filesystem::create_directories(fullPath.parent_path());
+    writeTextFileAtomically(fullPath, source);
+    return hashTextSha256(source);
+}
+
+ProjectSession::ProjectSession(Project project)
+    : savedStateJson_(project.serialize()), project_(std::move(project)), historyStates_{project_} {
+    savedStateJson_ = project_.serialize();
+}
+
 Project &ProjectSession::project() noexcept { return project_; }
 const Project &ProjectSession::project() const noexcept { return project_; }
 bool ProjectSession::dirty() const noexcept { return dirty_; }
 const std::vector<std::string> &ProjectSession::history() const noexcept { return historyLabels_; }
 std::size_t ProjectSession::historyPosition() const noexcept { return historyPosition_; }
+
+void ProjectSession::updateDirtyFromBaseline() { dirty_ = (project_.serialize() != savedStateJson_); }
+
 void ProjectSession::setLastHistoryLabel(std::string label) {
-    if (historyPosition_ != 0 && historyPosition_ <= historyLabels_.size())
+    if (transactionSnapshot_)
+        transactionLabel_ = std::move(label);
+    if (historyPosition_ > 0 && historyPosition_ <= historyLabels_.size())
         historyLabels_[historyPosition_ - 1] = std::move(label);
 }
+
 void ProjectSession::replaceProject(Project project, bool markDirty) {
     project_ = std::move(project);
     historyStates_.assign(1, project_);
@@ -2772,33 +3188,75 @@ void ProjectSession::replaceProject(Project project, bool markDirty) {
     historyPosition_ = 0;
     transactionSnapshot_.reset();
     transactionLabel_.clear();
-    dirty_ = markDirty;
+    transactionJson_.clear();
+    if (!markDirty)
+        savedStateJson_ = project_.serialize();
+    dirty_ = markDirty ? true : (project_.serialize() != savedStateJson_);
     notify();
 }
+
 void ProjectSession::markDirty() {
     dirty_ = true;
     notify();
 }
+
+void ProjectSession::markCleanBaseline() {
+    savedStateJson_ = project_.serialize();
+    dirty_ = false;
+    notify();
+}
+
+void ProjectSession::adoptExternalProject(Project mergedProject, const std::string &sourceRevision) {
+    transactionSnapshot_.reset();
+    transactionLabel_.clear();
+    transactionJson_.clear();
+    mergedProject.adoptSourceRevisionFrom(project_);
+    if (!sourceRevision.empty()) {
+        mergedProject.sourceRevision_ = sourceRevision;
+        mergedProject.sourceRoot_ = project_.sourceRoot_;
+    }
+    project_ = std::move(mergedProject);
+    // Record merged state as a new history point so subsequent undo never restores a pre-merge snapshot
+    // that would discard external changes.
+    historyLabels_.resize(historyPosition_);
+    historyStates_.resize(historyPosition_ + 1);
+    historyLabels_.push_back("External merge");
+    historyStates_.push_back(project_);
+    ++historyPosition_;
+    constexpr std::size_t maxHistoryStates = 101;
+    if (historyStates_.size() > maxHistoryStates) {
+        const auto drop = historyStates_.size() - maxHistoryStates;
+        historyStates_.erase(historyStates_.begin(), historyStates_.begin() + static_cast<std::ptrdiff_t>(drop));
+        historyLabels_.erase(historyLabels_.begin(), historyLabels_.begin() + static_cast<std::ptrdiff_t>(drop));
+        historyPosition_ = historyPosition_ >= drop ? historyPosition_ - drop : 0;
+    }
+    updateDirtyFromBaseline();
+    notify();
+}
+
 void ProjectSession::subscribe(Observer observer) { observers_.push_back(std::move(observer)); }
+
 void ProjectSession::beginTransaction(std::string label) {
     if (transactionSnapshot_)
         throw ProjectError("transaction.nested", "Nested transactions are not supported");
+    transactionJson_ = project_.serialize();
     transactionSnapshot_ = project_;
     transactionLabel_ = std::move(label);
 }
+
 void ProjectSession::commitTransaction() {
     if (!transactionSnapshot_)
         throw ProjectError("transaction.missing", "No transaction is active");
-    if (project_.serialize() != transactionSnapshot_->serialize()) {
+    const auto nowJson = project_.serialize();
+    if (nowJson != transactionJson_) {
         historyLabels_.resize(historyPosition_);
         historyStates_.resize(historyPosition_ + 1);
-        historyLabels_.push_back(transactionLabel_);
+        historyLabels_.push_back(transactionLabel_.empty() ? "Edit" : transactionLabel_);
         historyStates_.push_back(project_);
         ++historyPosition_;
 
-        // Long-lived sessions must not retain every intermediate state of a
-        // large layout. Keep a bounded undo window and drop the oldest states.
-        constexpr std::size_t maxHistoryStates = 256;
+        // Keep current state plus 100 undoable steps (101 states total).
+        constexpr std::size_t maxHistoryStates = 101;
         if (historyStates_.size() > maxHistoryStates) {
             const auto drop = historyStates_.size() - maxHistoryStates;
             historyStates_.erase(historyStates_.begin(), historyStates_.begin() + static_cast<std::ptrdiff_t>(drop));
@@ -2807,60 +3265,70 @@ void ProjectSession::commitTransaction() {
                                  historyLabels_.begin() + static_cast<std::ptrdiff_t>(labelDrop));
             historyPosition_ = historyPosition_ >= drop ? historyPosition_ - drop : 0;
         }
-        dirty_ = true;
+        dirty_ = (nowJson != savedStateJson_);
         notify();
     }
     transactionSnapshot_.reset();
     transactionLabel_.clear();
+    transactionJson_.clear();
 }
+
 void ProjectSession::rollbackTransaction() {
     if (!transactionSnapshot_)
         throw ProjectError("transaction.missing", "No transaction is active");
     project_ = *transactionSnapshot_;
     transactionSnapshot_.reset();
     transactionLabel_.clear();
+    transactionJson_.clear();
+    updateDirtyFromBaseline();
     notify();
 }
+
 void ProjectSession::execute(std::string label, const std::function<void(Project &)> &mutation) {
     beginTransaction(std::move(label));
     try {
         mutation(project_);
-        auto diagnostics = project_.validate();
-        if (!diagnostics.empty())
-            throw ProjectError(diagnostics.front().code, diagnostics.front().message);
+        requireNoValidationErrors(project_);
         commitTransaction();
     } catch (...) {
-        rollbackTransaction();
+        if (transactionSnapshot_)
+            rollbackTransaction();
         throw;
     }
 }
+
+bool ProjectSession::canUndo() const noexcept { return historyPosition_ > 0; }
+bool ProjectSession::canRedo() const noexcept { return historyPosition_ < historyLabels_.size(); }
+
 bool ProjectSession::undo() {
-    if (historyPosition_ == 0)
+    if (!canUndo())
         return false;
     --historyPosition_;
     auto restored = historyStates_[historyPosition_];
     restored.adoptSourceRevisionFrom(project_);
     project_ = std::move(restored);
-    dirty_ = true;
+    updateDirtyFromBaseline();
     notify();
     return true;
 }
+
 bool ProjectSession::redo() {
-    if (historyPosition_ >= historyLabels_.size())
+    if (!canRedo())
         return false;
     ++historyPosition_;
     auto restored = historyStates_[historyPosition_];
     restored.adoptSourceRevisionFrom(project_);
     project_ = std::move(restored);
-    dirty_ = true;
+    updateDirtyFromBaseline();
     notify();
     return true;
 }
+
 void ProjectSession::save(const std::filesystem::path &path) {
     project_.save(path);
-    dirty_ = false;
-    notify();
+    markCleanBaseline();
 }
+
 void ProjectSession::notify() {
     for (const auto &observer : observers_)
         observer();
@@ -2875,35 +3343,17 @@ void SelectionModel::clear() {
 }
 std::optional<ObjectId> SelectionModel::primary() const noexcept { return primary_; }
 const std::vector<ObjectId> &SelectionModel::related() const noexcept { return related_; }
-std::string version() { return "0.1.0"; }
+std::string version() { return OPENVLSI_BUILD_VERSION_VALUE; }
 
 BuildInfo buildInfo() {
     BuildInfo info;
-    info.version = version();
-#ifdef OPENVLSI_BUILD_COMMIT
-    info.commit = OPENVLSI_BUILD_COMMIT;
-#else
-    info.commit = "unknown";
-#endif
-#ifdef OPENVLSI_BUILD_TIME
-    info.buildTime = OPENVLSI_BUILD_TIME;
-#else
-    info.buildTime = "unknown";
-#endif
-#ifdef OPENVLSI_BUILD_TYPE
-    info.buildType = OPENVLSI_BUILD_TYPE;
-#else
-    info.buildType = "unknown";
-#endif
-#if defined(OPENVLSI_BUILD_HAS_GUI) && OPENVLSI_BUILD_HAS_GUI
-    info.hasGui = true;
-#endif
-#if defined(OPENVLSI_BUILD_HAS_PYTHON) && OPENVLSI_BUILD_HAS_PYTHON
-    info.hasPython = true;
-#endif
-#if defined(OPENVLSI_BUILD_HAS_OPENROAD) && OPENVLSI_BUILD_HAS_OPENROAD
-    info.hasOpenroad = true;
-#endif
+    info.version = OPENVLSI_BUILD_VERSION_VALUE;
+    info.commit = OPENVLSI_BUILD_COMMIT_VALUE;
+    info.buildTime = OPENVLSI_BUILD_TIME_VALUE;
+    info.buildType = OPENVLSI_BUILD_TYPE_VALUE;
+    info.hasGui = (OPENVLSI_BUILD_HAS_GUI_VALUE != 0);
+    info.hasPython = (OPENVLSI_BUILD_HAS_PYTHON_VALUE != 0);
+    info.hasOpenroad = (OPENVLSI_BUILD_HAS_OPENROAD_VALUE != 0);
     info.features = {"project_repair",
                      "project_recovery",
                      "schematic_add_pin",
@@ -2954,6 +3404,12 @@ BuildInfo buildInfo() {
                      "implementation_gds",
                      "drc_gdscheck",
                      "digital_flow_help"};
+    std::vector<std::string> unique;
+    std::unordered_set<std::string> seen;
+    for (auto &feature : info.features)
+        if (seen.insert(feature).second)
+            unique.push_back(std::move(feature));
+    info.features = std::move(unique);
     return info;
 }
 } // namespace openvlsi

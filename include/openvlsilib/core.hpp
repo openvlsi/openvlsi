@@ -665,14 +665,17 @@ struct ProjectReport {
 };
 
 struct ProjectLoadOptions {
-    // When true, malformed sidecar files are moved under build/recovery/ and
-    // the remaining project is loaded. Strict loading remains the default.
+    // When true, load is a pure in-memory salvage: corrupt sidecars are skipped and extra valid sidecars adopted
+    // in memory without moving or deleting any file on disk. Strict loading remains the default.
     bool recover = false;
 };
 
 struct ProjectLoadReport {
     std::vector<std::string> warnings;
-    std::vector<std::string> quarantinedFiles;
+    // Project-relative paths of sidecar files skipped in memory during non-destructive salvage.
+    std::vector<std::string> skippedFiles;
+    // Project-relative paths of valid sidecars adopted in memory because they were missing from inventory.
+    std::vector<std::string> adoptedFiles;
 };
 
 class Project {
@@ -714,6 +717,11 @@ class Project {
     // its project.ovpro file. The project file contains only project metadata;
     // schematics, layouts, and simulations are stored in sch/, lay/, and sim/.
     void save(const std::filesystem::path &path) const;
+    // Same as save() but assumes the caller already holds the exclusive project lock (no nested lock acquisition).
+    void saveUnlocked(const std::filesystem::path &path) const;
+    // Loads without acquiring a read lock; caller must hold an appropriate project lock or be single-threaded.
+    static Project loadUnlocked(const std::filesystem::path &path, const ProjectLoadOptions &options,
+                                ProjectLoadReport *report = nullptr);
     // Saves only the file for one schematic, layout, or procedural cell. The
     // project must already have been saved once so its root is known. Returns
     // the file that was written.
@@ -731,6 +739,7 @@ class Project {
     void adoptSourceRevisionFrom(const Project &other);
 
   private:
+    friend class ProjectSession;
     mutable std::filesystem::path sourceRoot_;
     mutable std::string sourceRevision_;
     // Content hashes of sidecar files as last loaded or saved, keyed by project-relative path.
@@ -786,6 +795,7 @@ class ProjectSession {
   private:
     void updateDirtyFromBaseline();
     std::string savedStateJson_;
+    std::string transactionJson_;
     Project project_;
     std::vector<Project> undo_;
     std::vector<Project> redo_;
@@ -825,9 +835,9 @@ std::string hashTextSha256(const std::string &text);
 // Checked, locked write of a project report script file (scripts/*.py). Throws ProjectError("project.changed")
 // when expectedHash is non-empty and differs from the current on-disk content hash (and force is false).
 // Returns the new content hash after writing.
-std::string writeProjectReportSourceChecked(const std::filesystem::path &projectRoot,
-                                            const std::string &relativePath, const std::string &source,
-                                            const std::string &expectedHash = {}, bool force = false);
+std::string writeProjectReportSourceChecked(const std::filesystem::path &projectRoot, const std::string &relativePath,
+                                            const std::string &source, const std::string &expectedHash = {},
+                                            bool force = false);
 
 struct ProjectRepairResult {
     bool ok = false;

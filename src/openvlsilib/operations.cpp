@@ -4,6 +4,7 @@
 #include "openvlsilib/pdk.hpp"
 #include "openvlsilib/spice.hpp"
 #include "openvlsilib/symbols.hpp"
+#include <unordered_set>
 
 #include <algorithm>
 #include <cctype>
@@ -21,9 +22,7 @@
 
 namespace openvlsi {
 namespace {
-std::string schematicNetAutoName(ObjectId id) {
-    return "N" + std::to_string(id);
-}
+std::string schematicNetAutoName(ObjectId id) { return "N" + std::to_string(id); }
 
 bool schematicNetNameTaken(const SchematicCell &cell, const std::string &name) {
     return std::any_of(cell.nets.begin(), cell.nets.end(),
@@ -912,7 +911,7 @@ void setSchematicSymbolArtwork(Project &project, ObjectId cellId, ObjectId symbo
             entry.second.artwork = artwork;
 }
 ObjectId addSchematicInstance(Project &project, ObjectId cellId, ObjectId symbolId, std::string name, Coordinate x,
-                              Coordinate y) {
+                              Coordinate y, Orientation orientation) {
     if (name.empty())
         throw ProjectError("schematic.instance", "Instance name must not be empty");
     auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
@@ -940,7 +939,7 @@ ObjectId addSchematicInstance(Project &project, ObjectId cellId, ObjectId symbol
     }
 
     ObjectId id = project.nextId();
-    cell.instances.emplace(id, SchematicInstance{id, instanceSymbol, std::move(name), x, y});
+    cell.instances.emplace(id, SchematicInstance{id, instanceSymbol, std::move(name), x, y, orientation});
     // A hierarchical block starts with the child cell's parameter defaults so
     // they are visible and editable in the parent. Netlisting still treats
     // them as optional overrides over the subcircuit defaults.
@@ -1122,11 +1121,16 @@ std::string schematicNetNodeName(const SchematicCell &cell, const Net &net) {
 }
 
 ObjectId addNet(Project &project, ObjectId cellId, std::string name, std::vector<ObjectId> pins, Coordinate x,
-                Coordinate y) {
-    if (pins.size() < 2)
-        throw ProjectError("schematic.net", "A net must connect at least two pins");
+                Coordinate y, bool merge) {
+    std::vector<ObjectId> uniquePins;
+    std::unordered_set<ObjectId> seen;
+    for (const auto pinId : pins)
+        if (seen.insert(pinId).second)
+            uniquePins.push_back(pinId);
+    if (uniquePins.size() < 2)
+        throw ProjectError("schematic.net", "A net must connect at least two distinct pins");
     auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
-    for (const auto pinId : pins) {
+    for (const auto pinId : uniquePins) {
         const bool found = std::any_of(cell.symbols.begin(), cell.symbols.end(), [&](const auto &symbol) {
             return std::any_of(symbol.second.pins.begin(), symbol.second.pins.end(),
                                [&](const auto &pin) { return pin.id == pinId; });
@@ -1134,13 +1138,190 @@ ObjectId addNet(Project &project, ObjectId cellId, std::string name, std::vector
         if (!found)
             throw ProjectError("schematic.net.pin", "Net references a missing pin");
     }
-    ObjectId id = 0;
-    if (name.empty())
-        std::tie(id, name) = allocateAutoSchematicNet(project, cell);
-    else
-        id = project.nextId();
-    cell.nets.emplace(id, Net{id, std::move(name), std::move(pins), x, y});
-    return id;
+    std::vector<ObjectId> overlappingNetIds;
+    for (const auto &[netId, net] : cell.nets) {
+        bool shares = false;
+        for (const auto pinId : uniquePins)
+            if (std::find(net.pins.begin(), net.pins.end(), pinId) != net.pins.end()) {
+                shares = true;
+                break;
+            }
+        if (shares)
+            overlappingNetIds.push_back(netId);
+    }
+    if (!overlappingNetIds.empty() && !merge) {
+        std::string details;
+        for (const auto id : overlappingNetIds) {
+            if (!details.empty())
+                details += ", ";
+            details += "'" + cell.nets.at(id).name + "' (" + std::to_string(id) + ")";
+        }
+        throw ProjectError("schematic.net.pin_conflict",
+                           "Some pins already belong to other nets: " + details +
+                               ". Pass merge=true or update the existing net to merge or extend it.");
+    }
+    if (!name.empty() && overlappingNetIds.empty()) {
+        for (const auto &[netId, net] : cell.nets)
+            if (net.name == name)
+                throw ProjectError("schematic.net.duplicate_name",
+                                   "A net named '" + name +
+                                       "' already exists in this schematic (use schematic_update_net to extend it)");
+    }
+
+    if (overlappingNetIds.empty()) {
+        ObjectId id = 0;
+        if (name.empty())
+            std::tie(id, name) = allocateAutoSchematicNet(project, cell);
+        else
+            id = project.nextId();
+        cell.nets.emplace(id, Net{id, std::move(name), std::move(uniquePins), x, y});
+        return id;
+    }
+
+    // Merge into the first overlapping net deterministically.
+    const ObjectId targetId = overlappingNetIds.front();
+    for (std::size_t i = 1; i < overlappingNetIds.size(); ++i)
+        mergeSchematicNets(project, cellId, overlappingNetIds[i], targetId);
+    auto &target = cell.nets.at(targetId);
+    std::unordered_set<ObjectId> mergedPins(target.pins.begin(), target.pins.end());
+    for (const auto pinId : uniquePins)
+        if (mergedPins.insert(pinId).second)
+            target.pins.push_back(pinId);
+    if (!name.empty())
+        target.name = std::move(name);
+    return targetId;
+}
+
+void removeSchematicNet(Project &project, ObjectId cellId, ObjectId netId) {
+    auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
+    if (cell.nets.erase(netId) == 0)
+        throw ProjectError("schematic.net",
+                           "Unknown net id " + std::to_string(netId) + " in schematic '" + cell.name + "'");
+}
+
+void updateSchematicNet(Project &project, ObjectId cellId, ObjectId netId, std::string name,
+                        const std::vector<ObjectId> &addPins, const std::vector<ObjectId> &removePins) {
+    auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
+    auto it = cell.nets.find(netId);
+    if (it == cell.nets.end())
+        throw ProjectError("schematic.net",
+                           "Unknown net id " + std::to_string(netId) + " in schematic '" + cell.name + "'");
+    auto &net = it->second;
+    for (const auto pinId : removePins)
+        net.pins.erase(std::remove(net.pins.begin(), net.pins.end(), pinId), net.pins.end());
+    std::unordered_set<ObjectId> currentPins(net.pins.begin(), net.pins.end());
+    for (const auto pinId : addPins) {
+        const bool found = std::any_of(cell.symbols.begin(), cell.symbols.end(), [&](const auto &symbol) {
+            return std::any_of(symbol.second.pins.begin(), symbol.second.pins.end(),
+                               [&](const auto &pin) { return pin.id == pinId; });
+        });
+        if (!found)
+            throw ProjectError("schematic.net.pin", "Net references a missing pin");
+        for (const auto &[otherId, otherNet] : cell.nets) {
+            if (otherId == netId)
+                continue;
+            if (std::find(otherNet.pins.begin(), otherNet.pins.end(), pinId) != otherNet.pins.end())
+                throw ProjectError("schematic.net.pin_conflict",
+                                   "Pin already belongs to net '" + otherNet.name + "' (" + std::to_string(otherId) +
+                                       "); merge nets instead of assigning one pin twice");
+        }
+        if (currentPins.insert(pinId).second)
+            net.pins.push_back(pinId);
+    }
+    if (net.pins.size() < 2)
+        throw ProjectError(
+            "schematic.net.too_few_pins",
+            "Updating this net would leave fewer than two pins; use schematic_remove_net to delete a net");
+    if (net.labelAnchor) {
+        if (currentPins.count(net.labelAnchor->fromPin) == 0 || currentPins.count(net.labelAnchor->toPin) == 0)
+            net.labelAnchor.reset();
+    }
+    if (!name.empty()) {
+        for (const auto &[otherId, otherNet] : cell.nets)
+            if (otherId != netId && otherNet.name == name)
+                throw ProjectError("schematic.net.duplicate_name", "A net named '" + name + "' already exists");
+        net.name = std::move(name);
+    }
+}
+
+void mergeSchematicNets(Project &project, ObjectId cellId, ObjectId sourceNetId, ObjectId targetNetId) {
+    auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
+    if (sourceNetId == targetNetId)
+        return;
+    auto srcIt = cell.nets.find(sourceNetId);
+    auto dstIt = cell.nets.find(targetNetId);
+    if (srcIt == cell.nets.end() || dstIt == cell.nets.end())
+        throw ProjectError("schematic.net", "Both source and target nets must exist to merge them");
+    const auto sourceNet = srcIt->second;
+    auto &targetNet = dstIt->second;
+    std::unordered_set<ObjectId> merged(targetNet.pins.begin(), targetNet.pins.end());
+    for (const auto pinId : sourceNet.pins)
+        if (merged.insert(pinId).second)
+            targetNet.pins.push_back(pinId);
+    if (!targetNet.labelAnchor && sourceNet.labelAnchor)
+        targetNet.labelAnchor = sourceNet.labelAnchor;
+    cell.nets.erase(srcIt);
+}
+
+void removeSchematicInstances(Project &project, ObjectId cellId, const std::vector<ObjectId> &instanceIds) {
+    auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
+    for (const auto id : instanceIds)
+        if (!cell.instances.contains(id))
+            throw ProjectError("schematic.instance",
+                               "Unknown instance id " + std::to_string(id) + " in schematic '" + cell.name + "'");
+
+    std::unordered_set<ObjectId> targetIds(instanceIds.begin(), instanceIds.end());
+    std::unordered_set<ObjectId> removedSymbolIds;
+    for (const auto id : instanceIds)
+        removedSymbolIds.insert(cell.instances.at(id).symbol);
+    // Keep symbols still referenced by other remaining instances.
+    for (const auto &[otherId, otherInst] : cell.instances)
+        if (!targetIds.contains(otherId))
+            removedSymbolIds.erase(otherInst.symbol);
+
+    std::unordered_set<ObjectId> removedPins;
+    for (const auto symId : removedSymbolIds) {
+        const auto sit = cell.symbols.find(symId);
+        if (sit != cell.symbols.end())
+            for (const auto &pin : sit->second.pins)
+                removedPins.insert(pin.id);
+    }
+
+    for (const auto id : instanceIds)
+        cell.instances.erase(id);
+    for (const auto symId : removedSymbolIds)
+        cell.symbols.erase(symId);
+
+    for (auto nit = cell.nets.begin(); nit != cell.nets.end();) {
+        auto &net = nit->second;
+        net.pins.erase(
+            std::remove_if(net.pins.begin(), net.pins.end(), [&](ObjectId pid) { return removedPins.contains(pid); }),
+            net.pins.end());
+        if (net.labelAnchor &&
+            (removedPins.contains(net.labelAnchor->fromPin) || removedPins.contains(net.labelAnchor->toPin)))
+            net.labelAnchor.reset();
+        if (net.pins.size() < 2)
+            nit = cell.nets.erase(nit);
+        else
+            ++nit;
+    }
+}
+
+void updateSchematicInstances(Project &project, ObjectId cellId, const std::vector<SchematicInstanceUpdate> &updates) {
+    auto &cell = require(project.schematicCells, cellId, "schematic.cell", "Schematic cell does not exist");
+    for (const auto &update : updates)
+        if (!cell.instances.contains(update.instance))
+            throw ProjectError("schematic.instance", "Unknown instance id " + std::to_string(update.instance) +
+                                                         " in schematic '" + cell.name + "'");
+    for (const auto &update : updates) {
+        auto &instance = cell.instances.at(update.instance);
+        if (update.x)
+            instance.x = *update.x;
+        if (update.y)
+            instance.y = *update.y;
+        if (update.orientation)
+            instance.orientation = *update.orientation;
+    }
 }
 
 SchematicNetSplitResult splitSchematicNet(Project &project, ObjectId cellId, ObjectId netId, ObjectId fromPin,
@@ -1173,8 +1354,7 @@ SchematicNetSplitResult splitSchematicNet(Project &project, ObjectId cellId, Obj
     const auto cutKey = edgeKey(fromPin, toPin);
     bool foundCut = false;
     for (const auto &branch : branches) {
-        if (branch.fromPin == branch.toPin || !pinSet.contains(branch.fromPin) ||
-            !pinSet.contains(branch.toPin))
+        if (branch.fromPin == branch.toPin || !pinSet.contains(branch.fromPin) || !pinSet.contains(branch.toPin))
             continue;
         if (edgeKey(branch.fromPin, branch.toPin) == cutKey) {
             foundCut = true;
@@ -1188,8 +1368,7 @@ SchematicNetSplitResult splitSchematicNet(Project &project, ObjectId cellId, Obj
     std::set<std::pair<ObjectId, ObjectId>> seenEdges;
     std::map<ObjectId, std::vector<ObjectId>> adjacency;
     for (const auto &branch : branches) {
-        if (branch.fromPin == branch.toPin || !pinSet.contains(branch.fromPin) ||
-            !pinSet.contains(branch.toPin))
+        if (branch.fromPin == branch.toPin || !pinSet.contains(branch.fromPin) || !pinSet.contains(branch.toPin))
             continue;
         const auto key = edgeKey(branch.fromPin, branch.toPin);
         if (key == cutKey || !seenEdges.insert(key).second)
@@ -1257,8 +1436,7 @@ SchematicNetSplitResult splitSchematicNet(Project &project, ObjectId cellId, Obj
     result.originalRemoved = originalPinSet.empty();
     if (!result.originalRemoved) {
         if (net.labelAnchor &&
-            (!originalPinSet.contains(net.labelAnchor->fromPin) ||
-             !originalPinSet.contains(net.labelAnchor->toPin))) {
+            (!originalPinSet.contains(net.labelAnchor->fromPin) || !originalPinSet.contains(net.labelAnchor->toPin))) {
             net.labelAnchor.reset();
             result.labelAnchorCleared = true;
         }
@@ -3276,6 +3454,24 @@ void removeSchematicCell(Project &project, ObjectId cellId) {
     for (auto &[_, layout] : project.layoutCells) {
         if (layout.schematicCell == cellId)
             layout.schematicCell = 0;
+    }
+    {
+        std::set<ObjectId> removedInstanceIds;
+        for (const auto &[instanceId, _] : cell->second.instances)
+            removedInstanceIds.insert(instanceId);
+        for (auto &[_, layout] : project.layoutCells) {
+            if (layout.schematicCell == cellId)
+                layout.schematicCell = 0;
+            for (auto &[__, device] : layout.plannedDevices)
+                if (removedInstanceIds.contains(device.schematicInstance))
+                    device.schematicInstance = 0;
+            for (auto &[__, instance] : layout.instances)
+                if (removedInstanceIds.contains(instance.schematicInstance))
+                    instance.schematicInstance = 0;
+            for (auto &[__, port] : layout.ports)
+                if (removedInstanceIds.contains(port.schematicInstance))
+                    port.schematicInstance = 0;
+        }
     }
     project.schematicCells.erase(cellId);
 }

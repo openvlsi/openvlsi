@@ -142,6 +142,8 @@ static std::string serializeSimulationRunWithIdentity(const SimulationRunContext
         {"error", result.error},
         {"warnings", result.warnings},
     };
+    output["missing_signals"] = result.missingSignals;
+    output["converged"] = result.converged;
     output["analysis"] = result.analysis;
     output["time"] = result.time;
     output["traces"] = jsonArrayOrEmpty(result.traces);
@@ -263,6 +265,9 @@ StoredSimulationRun readSimulationRun(const std::filesystem::path &path) {
         result.simulator_version = document.value("simulator_version", run.value("simulator_version", std::string{}));
         result.input_fingerprint = document.value("input_fingerprint", run.value("input_fingerprint", std::string{}));
         result.error = document.value("error", run.value("error", std::string{}));
+        if (const auto ms = document.find("missing_signals"); ms != document.end() && ms->is_array())
+            result.missingSignals = ms->get<std::vector<std::string>>();
+        result.converged = document.value("converged", true);
         if (const auto scalars = document.find("scalars"); scalars != document.end() && scalars->is_object()) {
             for (auto entry = scalars->begin(); entry != scalars->end(); ++entry) {
                 if (entry.value().is_number())

@@ -35,6 +35,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QSize>
+#include <QSocketNotifier>
 #include <QStringList>
 #include <QTabWidget>
 #include <QTest>
@@ -47,6 +48,11 @@
 #include <QWidget>
 
 #include <algorithm>
+
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -656,7 +662,28 @@ bool UiTestServer::start(quint16 port, const QString &token) {
     return true;
 }
 
+bool UiTestServer::startStdio() {
+    stop();
+    token_.clear();
+    error_.clear();
+#ifdef Q_OS_UNIX
+    stdioBuffer_.clear();
+    stdinNotifier_ = std::make_unique<QSocketNotifier>(STDIN_FILENO, QSocketNotifier::Read);
+    connect(stdinNotifier_.get(), &QSocketNotifier::activated, this,
+            [this](qintptr, QSocketNotifier::Type) { handleStdioInput(); });
+    return true;
+#else
+    error_ = QStringLiteral("stdio transport is available only on Unix-like platforms");
+    return false;
+#endif
+}
+
 void UiTestServer::stop() {
+    if (stdinNotifier_) {
+        stdinNotifier_->setEnabled(false);
+        stdinNotifier_.reset();
+    }
+    stdioBuffer_.clear();
     if (recording_) {
         recording_->timer.stop();
         recording_.reset();
@@ -703,21 +730,57 @@ void UiTestServer::acceptConnection() {
 }
 
 void UiTestServer::handleMessage(QWebSocket *socket, const QString &message) {
+    const auto envelope = processMessage(message);
+    if (socket)
+        socket->sendTextMessage(QString::fromUtf8(QJsonDocument(envelope).toJson(QJsonDocument::Compact)));
+}
+
+void UiTestServer::handleStdioInput() {
+#ifdef Q_OS_UNIX
+    char buffer[65536];
+    const auto bytesRead = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+    if (bytesRead <= 0) {
+        if (bytesRead == 0 && stdinNotifier_)
+            stdinNotifier_->setEnabled(false);
+        return;
+    }
+    stdioBuffer_.append(buffer, static_cast<qsizetype>(bytesRead));
+    qsizetype newline = -1;
+    while ((newline = stdioBuffer_.indexOf('\n')) >= 0) {
+        const auto request = QString::fromUtf8(stdioBuffer_.constData(), newline);
+        stdioBuffer_.remove(0, newline + 1);
+        const auto envelope = processMessage(request);
+        auto response = QJsonDocument(envelope).toJson(QJsonDocument::Compact);
+        response.append('\n');
+        qsizetype offset = 0;
+        while (offset < response.size()) {
+            const auto written =
+                ::write(STDOUT_FILENO, response.constData() + offset, static_cast<size_t>(response.size() - offset));
+            if (written < 0 && errno == EINTR)
+                continue;
+            if (written <= 0)
+                return;
+            offset += static_cast<qsizetype>(written);
+        }
+    }
+#endif
+}
+
+QJsonObject UiTestServer::processMessage(const QString &message) {
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(message.toUtf8(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        sendResponse(socket, {}, errorResult(QStringLiteral("Invalid JSON message"), QStringLiteral("ui.protocol")));
-        return;
+        return sendResponse(nullptr, {},
+                            errorResult(QStringLiteral("Invalid JSON message"), QStringLiteral("ui.protocol")));
     }
     const auto request = document.object();
     const auto id = request.value(QStringLiteral("id"));
     const auto command = request.value(QStringLiteral("command")).toString();
     const auto params = request.value(QStringLiteral("params")).toObject();
     if (command.isEmpty()) {
-        sendResponse(socket, id, errorResult(QStringLiteral("Missing command"), QStringLiteral("ui.protocol")));
-        return;
+        return sendResponse(nullptr, id, errorResult(QStringLiteral("Missing command"), QStringLiteral("ui.protocol")));
     }
-    sendResponse(socket, id, dispatch(command, params));
+    return sendResponse(nullptr, id, dispatch(command, params));
 }
 
 QJsonObject UiTestServer::sendResponse(QWebSocket *socket, const QJsonValue &id, const QJsonObject &response) {

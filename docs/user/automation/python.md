@@ -460,6 +460,8 @@ package PCells.
 `Project.create_schematic_cell`, `create_text_schematic_cell`, and
 `create_systemverilog_cell` return a `SchematicBuilder` with `symbol`, `pin`,
 `instance`, `net`, `component`, `set_parameter`, `set_cell_parameter`,
+`update_net`, `remove_net`, `merge_nets`, `update_instance`,
+`remove_instances`, and `wrap`.
 `netlist`, and `wrap`. `Project.schematic_cells`, `schematic_cell`, and
 `schematic_cell_by_id` expose parsed cell data. `SchematicBuilder.wrap`
 moves selected instance ids into a child schematic, returns a

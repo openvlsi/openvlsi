@@ -482,6 +482,25 @@ PackageSpec PackageManager::readManifest(const std::filesystem::path &packageRoo
     }
 }
 
+namespace {
+void configureGitProcess(ProcessOptions &options, int timeoutSeconds = 120) {
+    options.timeoutSeconds = timeoutSeconds;
+    options.environment["GIT_TERMINAL_PROMPT"] = "0";
+    options.environment["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes -oConnectTimeout=15";
+}
+
+std::string gitFailureSuffix(const ProcessResult &result) {
+    std::string detail = result.stderrText.empty() ? result.logTail : result.stderrText;
+    if (detail.empty())
+        detail = result.error;
+    while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r' || detail.back() == ' '))
+        detail.pop_back();
+    if (detail.size() > 4096)
+        detail = detail.substr(detail.size() - 4096);
+    return detail.empty() ? std::string{} : (":\n" + detail);
+}
+} // namespace
+
 void PackageManager::installGit(const std::filesystem::path &repository, const std::string &name,
                                 const std::string &version, const std::string &url, const std::string &revision) {
     if (name.empty() || version.empty() || url.empty())
@@ -501,10 +520,10 @@ void PackageManager::installGit(const std::filesystem::path &repository, const s
     clone.arguments.push_back("--");
     clone.arguments.push_back(url);
     clone.arguments.push_back(destination.string());
-    clone.environment["GIT_TERMINAL_PROMPT"] = "0";
+    configureGitProcess(clone, 180);
     const auto cloneResult = runProcess(clone);
     if (!cloneResult.succeeded())
-        throw ProjectError("package.install", "Git clone failed for: " + url);
+        throw ProjectError("package.install", "Git clone failed for: " + url + gitFailureSuffix(cloneResult));
     // Preserve upstream manifests; only generate one when the clone has none.
     if (std::filesystem::exists(destination / "package.toml"))
         return;
@@ -538,7 +557,7 @@ PackageSpec PackageManager::installGitPackage(const std::filesystem::path &repos
     std::filesystem::create_directories(repository);
     const auto temporary = temporaryInstallPath(repository);
     ProcessOptions clone;
-    clone.arguments = {"git", "clone", "--depth", "1"};
+    clone.arguments = {"git", "clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules"};
     if (!revision.empty()) {
         clone.arguments.push_back("--branch");
         clone.arguments.push_back(revision);
@@ -546,11 +565,11 @@ PackageSpec PackageManager::installGitPackage(const std::filesystem::path &repos
     clone.arguments.push_back("--");
     clone.arguments.push_back(url);
     clone.arguments.push_back(temporary.string());
-    clone.environment["GIT_TERMINAL_PROMPT"] = "0";
+    configureGitProcess(clone, 300);
     const auto cloneResult = runProcess(clone);
     if (!cloneResult.succeeded()) {
         removeQuietly(temporary);
-        throw ProjectError("package.install", "Git clone failed for: " + url);
+        throw ProjectError("package.install", "Git clone failed for: " + url + gitFailureSuffix(cloneResult));
     }
 
     PackageSpec spec;
@@ -695,7 +714,7 @@ void PackageManager::cloneIndex(const std::filesystem::path &indexRoot, const st
     if (!indexRoot.parent_path().empty())
         std::filesystem::create_directories(indexRoot.parent_path());
     ProcessOptions clone;
-    clone.arguments = {"git", "clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules"};
+    clone.arguments = {"git", "clone", "--depth", "1"};
     if (!revision.empty()) {
         clone.arguments.push_back("--branch");
         clone.arguments.push_back(revision);
@@ -703,11 +722,11 @@ void PackageManager::cloneIndex(const std::filesystem::path &indexRoot, const st
     clone.arguments.push_back("--");
     clone.arguments.push_back(url);
     clone.arguments.push_back(indexRoot.string());
-    clone.environment["GIT_TERMINAL_PROMPT"] = "0";
+    configureGitProcess(clone, 120);
     const auto cloneResult = runProcess(clone);
     if (!cloneResult.succeeded()) {
         removeQuietly(indexRoot);
-        throw ProjectError("package.index", "Unable to clone package index: " + url);
+        throw ProjectError("package.index", "Unable to clone package index: " + url + gitFailureSuffix(cloneResult));
     }
 }
 
@@ -717,21 +736,15 @@ void PackageManager::updateIndex(const std::filesystem::path &indexRoot) {
         throw ProjectError("package.index", "Package index not found: " + indexRoot.string());
     if (!std::filesystem::exists(indexRoot / ".git", error) || error)
         return;
-    // Best-effort fast-forward. A local checkout may intentionally have no
-    // upstream, local commits, or offline remotes; submodule initialization and
-    // scanning still work in those cases.
+    // Fetch index metadata only. Package repositories and submodules are fetched lazily when a package is installed.
     ProcessOptions pull;
     pull.arguments = {"git", "pull", "--ff-only", "--quiet"};
     pull.workingDirectory = indexRoot;
-    pull.environment["GIT_TERMINAL_PROMPT"] = "0";
-    (void)runProcess(pull);
-    ProcessOptions submodules;
-    submodules.arguments = {"git", "submodule", "update", "--init", "--recursive"};
-    submodules.workingDirectory = indexRoot;
-    submodules.environment["GIT_TERMINAL_PROMPT"] = "0";
-    const auto submoduleResult = runProcess(submodules);
-    if (!submoduleResult.succeeded())
-        throw ProjectError("package.index", "Unable to update package index submodules");
+    configureGitProcess(pull, 120);
+    const auto pullResult = runProcess(pull);
+    if (!pullResult.succeeded())
+        throw ProjectError("package.index",
+                           "Unable to update package index: " + indexRoot.string() + gitFailureSuffix(pullResult));
 }
 
 std::string PackageManager::contentHash(const std::filesystem::path &packageRoot) {
@@ -933,6 +946,149 @@ bool packageMatchesPdk(const PackageSpec &package, const std::string &pdkId) {
         if (normalize(alias) == wanted)
             return true;
     return false;
+}
+
+namespace {
+std::filesystem::path userHomeDirectory() {
+    if (const auto *home = std::getenv("HOME"); home && *home)
+        return std::filesystem::path(home);
+    if (const auto *profile = std::getenv("USERPROFILE"); profile && *profile)
+        return std::filesystem::path(profile);
+    return std::filesystem::temp_directory_path();
+}
+
+nlohmann::json readPackageConfigJson() {
+    std::ifstream input(packageConfigFilePath());
+    if (!input)
+        return nlohmann::json::object();
+    try {
+        const auto parsed = nlohmann::json::parse(input, nullptr, false);
+        if (parsed.is_object())
+            return parsed;
+    } catch (...) {
+    }
+    return nlohmann::json::object();
+}
+
+void writePackageConfigJson(const nlohmann::json &config) {
+    const auto path = packageConfigFilePath();
+    std::filesystem::create_directories(path.parent_path());
+    const auto tmp = path.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out)
+            throw ProjectError("package.config", "Unable to write package configuration: " + tmp);
+        out << config.dump(2) << '\n';
+    }
+    std::filesystem::rename(tmp, path);
+}
+
+std::vector<std::filesystem::path> splitEnvRoots(const char *value) {
+    std::vector<std::filesystem::path> roots;
+    std::string text(value ? value : "");
+    std::size_t pos = 0;
+    while (pos <= text.size()) {
+        const auto sep = text.find(':', pos);
+#ifdef _WIN32
+        const auto semi = text.find(';', pos);
+        const auto cut = (semi != std::string::npos && (sep == std::string::npos || semi < sep)) ? semi : sep;
+#else
+        const auto cut = sep;
+#endif
+        const auto part = text.substr(pos, cut == std::string::npos ? std::string::npos : cut - pos);
+        if (!part.empty())
+            roots.emplace_back(part);
+        if (cut == std::string::npos)
+            break;
+        pos = cut + 1;
+    }
+    return roots;
+}
+} // namespace
+
+std::string defaultPackageIndexUrl() { return "https://github.com/ldapx/ice-packages.git"; }
+
+std::filesystem::path defaultPackageInstallDirectory() { return userHomeDirectory() / ".openvlsi" / "packages"; }
+
+std::filesystem::path defaultPackageIndexDirectory() {
+    return userHomeDirectory() / ".openvlsi" / "cache" / "package-index";
+}
+
+std::filesystem::path packageConfigFilePath() { return userHomeDirectory() / ".openvlsi" / "config.json"; }
+
+std::vector<std::filesystem::path> configuredPackageRoots() {
+    const auto config = readPackageConfigJson();
+    std::vector<std::filesystem::path> roots;
+    if (const auto it = config.find("package_roots"); it != config.end() && it->is_array()) {
+        for (const auto &entry : *it)
+            if (entry.is_string() && !entry.get<std::string>().empty())
+                roots.emplace_back(entry.get<std::string>());
+    }
+    if (roots.empty())
+        roots.push_back(defaultPackageInstallDirectory());
+    return roots;
+}
+
+std::vector<std::filesystem::path> effectivePackageRoots() {
+    if (const auto *v = std::getenv("OPENVLSI_PACKAGE_ROOTS"); v && *v)
+        return splitEnvRoots(v);
+    if (const auto *v = std::getenv("OPENVLSI_PACKAGE_ROOT"); v && *v)
+        return splitEnvRoots(v);
+    return configuredPackageRoots();
+}
+
+void setConfiguredPackageRoots(const std::vector<std::filesystem::path> &roots) {
+    auto config = readPackageConfigJson();
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto &r : roots)
+        arr.push_back(r.string());
+    config["package_roots"] = std::move(arr);
+    writePackageConfigJson(config);
+}
+
+std::filesystem::path configuredPackageInstallDirectory() {
+    const auto config = readPackageConfigJson();
+    if (const auto it = config.find("package_install_directory");
+        it != config.end() && it->is_string() && !it->get<std::string>().empty())
+        return it->get<std::string>();
+    const auto roots = configuredPackageRoots();
+    return roots.empty() ? defaultPackageInstallDirectory() : roots.front();
+}
+
+void setConfiguredPackageInstallDirectory(const std::filesystem::path &dir) {
+    auto config = readPackageConfigJson();
+    config["package_install_directory"] = dir.string();
+    writePackageConfigJson(config);
+}
+
+std::filesystem::path configuredPackageIndexDirectory() {
+    const auto config = readPackageConfigJson();
+    if (const auto it = config.find("package_index_directory");
+        it != config.end() && it->is_string() && !it->get<std::string>().empty())
+        return it->get<std::string>();
+    return defaultPackageIndexDirectory();
+}
+
+void setConfiguredPackageIndexDirectory(const std::filesystem::path &dir) {
+    auto config = readPackageConfigJson();
+    config["package_index_directory"] = dir.string();
+    writePackageConfigJson(config);
+}
+
+std::string configuredPackageIndexUrl() {
+    if (const auto *env = std::getenv("OPENVLSI_PACKAGE_INDEX_URL"); env && *env)
+        return env;
+    const auto config = readPackageConfigJson();
+    if (const auto it = config.find("package_index_url");
+        it != config.end() && it->is_string() && !it->get<std::string>().empty())
+        return it->get<std::string>();
+    return defaultPackageIndexUrl();
+}
+
+void setConfiguredPackageIndexUrl(const std::string &url) {
+    auto config = readPackageConfigJson();
+    config["package_index_url"] = url;
+    writePackageConfigJson(config);
 }
 
 } // namespace openvlsi

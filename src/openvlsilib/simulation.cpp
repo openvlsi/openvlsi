@@ -1,4 +1,5 @@
 #include "openvlsilib/simulation.hpp"
+#include "openvlsilib/signal_names.hpp"
 
 #include "openvlsilib/diagnostics.hpp"
 #include "openvlsilib/measure.hpp"
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <clocale>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +28,7 @@
 #include <numbers>
 #include <random>
 #include <sstream>
+#include <thread>
 
 #ifndef _WIN32
 #include <locale.h>
@@ -398,21 +401,17 @@ std::filesystem::path newestVcd(const std::filesystem::path &directory) {
 }
 
 std::vector<SimulationTrace> filterVcdTraces(const VcdData &data, const std::vector<std::string> &wanted,
-                                             std::vector<std::string> &warnings) {
+                                             std::vector<std::string> &warnings,
+                                             std::vector<std::string> *missingOut = nullptr) {
     if (wanted.empty())
         return data.traces;
-    const auto normalize = [](std::string text) {
-        for (auto &character : text)
-            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-        return text;
-    };
     std::vector<SimulationTrace> traces;
     std::vector<std::string> missing;
     for (const auto &name : wanted) {
-        const auto normalized = normalize(name);
+        const auto normalized = normalizeSignalName(name);
         bool found = false;
         for (const auto &trace : data.traces) {
-            const auto full = normalize(trace.name);
+            const auto full = normalizeSignalName(trace.name);
             if (full == normalized || full.ends_with("." + normalized) || normalized.ends_with("." + full)) {
                 if (std::none_of(traces.begin(), traces.end(),
                                  [&](const auto &entry) { return entry.name == trace.name; }))
@@ -423,15 +422,12 @@ std::vector<SimulationTrace> filterVcdTraces(const VcdData &data, const std::vec
         if (!found)
             missing.push_back(name);
     }
-    if (traces.empty()) {
-        warnings.push_back("Requested VCD signals were not found; returning all VCD traces");
-        return data.traces;
-    }
     for (const auto &name : missing)
         warnings.push_back("VCD signal not found: " + name);
+    if (missingOut)
+        *missingOut = missing;
     return traces;
 }
-
 std::string verilogStringLiteral(const std::filesystem::path &path) {
     auto text = path.string();
     std::string result;
@@ -1088,8 +1084,11 @@ SimulationResult NgspiceSimulator::run(const SimulationRequest &request, const C
                 std::vector<double> magnitude;
                 std::vector<double> phase;
                 const auto expression = vectorExpressionForSignal(signal);
-                if (!fetchComplexVector(expression, magnitude, phase))
+                if (!fetchComplexVector(expression, magnitude, phase)) {
+                    result.missingSignals.push_back(signal);
+                    result.warnings.push_back("ngspice vector not found: " + signal);
                     continue;
+                }
                 result.traces.push_back({signal, std::move(magnitude)});
                 result.traces.push_back({signal + ".phase", std::move(phase)});
             } else {
@@ -1098,8 +1097,11 @@ SimulationResult NgspiceSimulator::run(const SimulationRequest &request, const C
                     values = result.time;
                 } else {
                     const auto expression = vectorExpressionForSignal(signal);
-                    if (!fetchRealVector(expression, values))
+                    if (!fetchRealVector(expression, values)) {
+                        result.missingSignals.push_back(signal);
+                        result.warnings.push_back("ngspice vector not found: " + signal);
                         continue;
+                    }
                 }
                 result.traces.push_back({signal, std::move(values)});
             }
@@ -1124,6 +1126,17 @@ SimulationResult NgspiceSimulator::run(const SimulationRequest &request, const C
     result.xUnit = xUnit;
     if (progress)
         progress({1.0, "ngspice " + analysis + " analysis complete"});
+    if (!result.missingSignals.empty()) {
+        result.state = JobState::failed;
+        std::string missingList;
+        for (const auto &name : result.missingSignals) {
+            if (!missingList.empty())
+                missingList += ", ";
+            missingList += name;
+        }
+        result.error = "ngspice did not return requested signals: " + missingList;
+        return result;
+    }
     result.state = JobState::succeeded;
     return result;
 }
@@ -1186,6 +1199,13 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
         result.error = "Unable to create an HDL simulation directory: " + status.message();
         return result;
     }
+    struct TempCleanup {
+        std::filesystem::path path;
+        ~TempCleanup() {
+            std::error_code e;
+            std::filesystem::remove_all(path, e);
+        }
+    } tempGuard{temp};
     const auto cleanup = [&] {
         std::error_code ignored;
         std::filesystem::remove_all(temp, ignored);
@@ -1251,13 +1271,14 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
     if (progress)
         progress({0.1, "compiling SystemVerilog testbench"});
     ProcessOptions compileOptions;
-    compileOptions.arguments = {iverilogExecutable->generic_string(), "-g2012", "-s", compileTop, "-o",
-                                executablePath.string()};
+    compileOptions.arguments = {
+        iverilogExecutable->generic_string(), "-g2012", "-s", compileTop, "-o", executablePath.string()};
     for (const auto &sourcePath : sourcePaths)
         compileOptions.arguments.push_back(sourcePath);
     compileOptions.workingDirectory = compileDirectory;
     compileOptions.logPath = compileLogPath;
-    compileOptions.timeoutSeconds = std::max(30, request.wallTimeoutSeconds > 0 ? request.wallTimeoutSeconds : 60);
+    compileOptions.timeoutSeconds = request.wallTimeoutSeconds > 0 ? std::max(1, request.wallTimeoutSeconds) : 60;
+    compileOptions.shouldCancel = [&token] { return token.cancelled(); };
     const auto compileResult = runProcess(compileOptions);
     if (token.cancelled()) {
         cleanup();
@@ -1283,6 +1304,7 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
     runOptions.workingDirectory = temp;
     runOptions.logPath = runLogPath;
     runOptions.timeoutSeconds = request.wallTimeoutSeconds > 0 ? request.wallTimeoutSeconds : 10;
+    runOptions.shouldCancel = [&token] { return token.cancelled(); };
     const auto runResult = runProcess(runOptions);
     if (token.cancelled()) {
         cleanup();
@@ -1291,7 +1313,7 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
         return result;
     }
     const bool timedOut = runResult.timedOut;
-    if (!runResult.succeeded() && !timedOut) {
+    if (!runResult.succeeded() && !timedOut && !runResult.cancelled) {
         auto details = tailText(runResult.logTail.empty() ? readTextFile(runLogPath) : runResult.logTail);
         cleanup();
         result.state = JobState::failed;
@@ -1325,16 +1347,25 @@ SimulationResult IcarusVerilogSimulator::run(const SimulationRequest &request, c
         return result;
     }
     result.time = std::move(vcd.time);
-    result.traces = filterVcdTraces(vcd, request.probeSignals, result.warnings);
+    result.traces = filterVcdTraces(vcd, request.probeSignals, result.warnings, &result.missingSignals);
     for (const auto &warning : vcd.warnings) {
         if (std::find(result.warnings.begin(), result.warnings.end(), warning) == result.warnings.end())
             result.warnings.push_back(warning);
     }
     if (timedOut)
         result.warnings.push_back("vvp timed out; using the partial VCD produced before termination");
-    if (result.traces.empty()) {
+    if (result.traces.empty() || !result.missingSignals.empty()) {
         result.state = JobState::failed;
-        result.error = "No VCD traces matched the requested signals";
+        std::string missingList;
+        for (const auto &name : result.missingSignals) {
+            if (!missingList.empty())
+                missingList += ", ";
+            missingList += name;
+        }
+        result.error =
+            result.traces.empty()
+                ? ("No VCD traces matched the requested signals" + (missingList.empty() ? "" : ": " + missingList))
+                : ("VCD simulation missing requested signals: " + missingList);
         return result;
     }
     if (progress)
@@ -1354,34 +1385,78 @@ SimulationResult AutoSimulator::run(const SimulationRequest &request, const Canc
 
 namespace {
 
+struct AdapterRunState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    SimulationResult result;
+};
+
 SimulationResult runAdapterWithTimeout(const std::shared_ptr<SimulatorAdapter> &adapter,
                                        const SimulationRequest &request, std::chrono::milliseconds timeout,
                                        const std::shared_ptr<CancellationToken> &token,
                                        const ProgressCallback &progress) {
     auto effective = request;
     if (timeout.count() > 0) {
-        const auto seconds = static_cast<int>(std::clamp<long long>((timeout.count() + 999) / 1000, 5, 3600));
+        const auto seconds = static_cast<int>(std::clamp<long long>((timeout.count() + 999) / 1000, 1, 3600));
         effective.wallTimeoutSeconds = seconds;
     }
-    auto future = std::async(std::launch::async, [adapter, effective, token, progress] {
-        return adapter->run(effective, *token, progress);
-    });
-    if (future.wait_for(timeout) == std::future_status::timeout) {
-        token->cancel();
-        // NOTE: std::future from std::async blocks on destruction, so this still
-        // waits for the worker. Adapters with process-based execution react to
-        // the token; in-process ngspice can only stop at its next boundary.
-        auto result = future.get();
-        if (result.state == JobState::succeeded || result.state == JobState::running) {
-            result.state = JobState::timed_out;
-            result.error = "simulation timed out";
-            result.traces.clear();
-            result.scalars.clear();
-            result.measurements.clear();
+    auto state = std::make_shared<AdapterRunState>();
+    std::thread worker([adapter, effective, token, progress, state] {
+        SimulationResult r;
+        try {
+            r = adapter->run(effective, *token, progress);
+        } catch (const std::exception &e) {
+            r.state = JobState::failed;
+            r.error = e.what();
+        } catch (...) {
+            r.state = JobState::failed;
+            r.error = "Simulator adapter threw an unknown exception";
         }
-        return result;
+        {
+            std::lock_guard lock(state->mutex);
+            state->result = std::move(r);
+            state->done = true;
+        }
+        state->cv.notify_all();
+    });
+
+    bool finished = false;
+    {
+        std::unique_lock lock(state->mutex);
+        if (timeout.count() > 0)
+            finished = state->cv.wait_for(lock, timeout, [&] { return state->done; });
+        else
+            state->cv.wait(lock, [&] { return state->done; });
+        finished = state->done;
     }
-    auto result = future.get();
+    if (!finished) {
+        token->cancel();
+        // Give cooperative cancellation a short grace to return valid results; never block forever.
+        std::unique_lock lock(state->mutex);
+        finished = state->cv.wait_for(lock, std::chrono::seconds(3), [&] { return state->done; });
+        if (!finished) {
+            lock.unlock();
+            worker.detach();
+            SimulationResult timed;
+            timed.state = JobState::timed_out;
+            timed.analysis = effective.analysis;
+            timed.error = "simulation timed out (worker is still shutting down)";
+            return timed;
+        }
+        lock.unlock();
+    }
+    if (worker.joinable())
+        worker.join();
+
+    SimulationResult result;
+    {
+        std::lock_guard lock(state->mutex);
+        result = std::move(state->result);
+    }
+    if (token->cancelled() && result.state == JobState::running)
+        result.state = JobState::cancelled;
+    // Never wipe valid results or overwrite succeeded state merely because a timeout flag fired.
     if (result.state == JobState::succeeded && !request.measurements.empty())
         result.measurements = evaluateMeasurements(request.measurements, result);
     return result;
@@ -1446,7 +1521,7 @@ void Experiment::setMonteCarlo(SimulationMonteCarloOptions options) {
 }
 
 std::vector<ExperimentPoint> Experiment::run(const SimulationRequest &base, std::chrono::milliseconds timeout,
-                                             const ProgressCallback &progress) const {
+                                             const ProgressCallback &progress, const CancellationToken *cancel) const {
     std::vector<ExperimentPoint> points;
     const auto applyValue = [](SimulationRequest &request, const std::string &name, double value) {
         if (name == "temperature") {
@@ -1503,16 +1578,19 @@ std::vector<ExperimentPoint> Experiment::run(const SimulationRequest &base, std:
         total += sweeps.size() * static_cast<std::size_t>(monteCarlo_.enabled ? std::max(1, monteCarlo_.samples) : 1);
     }
     std::size_t completed = 0;
-    SimulationRunner runner;
     for (std::size_t cornerIndex = 0; cornerIndex < corners.size(); ++cornerIndex) {
         for (const auto &sweep : sweeps) {
             const auto samples = monteCarlo_.enabled ? std::max(1, monteCarlo_.samples) : 1;
             for (int sample = 0; sample < samples; ++sample) {
+                if (cancel && cancel->cancelled())
+                    return points;
                 auto request = base;
                 applyCorner(request, corners[cornerIndex]);
-                for (const auto &[name, value] : sweep)
+                std::map<std::string, double> applied = corners[cornerIndex].parameters;
+                for (const auto &[name, value] : sweep) {
                     applyValue(request, name, value);
-                std::map<std::string, double> applied = sweep;
+                    applied[name] = value;
+                }
                 if (monteCarlo_.enabled) {
                     std::mt19937 generator(monteCarlo_.seed + static_cast<std::uint32_t>(cornerIndex * 100003) +
                                            static_cast<std::uint32_t>(sample) * 7919);
@@ -1547,14 +1625,70 @@ std::vector<ExperimentPoint> Experiment::run(const SimulationRequest &base, std:
                 if (monteCarlo_.enabled)
                     point.variant += "/mc" + std::to_string(point.sample);
                 point.parameters = std::move(applied);
-                point.result = runner.run(request, timeout, [&](const SimulationProgress &update) {
-                    SimulationProgress scaled = update;
-                    if (progress && total > 0)
-                        scaled.fraction =
-                            (static_cast<double>(completed) + update.fraction) / static_cast<double>(total);
-                    if (progress)
-                        progress(scaled);
+                point.request = request;
+                auto pointToken = std::make_shared<CancellationToken>();
+                auto pointState = std::make_shared<AdapterRunState>();
+                auto pointReq = request;
+                const auto completedBase = completed;
+                auto progressCopy = progress;
+                auto pointProgress = [progressCopy, total, completedBase](const SimulationProgress &update) {
+                    if (progressCopy) {
+                        SimulationProgress scaled = update;
+                        if (total > 0)
+                            scaled.fraction =
+                                (static_cast<double>(completedBase) + update.fraction) / static_cast<double>(total);
+                        progressCopy(scaled);
+                    }
+                };
+                std::thread pointWorker([pointReq, pointToken, pointState, pointProgress]() mutable {
+                    SimulationResult r;
+                    try {
+                        r = AutoSimulator().run(pointReq, *pointToken, pointProgress);
+                    } catch (const std::exception &e) {
+                        r.state = JobState::failed;
+                        r.error = e.what();
+                    } catch (...) {
+                        r.state = JobState::failed;
+                        r.error = "Simulator adapter failed with an unknown exception";
+                    }
+                    {
+                        std::lock_guard lock(pointState->mutex);
+                        pointState->result = std::move(r);
+                        pointState->done = true;
+                    }
+                    pointState->cv.notify_all();
                 });
+                bool finishedPoint = false;
+                {
+                    std::unique_lock lock(pointState->mutex);
+                    if (timeout.count() > 0) {
+                        finishedPoint = pointState->cv.wait_for(lock, timeout, [&] { return pointState->done; });
+                    } else {
+                        pointState->cv.wait(lock, [&] { return pointState->done; });
+                        finishedPoint = pointState->done;
+                    }
+                }
+                if (!finishedPoint) {
+                    pointToken->cancel();
+                    std::unique_lock lock(pointState->mutex);
+                    finishedPoint =
+                        pointState->cv.wait_for(lock, std::chrono::seconds(3), [&] { return pointState->done; });
+                    lock.unlock();
+                }
+                if (finishedPoint) {
+                    if (pointWorker.joinable())
+                        pointWorker.join();
+                    std::lock_guard lock(pointState->mutex);
+                    point.result = pointState->result;
+                } else {
+                    pointWorker.detach();
+                    point.result.state = JobState::timed_out;
+                    point.result.analysis = request.analysis;
+                    point.result.error =
+                        cancel && cancel->cancelled() ? "simulation cancelled" : "simulation timed out";
+                }
+                if (point.result.state == JobState::succeeded && !point.request.measurements.empty())
+                    point.result.measurements = evaluateMeasurements(point.request.measurements, point.result);
                 points.push_back(std::move(point));
                 ++completed;
             }
@@ -1680,7 +1814,8 @@ std::vector<SimulationCorner> pdkSimulationCorners(const std::string &pdkId) {
 std::vector<ExperimentPoint> runSimulationExperiment(const Project &project, const SimulationItem &item,
                                                      std::chrono::milliseconds timeout,
                                                      const ProgressCallback &progress,
-                                                     const std::filesystem::path &projectRoot) {
+                                                     const std::filesystem::path &projectRoot,
+                                                     std::shared_ptr<CancellationToken> cancel) {
     const auto request = simulationRequestForItem(project, item, projectRoot);
     Experiment experiment;
     for (const auto &sweep : item.sweeps)
@@ -1689,7 +1824,7 @@ std::vector<ExperimentPoint> runSimulationExperiment(const Project &project, con
         experiment.addCorner(corner);
     if (item.monteCarlo.enabled)
         experiment.setMonteCarlo(item.monteCarlo);
-    return experiment.run(request, timeout, progress);
+    return experiment.run(request, timeout, progress, cancel.get());
 }
 
 std::string jobStateName(JobState state) {
@@ -1723,6 +1858,8 @@ std::string serializeSimulationResult(const SimulationResult &result) {
                 {"input_fingerprint", result.input_fingerprint},
                 {"error", result.error},
                 {"warnings", result.warnings},
+                {"missing_signals", result.missingSignals},
+                {"converged", result.converged},
                 {"traces", json::array()}};
     for (const auto &trace : result.traces)
         output["traces"].push_back({{"name", trace.name}, {"values", trace.values}});

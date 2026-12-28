@@ -1,9 +1,11 @@
 #pragma once
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QPoint>
 #include <QSet>
+#include <QSocketNotifier>
 #include <QString>
 
 #include <functional>
@@ -18,7 +20,7 @@ class QWidget;
 // The server is intentionally self-contained: it exposes a generic widget
 // tree, selector-based input/property commands and an application hook for
 // canvas/project-specific commands. It is disabled unless the application is
-// started with --ui-test-port (or OPENVLSI_UI_TEST_PORT).
+// started with --ui-test-port, --ui-test-stdio, or OPENVLSI_UI_TEST_PORT.
 class UiTestServer : public QObject {
   public:
     using UiCommandHandler = std::function<QJsonObject(const QString &, const QJsonObject &)>;
@@ -27,6 +29,7 @@ class UiTestServer : public QObject {
     ~UiTestServer() override;
 
     bool start(quint16 port, const QString &token = {});
+    bool startStdio();
     void stop();
     quint16 port() const;
     QString errorString() const;
@@ -36,6 +39,8 @@ class UiTestServer : public QObject {
 
     void acceptConnection();
     void handleMessage(QWebSocket *socket, const QString &message);
+    void handleStdioInput();
+    QJsonObject processMessage(const QString &message);
     QJsonObject dispatch(const QString &command, const QJsonObject &params);
     QJsonObject sendResponse(QWebSocket *socket, const QJsonValue &id, const QJsonObject &response);
 
@@ -49,7 +54,9 @@ class UiTestServer : public QObject {
     QWidget *root_ = nullptr;
     UiCommandHandler uiHandler_;
     std::unique_ptr<QWebSocketServer> server_;
+    std::unique_ptr<QSocketNotifier> stdinNotifier_;
     QSet<QWebSocket *> clients_;
+    QByteArray stdioBuffer_;
     QString token_;
     QString error_;
     std::unique_ptr<RecordingState> recording_;

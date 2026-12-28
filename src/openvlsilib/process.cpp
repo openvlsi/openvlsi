@@ -26,6 +26,10 @@
 #include <windows.h>
 #endif
 
+#ifndef _WIN32
+extern char **environ;
+#endif
+
 namespace openvlsi {
 namespace {
 
@@ -239,7 +243,7 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
     };
 
 #if defined(_WIN32)
-    if (cancellation && cancellation->cancelled()) {
+    if ((cancellation && cancellation->cancelled()) || (options.shouldCancel && options.shouldCancel())) {
         result.started = true;
         result.cancelled = true;
         result.error = "Process cancelled before start";
@@ -296,9 +300,10 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
     startup.hStdError = writePipe;
     startup.hStdInput = nullptr;
     PROCESS_INFORMATION process{};
-    const auto created = CreateProcessW(
-        nullptr, commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment,
-        workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startup, &process);
+    const auto created =
+        CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, environment,
+                       workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startup, &process);
     if (!created) {
         const auto error = GetLastError();
         CloseHandle(readPipe);
@@ -318,6 +323,7 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
         jobAssigned = AssignProcessToJobObject(job, process.hProcess) != 0;
     }
+    ResumeThread(process.hThread);
 
     result.started = true;
     result.pid = static_cast<int>(process.dwProcessId);
@@ -359,8 +365,10 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
             break;
 
         const auto now = std::chrono::steady_clock::now();
-        if (cancellation && cancellation->cancelled())
-            result.cancelled = true;
+        if ((cancellation && cancellation->cancelled()) || (options.shouldCancel && options.shouldCancel())) {
+            if (!result.timedOut)
+                result.cancelled = true;
+        }
         if (!result.timedOut && now >= deadline)
             result.timedOut = true;
         if (!terminated && (result.cancelled || result.timedOut)) {
@@ -398,13 +406,73 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
     else if (result.exitCode != 0)
         result.error = "Process exited with code " + std::to_string(result.exitCode);
     result.logTail = std::move(tail);
+    result.stdoutText = result.logTail; // Windows uses a single merged pipe for stdout/stderr.
     finish();
     return result;
 
 #else
+    const auto isCancelledRequested = [&]() {
+        return (cancellation && cancellation->cancelled()) || (options.shouldCancel && options.shouldCancel());
+    };
+    if (isCancelledRequested()) {
+        result.started = true;
+        result.cancelled = true;
+        result.error = "Process cancelled before start";
+        finish();
+        return result;
+    }
+
     std::error_code directoryStatus;
     if (!options.workingDirectory.empty())
         std::filesystem::create_directories(options.workingDirectory, directoryStatus);
+
+    // Precompute environment map, envp strings, argv, and PATH candidates before fork so the child
+    // performs only async-signal-safe system calls (no setenv/malloc/stdio locks after fork).
+    std::map<std::string, std::string> envMap;
+    if (environ) {
+        for (char **entry = environ; *entry != nullptr; ++entry) {
+            const std::string pair(*entry);
+            const auto eq = pair.find('=');
+            if (eq != std::string::npos)
+                envMap[pair.substr(0, eq)] = pair.substr(eq + 1);
+        }
+    }
+    for (const auto &[name, value] : options.environment)
+        envMap[name] = value;
+    std::vector<std::string> envStrings;
+    envStrings.reserve(envMap.size());
+    for (const auto &[name, value] : envMap)
+        envStrings.push_back(name + "=" + value);
+    std::vector<char *> envp;
+    envp.reserve(envStrings.size() + 1);
+    for (auto &entry : envStrings)
+        envp.push_back(entry.data());
+    envp.push_back(nullptr);
+
+    std::vector<char *> argv;
+    argv.reserve(options.arguments.size() + 1);
+    for (const auto &argument : options.arguments)
+        argv.push_back(const_cast<char *>(argument.c_str()));
+    argv.push_back(nullptr);
+
+    std::vector<std::string> candidates;
+    const std::string &program = options.arguments.front();
+    if (program.find('/') != std::string::npos) {
+        candidates.push_back(program);
+    } else {
+        std::string pathVar = "/usr/local/bin:/usr/bin:/bin";
+        if (const auto it = envMap.find("PATH"); it != envMap.end() && !it->second.empty())
+            pathVar = it->second;
+        std::size_t pos = 0;
+        while (pos <= pathVar.size()) {
+            const auto colon = pathVar.find(':', pos);
+            const auto dir = pathVar.substr(pos, colon == std::string::npos ? std::string::npos : colon - pos);
+            candidates.push_back((dir.empty() ? std::string(".") : dir) + "/" + program);
+            if (colon == std::string::npos)
+                break;
+            pos = colon + 1;
+        }
+    }
 
     int logDescriptor = -1;
     if (!options.logPath.empty()) {
@@ -417,18 +485,14 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
         }
     }
 
-    int outputPipe[2] = {-1, -1};
+    int stdoutPipe[2] = {-1, -1};
+    int stderrPipe[2] = {-1, -1};
     int errorPipe[2] = {-1, -1};
-    if (::pipe(outputPipe) != 0 || ::pipe(errorPipe) != 0) {
-        result.error = std::string("Unable to create process pipe: ") + std::strerror(errno);
-        if (outputPipe[0] >= 0) {
-            ::close(outputPipe[0]);
-            ::close(outputPipe[1]);
-        }
-        if (errorPipe[0] >= 0) {
-            ::close(errorPipe[0]);
-            ::close(errorPipe[1]);
-        }
+    if (::pipe(stdoutPipe) != 0 || ::pipe(stderrPipe) != 0 || ::pipe(errorPipe) != 0) {
+        result.error = std::string("Unable to create process pipes: ") + std::strerror(errno);
+        for (int fd : {stdoutPipe[0], stdoutPipe[1], stderrPipe[0], stderrPipe[1], errorPipe[0], errorPipe[1]})
+            if (fd >= 0)
+                ::close(fd);
         if (logDescriptor >= 0)
             ::close(logDescriptor);
         finish();
@@ -436,13 +500,13 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
     }
     ::fcntl(errorPipe[1], F_SETFD, FD_CLOEXEC);
 
+    const auto workingDirString = options.workingDirectory.string();
     const auto pid = ::fork();
     if (pid < 0) {
         result.error = std::string("Unable to fork process: ") + std::strerror(errno);
-        ::close(outputPipe[0]);
-        ::close(outputPipe[1]);
-        ::close(errorPipe[0]);
-        ::close(errorPipe[1]);
+        for (int fd : {stdoutPipe[0], stdoutPipe[1], stderrPipe[0], stderrPipe[1], errorPipe[0], errorPipe[1]})
+            if (fd >= 0)
+                ::close(fd);
         if (logDescriptor >= 0)
             ::close(logDescriptor);
         finish();
@@ -450,37 +514,34 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
     }
 
     if (pid == 0) {
+        // Async-signal-safe operations only until execve/_exit.
         ::setpgid(0, 0);
         resetChildSignals();
-        ::close(outputPipe[0]);
+        ::close(stdoutPipe[0]);
+        ::close(stderrPipe[0]);
         ::close(errorPipe[0]);
-        if (::dup2(outputPipe[1], STDOUT_FILENO) < 0 || ::dup2(outputPipe[1], STDERR_FILENO) < 0)
+        if (::dup2(stdoutPipe[1], STDOUT_FILENO) < 0 || ::dup2(stderrPipe[1], STDERR_FILENO) < 0)
             ::_exit(127);
-        ::close(outputPipe[1]);
-        if (!options.workingDirectory.empty() && ::chdir(options.workingDirectory.c_str()) != 0) {
+        ::close(stdoutPipe[1]);
+        ::close(stderrPipe[1]);
+        if (!workingDirString.empty() && ::chdir(workingDirString.c_str()) != 0) {
             const int error = errno;
             writeAll(errorPipe[1], reinterpret_cast<const char *>(&error), sizeof(error));
             ::_exit(127);
         }
-        for (const auto &[name, value] : options.environment) {
-            if (::setenv(name.c_str(), value.c_str(), 1) != 0) {
-                const int error = errno;
-                writeAll(errorPipe[1], reinterpret_cast<const char *>(&error), sizeof(error));
-                ::_exit(127);
-            }
+        int lastError = ENOENT;
+        for (const auto &candidate : candidates) {
+            ::execve(candidate.c_str(), argv.data(), envp.data());
+            lastError = errno;
         }
-        std::vector<char *> arguments;
-        arguments.reserve(options.arguments.size() + 1);
-        for (const auto &argument : options.arguments)
-            arguments.push_back(const_cast<char *>(argument.c_str()));
-        arguments.push_back(nullptr);
-        ::execvp(arguments.front(), arguments.data());
-        const int error = errno;
+        (void)lastError;
+        const int error = lastError;
         writeAll(errorPipe[1], reinterpret_cast<const char *>(&error), sizeof(error));
         ::_exit(127);
     }
 
-    ::close(outputPipe[1]);
+    ::close(stdoutPipe[1]);
+    ::close(stderrPipe[1]);
     ::close(errorPipe[1]);
     int execError = 0;
     ssize_t errorBytes = 0;
@@ -493,78 +554,39 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
         result.error = std::string("Unable to start '") + options.arguments.front() + "': " + std::strerror(execError);
+        ::close(stdoutPipe[0]);
+        ::close(stderrPipe[0]);
         if (logDescriptor >= 0)
             ::close(logDescriptor);
         finish();
         return result;
     }
 
+    ::fcntl(stdoutPipe[0], F_SETFL, ::fcntl(stdoutPipe[0], F_GETFL) | O_NONBLOCK);
+    ::fcntl(stderrPipe[0], F_SETFL, ::fcntl(stderrPipe[0], F_GETFL) | O_NONBLOCK);
+
     result.started = true;
     result.pid = static_cast<int>(pid);
     if (onStarted)
         onStarted(result.pid);
 
-    std::string tail;
+    std::string combinedTail, outTail, errTail;
     std::array<char, 8192> buffer{};
     const auto deadline = options.timeoutSeconds > 0 ? start + std::chrono::seconds(options.timeoutSeconds)
                                                      : std::chrono::steady_clock::time_point::max();
     bool terminateSent = false;
     bool killSent = false;
     auto terminationStart = std::chrono::steady_clock::now();
-    bool eof = false;
-
-    while (!eof) {
-        struct pollfd descriptor{outputPipe[0], POLLIN, 0};
-        const auto ready = ::poll(&descriptor, 1, 100);
-        if (ready > 0 && (descriptor.revents & (POLLIN | POLLHUP | POLLERR))) {
-            const auto bytes = ::read(outputPipe[0], buffer.data(), buffer.size());
-            if (bytes > 0) {
-                if (logDescriptor >= 0)
-                    writeAll(logDescriptor, buffer.data(), static_cast<std::size_t>(bytes));
-                appendTail(tail, buffer.data(), static_cast<std::size_t>(bytes), options.logTailBytes);
-                if (onOutput)
-                    onOutput(std::string(buffer.data(), static_cast<std::size_t>(bytes)));
-            } else if (bytes == 0) {
-                eof = true;
-            } else if (errno != EINTR) {
-                eof = true;
-            }
-        } else if (ready < 0 && errno != EINTR) {
-            eof = true;
-        }
-
-        if (cancellation && cancellation->cancelled())
-            result.cancelled = true;
-        const auto now = std::chrono::steady_clock::now();
-        if (!result.timedOut && now >= deadline)
-            result.timedOut = true;
-        if (!terminateSent && (result.cancelled || result.timedOut)) {
-            ::kill(-pid, SIGTERM);
-            ::kill(pid, SIGTERM);
-            terminateSent = true;
-            terminationStart = now;
-        }
-        if (terminateSent && !killSent && now - terminationStart > std::chrono::seconds(2)) {
-            ::kill(-pid, SIGKILL);
-            ::kill(pid, SIGKILL);
-            killSent = true;
-        }
-    }
-
+    bool stdoutOpen = true, stderrOpen = true;
+    bool childReaped = false;
     int status = 0;
-    bool reaped = false;
-    while (!reaped) {
-        const auto waited = ::waitpid(pid, &status, WNOHANG);
-        if (waited == pid) {
-            reaped = true;
-            break;
-        }
-        if (waited < 0 && errno != EINTR)
-            break;
+    auto reapedAt = std::chrono::steady_clock::now();
+
+    const auto handleCancelOrTimeout = [&]() {
         const auto now = std::chrono::steady_clock::now();
-        if (cancellation && cancellation->cancelled())
+        if (isCancelledRequested() && !result.timedOut)
             result.cancelled = true;
-        if (!result.timedOut && now >= deadline)
+        if (!result.timedOut && !result.cancelled && now >= deadline)
             result.timedOut = true;
         if (!terminateSent && (result.cancelled || result.timedOut)) {
             ::kill(-pid, SIGTERM);
@@ -577,29 +599,125 @@ ProcessResult runProcess(const ProcessOptions &options, const ProcessCancellatio
             ::kill(pid, SIGKILL);
             killSent = true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    };
+
+    const auto readPipeFd = [&](int fd, bool &openFlag, std::string &streamTail) {
+        while (openFlag) {
+            const auto bytes = ::read(fd, buffer.data(), buffer.size());
+            if (bytes > 0) {
+                const auto size = static_cast<std::size_t>(bytes);
+                if (logDescriptor >= 0)
+                    writeAll(logDescriptor, buffer.data(), size);
+                appendTail(streamTail, buffer.data(), size, options.logTailBytes);
+                appendTail(combinedTail, buffer.data(), size, options.logTailBytes);
+                if (onOutput)
+                    onOutput(std::string(buffer.data(), size));
+            } else if (bytes == 0) {
+                ::close(fd);
+                openFlag = false;
+            } else {
+                if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                    ::close(fd);
+                    openFlag = false;
+                }
+                break;
+            }
+        }
+    };
+
+    while (stdoutOpen || stderrOpen) {
+        if (!childReaped) {
+            const auto waited = ::waitpid(pid, &status, WNOHANG);
+            if (waited == pid) {
+                childReaped = true;
+                reapedAt = std::chrono::steady_clock::now();
+            } else if (waited < 0 && errno != EINTR) {
+                childReaped = true;
+                reapedAt = std::chrono::steady_clock::now();
+            }
+        }
+        // Once the direct child exited, do not wait on background grandchildren holding pipes open.
+        if (childReaped) {
+            if (stdoutOpen)
+                readPipeFd(stdoutPipe[0], stdoutOpen, outTail);
+            if (stderrOpen)
+                readPipeFd(stderrPipe[0], stderrOpen, errTail);
+            if (std::chrono::steady_clock::now() - reapedAt > std::chrono::milliseconds(200))
+                break;
+            if (!stdoutOpen && !stderrOpen)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+
+        struct pollfd fds[2] = {{stdoutPipe[0], POLLIN, 0}, {stderrPipe[0], POLLIN, 0}};
+        if (!stdoutOpen)
+            fds[0].fd = -1;
+        if (!stderrOpen)
+            fds[1].fd = -1;
+        const auto ready = ::poll(fds, 2, 50);
+        if (ready > 0) {
+            if (stdoutOpen && (fds[0].revents & (POLLIN | POLLHUP | POLLERR)))
+                readPipeFd(stdoutPipe[0], stdoutOpen, outTail);
+            if (stderrOpen && (fds[1].revents & (POLLIN | POLLHUP | POLLERR)))
+                readPipeFd(stderrPipe[0], stderrOpen, errTail);
+        } else if (ready < 0 && errno != EINTR) {
+            // Poll error on one descriptor: try non-blocking drains next iteration.
+        }
+        handleCancelOrTimeout();
     }
-    ::close(outputPipe[0]);
+
+    if (stdoutOpen)
+        ::close(stdoutPipe[0]);
+    if (stderrOpen)
+        ::close(stderrPipe[0]);
+
+    // Reap direct child without hanging indefinitely if something external stopped it.
+    if (!childReaped) {
+        const auto reapDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < reapDeadline) {
+            const auto waited = ::waitpid(pid, &status, WNOHANG);
+            if (waited == pid || (waited < 0 && errno != EINTR)) {
+                childReaped = true;
+                break;
+            }
+            handleCancelOrTimeout();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
     if (logDescriptor >= 0)
         ::close(logDescriptor);
 
-    if (reaped) {
+    if (childReaped) {
         result.exitCode = childExitCode(status);
         result.signal = childSignal(status);
+    } else {
+        result.error = "Process did not exit cleanly";
     }
-    // An externally signalled OpenROAD/Yosys process is treated as a
-    // cancellation so the run can be resumed instead of reported as a crash.
-    if (!result.cancelled && (result.signal == SIGTERM || result.signal == SIGINT))
-        result.cancelled = true;
-    if (result.cancelled)
+
+    // Own timeout is a timeout, never a cancellation.
+    if (result.timedOut) {
+        result.cancelled = false;
         result.exitCode = -1;
-    else if (result.signal != 0)
-        result.error = "Process terminated by signal " + std::to_string(result.signal);
-    else if (result.exitCode != 0)
-        result.error = "Process exited with code " + std::to_string(result.exitCode);
-    if (result.timedOut)
         result.error = "Process exceeded the " + std::to_string(options.timeoutSeconds) + " second timeout";
-    result.logTail = std::move(tail);
+    } else if (!result.cancelled && (result.signal == SIGTERM || result.signal == SIGINT)) {
+        // Externally signalled tool treated as cancellation so runs can be resumed.
+        result.cancelled = true;
+    }
+
+    if (result.cancelled) {
+        result.exitCode = -1;
+        if (result.error.empty())
+            result.error = "Process cancelled";
+    } else if (result.error.empty() && result.signal != 0) {
+        result.error = "Process terminated by signal " + std::to_string(result.signal);
+    } else if (result.error.empty() && result.exitCode != 0) {
+        result.error = "Process exited with code " + std::to_string(result.exitCode);
+    }
+    result.logTail = std::move(combinedTail);
+    result.stdoutText = std::move(outTail);
+    result.stderrText = std::move(errTail);
     finish();
     return result;
 #endif

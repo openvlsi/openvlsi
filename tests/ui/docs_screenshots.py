@@ -8,6 +8,7 @@ building the GUI and CLI:
     python3 tests/ui/docs_screenshots.py
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -18,7 +19,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ui_client import UiClient, UiTestError, wait_for_server  # noqa: E402
+from ui_client import UiClient, UiTestError, wait_for_server, wait_for_stdio  # noqa: E402
 
 APP_BACKGROUND = (26, 26, 26)
 
@@ -177,14 +178,28 @@ endmodule
 
 def start_app(app, project, scale):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_SCALE_FACTOR=str(scale))
+    transport = env.get("OPENVLSI_UI_TEST_TRANSPORT", "websocket").lower()
+    if transport not in {"websocket", "stdio"}:
+        raise RuntimeError("OPENVLSI_UI_TEST_TRANSPORT must be 'websocket' or 'stdio'")
     arguments = [str(app)]
     if project is not None:
         arguments += ["--project", str(project)]
-    arguments += ["--ui-test-port", "0"]
+    arguments += ["--ui-test-stdio"] if transport == "stdio" else ["--ui-test-port", "0"]
     process = subprocess.Popen(
-        arguments, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        arguments,
+        env=env,
+        stdin=subprocess.PIPE if transport == "stdio" else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE if transport == "stdio" else subprocess.STDOUT,
+        text=True,
+        bufsize=1,
     )
-    return process, UiClient(wait_for_server(process))
+    if transport == "stdio":
+        wait_for_stdio(process)
+        client = UiClient.from_stdio_process(process)
+    else:
+        client = UiClient(wait_for_server(process))
+    return process, client
 
 
 def stop_app(process, client):
@@ -248,6 +263,14 @@ def composite(source):
 
 def main():
     repo = Path(__file__).resolve().parents[2]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=repo / "docs" / "_static" / "tutorials",
+        help="directory that receives generated tutorial screenshots",
+    )
+    args = parser.parse_args()
     app = Path(
         os.environ.get("OPENVLSI_BIN", repo / "build/linux/x86_64/release/openvlsi")
     )
@@ -258,7 +281,7 @@ def main():
         if not binary.is_file():
             raise SystemExit(f"missing binary: {binary}")
 
-    output = repo / "docs" / "_static" / "tutorials"
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="openvlsi-doc-shots-") as directory:

@@ -45,11 +45,6 @@ void addDiagnostic(std::vector<Diagnostic> &diagnostics, Diagnostic::Severity se
     diagnostics.push_back({severity, std::move(code), std::move(message), std::nullopt});
 }
 
-bool hasErrors(const std::vector<Diagnostic> &diagnostics) {
-    return std::any_of(diagnostics.begin(), diagnostics.end(),
-                       [](const Diagnostic &diagnostic) { return diagnostic.severity == Diagnostic::Severity::error; });
-}
-
 std::optional<double> parseLeadingNumber(const std::string &text, std::size_t &consumed) {
     consumed = 0;
     if (text.empty())
@@ -683,40 +678,111 @@ implementationOpenRoadStageArguments(const ImplementationRun &run, const Impleme
     return args;
 }
 
-void updateImplementationConfig(ImplementationRun &run, ImplementationConfig config,
-                                ImplementationStage invalidateFrom) {
-    // Persist new pin configurations in canonical side order; rows are kept so
-    // the caller's validation still owns rejection of duplicates or bad sides.
+bool updateImplementationConfig(ImplementationRun &run, ImplementationConfig config, ImplementationStage invalidateFrom,
+                                bool forceInvalidate) {
     config.pins = canonicalizeImplementationPinPlacements(config.pins);
+    const auto newHash = implementationConfigHash(config);
+    if (!forceInvalidate && run.configHash == newHash && implementationConfigHash(run.config) == newHash)
+        return false;
+
+    const auto &old = run.config;
+    const auto macrosDiffer = [](const std::vector<ImplementationMacroPlacement> &a,
+                                 const std::vector<ImplementationMacroPlacement> &b) {
+        if (a.size() != b.size())
+            return true;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (a[i].cell != b[i].cell || a[i].x != b[i].x || a[i].y != b[i].y || a[i].orientation != b[i].orientation)
+                return true;
+        return false;
+    };
+    const auto pinsDiffer = [](const std::vector<ImplementationPinPlacement> &a,
+                               const std::vector<ImplementationPinPlacement> &b) {
+        if (a.size() != b.size())
+            return true;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (a[i].pin != b[i].pin || a[i].side != b[i].side)
+                return true;
+        return false;
+    };
+    const auto rectOptDiffers = [](const std::optional<Rect> &a, const std::optional<Rect> &b) {
+        if (a.has_value() != b.has_value())
+            return true;
+        if (!a.has_value())
+            return false;
+        return a->x != b->x || a->y != b->y || a->width != b->width || a->height != b->height;
+    };
+    const auto minStage = [](ImplementationStage a, ImplementationStage b) {
+        return static_cast<int>(a) <= static_cast<int>(b) ? a : b;
+    };
+    ImplementationStage computed = ImplementationStage::final;
+    bool stageChanges = false;
+    const auto mark = [&](ImplementationStage stage) {
+        computed = stageChanges ? minStage(computed, stage) : stage;
+        stageChanges = true;
+    };
+    if (old.top != config.top || old.pdk != config.pdk || old.stack != config.stack ||
+        old.standardCellLibrary != config.standardCellLibrary || old.corner != config.corner ||
+        old.sources != config.sources || old.sourceCells != config.sourceCells)
+        mark(ImplementationStage::elaboration);
+    if (old.sdc != config.sdc || old.seed != config.seed)
+        mark(ImplementationStage::synthesis);
+    if (rectOptDiffers(old.dieArea, config.dieArea) || rectOptDiffers(old.coreArea, config.coreArea) ||
+        old.utilization != config.utilization || old.aspectRatio != config.aspectRatio || old.site != config.site ||
+        old.ioHorizontalLayers != config.ioHorizontalLayers || old.ioVerticalLayers != config.ioVerticalLayers ||
+        macrosDiffer(old.macros, config.macros) || pinsDiffer(old.pins, config.pins))
+        mark(ImplementationStage::floorplan);
+    if (old.placementDensity != config.placementDensity || old.timingDriven != config.timingDriven ||
+        old.routabilityDriven != config.routabilityDriven)
+        mark(ImplementationStage::placement);
+    if (old.ctsEnabled != config.ctsEnabled || old.ctsRootBuffer != config.ctsRootBuffer ||
+        old.ctsBuffers != config.ctsBuffers)
+        mark(ImplementationStage::cts);
+    if (old.routingMinLayer != config.routingMinLayer || old.routingMaxLayer != config.routingMaxLayer ||
+        old.antennaRepair != config.antennaRepair || old.backend != config.backend)
+        mark(ImplementationStage::routing);
+
+    ImplementationStage effective = invalidateFrom;
+    if (!forceInvalidate) {
+        // Pure metadata / execution-policy edits (name, threads, timeout) never wipe physical checkpoints.
+        if (!stageChanges)
+            effective = ImplementationStage::created;
+        else
+            effective = computed;
+    } else if (effective == ImplementationStage::created) {
+        effective = ImplementationStage::elaboration;
+    }
+
+    const bool skipStageInvalidation = (effective == ImplementationStage::created);
     run.config = std::move(config);
-    run.configHash = implementationConfigHash(run.config);
-    if (invalidateFrom == ImplementationStage::created)
-        invalidateFrom = ImplementationStage::elaboration;
-    for (auto &[stage, state] : run.stages) {
-        if (stage == ImplementationStage::created)
-            continue;
-        if (static_cast<int>(stage) < static_cast<int>(invalidateFrom))
-            continue;
-        state.status = ImplementationStageStatus::pending;
-        state.startedAt.clear();
-        state.finishedAt.clear();
-        state.error.clear();
-        state.artifacts.clear();
+    run.configHash = newHash;
+    if (!skipStageInvalidation) {
+        for (auto &[stage, state] : run.stages) {
+            if (stage == ImplementationStage::created)
+                continue;
+            if (static_cast<int>(stage) < static_cast<int>(effective))
+                continue;
+            state.status = ImplementationStageStatus::pending;
+            state.startedAt.clear();
+            state.finishedAt.clear();
+            state.error.clear();
+            state.artifacts.clear();
+        }
+        run.currentStage = ImplementationStage::created;
+        for (const auto stage : implementationStages()) {
+            if (stage == ImplementationStage::created)
+                continue;
+            if (static_cast<int>(stage) >= static_cast<int>(effective))
+                break;
+            const auto found = run.stages.find(stage);
+            if (found != run.stages.end() && found->second.status == ImplementationStageStatus::succeeded)
+                run.currentStage = stage;
+        }
+        run.status = ImplementationStatus::pending;
+        run.lastError.clear();
+        run.resultLayout = 0;
     }
-    run.currentStage = ImplementationStage::created;
-    for (const auto stage : implementationStages()) {
-        if (stage == ImplementationStage::created)
-            continue;
-        if (static_cast<int>(stage) >= static_cast<int>(invalidateFrom))
-            break;
-        const auto found = run.stages.find(stage);
-        if (found != run.stages.end() && found->second.status == ImplementationStageStatus::succeeded)
-            run.currentStage = stage;
-    }
-    run.status = ImplementationStatus::pending;
-    run.lastError.clear();
-    run.resultLayout = 0;
     run.updatedAt = nowUtc();
+    return true;
 }
 
 std::string implementationStageScriptRelativePath(ImplementationStage stage) {
@@ -772,7 +838,8 @@ std::string implementationMappedNetlistRelativePath() { return "synth/2_tech_map
 ImplementationMapResult mapImplementationRun(ImplementationRun &run, const ImplementationPlatform &platform,
                                              const std::filesystem::path &projectRoot,
                                              const std::filesystem::path &destination,
-                                             const std::function<void(const std::string &)> &log) {
+                                             const std::function<void(const std::string &)> &log,
+                                             ProcessCancellation *cancellation) {
     ImplementationMapResult result;
     const auto synthesis = run.stages.find(ImplementationStage::synthesis);
     if (synthesis == run.stages.end() || synthesis->second.status != ImplementationStageStatus::succeeded) {
@@ -809,7 +876,9 @@ ImplementationMapResult mapImplementationRun(ImplementationRun &run, const Imple
     ProcessOutputCallback outputCallback;
     if (log)
         outputCallback = log;
-    const auto processResult = runProcess(process, nullptr, outputCallback);
+    process.shouldCancel =
+        cancellation ? [cancellation] { return cancellation->cancelled(); } : std::function<bool()>{};
+    const auto processResult = runProcess(process, cancellation, outputCallback);
     if (!processResult.succeeded()) {
         if (processResult.timedOut)
             result.error = "Technology mapping timed out.";
@@ -1035,7 +1104,8 @@ ImplementationExecutionResult executeImplementationRun(Project &project, Impleme
                 const auto synthesis = run.stages.find(ImplementationStage::synthesis);
                 if (synthesis != run.stages.end() && synthesis->second.status == ImplementationStageStatus::succeeded) {
                     report(stage, ImplementationStageStatus::running, "Technology mapping is required; mapping now");
-                    const auto mapped = mapImplementationRun(run, platform, projectRoot, {}, options.log);
+                    const auto mapped =
+                        mapImplementationRun(run, platform, projectRoot, {}, options.log, options.cancellation);
                     if (!mapped.success)
                         return fail(stage, "Technology mapping failed: " + mapped.error);
                     changed();

@@ -1,6 +1,8 @@
 """Minimal synchronous client for the OpenVLSI in-process UI test server."""
 
 import json
+import queue
+import threading
 import time
 from pathlib import Path
 
@@ -9,6 +11,42 @@ import websocket
 
 class UiTestError(RuntimeError):
     pass
+
+
+_OUTPUT_EOF = object()
+
+
+class _ProcessOutput:
+    """Queue complete stdout lines without competing with the API client."""
+
+    def __init__(self, stream):
+        self._lines = queue.Queue()
+
+        def read_lines():
+            try:
+                for line in stream:
+                    self._lines.put(line)
+            finally:
+                self._lines.put(_OUTPUT_EOF)
+
+        threading.Thread(target=read_lines, daemon=True).start()
+
+    def read_line(self, timeout):
+        try:
+            line = self._lines.get(timeout=timeout)
+        except queue.Empty:
+            return ""
+        if line is _OUTPUT_EOF:
+            raise UiTestError("application closed its UI test output")
+        return line
+
+
+def _process_output(process):
+    output = getattr(process, "_openvlsi_ui_test_output", None)
+    if output is None:
+        output = _ProcessOutput(process.stdout)
+        process._openvlsi_ui_test_output = output
+    return output
 
 
 def frames_to_gif(frame_paths, output_path, fps=10, loop=0, optimize=True, max_width=None):
@@ -46,19 +84,48 @@ class UiClient:
         if token:
             url += f"?token={token}"
         self._socket = websocket.create_connection(url, timeout=timeout)
+        self._process = None
+        self._output = None
         self._next_id = 0
 
+    @classmethod
+    def from_stdio_process(cls, process, timeout=10.0):
+        client = cls.__new__(cls)
+        client._socket = None
+        client._process = process
+        client._output = _process_output(process)
+        client._timeout = timeout
+        client._write_lock = threading.Lock()
+        client._next_id = 0
+        return client
+
     def close(self):
-        self._socket.close()
+        if self._socket is not None:
+            self._socket.close()
+        elif self._process.stdin and not self._process.stdin.closed:
+            self._process.stdin.close()
 
     def command(self, command_name, **params):
         self._next_id += 1
         request_id = str(self._next_id)
-        self._socket.send(
-            json.dumps({"id": request_id, "command": command_name, "params": params})
+        request = json.dumps(
+            {"id": request_id, "command": command_name, "params": params},
+            separators=(",", ":"),
         )
+        if self._socket is not None:
+            self._socket.send(request)
+        else:
+            with self._write_lock:
+                self._process.stdin.write(request + "\n")
+                self._process.stdin.flush()
         while True:
-            message = json.loads(self._socket.recv())
+            if self._socket is not None:
+                raw_message = self._socket.recv()
+            else:
+                raw_message = self._output.read_line(self._timeout)
+                if not raw_message:
+                    raise UiTestError(f"timed out waiting for {command_name} response")
+            message = json.loads(raw_message)
             if message.get("id") != request_id:
                 continue
             if not message.get("ok"):
@@ -144,20 +211,27 @@ class UiClient:
 
 def wait_for_server(process, timeout=20.0):
     """Reads the child's stdout until the ready line and returns the port."""
-    import queue
-    import threading
-
-    lines = queue.Queue()
-    threading.Thread(target=lambda: [lines.put(line) for line in process.stdout], daemon=True).start()
-
+    output = _process_output(process)
     deadline = time.time() + timeout
     while time.time() < deadline:
         if process.poll() is not None:
             raise UiTestError(f"application exited with {process.returncode}")
-        try:
-            line = lines.get(timeout=0.25)
-        except queue.Empty:
+        line = output.read_line(min(0.25, max(0.0, deadline - time.time())))
+        if not line:
             continue
         if "OPENVLSI_UI_TEST_READY" in line:
             return int(line.rsplit(maxsplit=1)[-1])
     raise UiTestError("timed out waiting for OPENVLSI_UI_TEST_READY")
+
+
+def wait_for_stdio(process, timeout=20.0):
+    """Waits until the app is ready for newline-delimited JSON on its pipes."""
+    output = _process_output(process)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if process.poll() is not None:
+            raise UiTestError(f"application exited with {process.returncode}")
+        line = output.read_line(min(0.25, max(0.0, deadline - time.time())))
+        if "OPENVLSI_UI_TEST_READY stdio" in line:
+            return
+    raise UiTestError("timed out waiting for OPENVLSI_UI_TEST_READY stdio")

@@ -202,11 +202,10 @@ TEST_CASE("implementation pin placements validate serialize and hash") {
 
     const auto hasPinError = [&](const openvlsi::ImplementationConfig &candidate) {
         const auto diagnostics = openvlsi::validateImplementationConfig(project, candidate);
-        return std::any_of(diagnostics.begin(), diagnostics.end(),
-                           [](const openvlsi::Diagnostic &diagnostic) {
-                               return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
-                                      diagnostic.code == "implementation.pin";
-                           });
+        return std::any_of(diagnostics.begin(), diagnostics.end(), [](const openvlsi::Diagnostic &diagnostic) {
+            return diagnostic.severity == openvlsi::Diagnostic::Severity::error &&
+                   diagnostic.code == "implementation.pin";
+        });
     };
     auto invalid = config;
     invalid.name = "invalid-empty-pin";
@@ -344,8 +343,7 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     CHECK(fromProject.error.empty());
 
     std::filesystem::create_directories(root / "rtl");
-    std::ofstream(root / "rtl" / "counter.sv")
-        << "module counter(input [1:0] bus, output done); endmodule\n";
+    std::ofstream(root / "rtl" / "counter.sv") << "module counter(input [1:0] bus, output done); endmodule\n";
 
     openvlsi::ImplementationConfig sourcesConfig;
     sourcesConfig.name = "counter-sources-pins";
@@ -367,8 +365,7 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     brokenConfig.name = "counter-broken-pins";
     brokenConfig.sources = {"rtl/broken.sv"};
     const auto brokenRunId = openvlsi::createImplementationRun(project, brokenConfig);
-    const auto broken = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(brokenRunId),
-                                                             root);
+    const auto broken = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(brokenRunId), root);
     CHECK(!broken.ok);
     CHECK(broken.pins.empty());
     CHECK(broken.error.find("SystemVerilog") != std::string::npos);
@@ -377,8 +374,8 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     missingConfig.name = "counter-missing-pins";
     missingConfig.sources = {"rtl/missing.sv"};
     const auto missingRunId = openvlsi::createImplementationRun(project, missingConfig);
-    const auto missing = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(missingRunId),
-                                                              root);
+    const auto missing =
+        openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(missingRunId), root);
     CHECK(!missing.ok);
     CHECK(missing.pins.empty());
     CHECK(missing.error.find("does not exist") != std::string::npos);
@@ -387,16 +384,15 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     wrongTopConfig.name = "counter-wrong-top-pins";
     wrongTopConfig.top = "missing_top";
     const auto wrongTopRunId = openvlsi::createImplementationRun(project, wrongTopConfig);
-    const auto wrongTop = openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(wrongTopRunId),
-                                                               root);
+    const auto wrongTop =
+        openvlsi::implementationTopLevelPins(project, project.implementationRuns.at(wrongTopRunId), root);
     CHECK(!wrongTop.ok);
     CHECK(wrongTop.pins.empty());
     CHECK(wrongTop.error.find("missing_top") != std::string::npos);
 
     const auto runDirectory = root / run.directory;
     std::filesystem::create_directories(runDirectory / "rtl");
-    std::ofstream(runDirectory / "rtl" / "top.sv")
-        << "module counter(input [2:0] a, output b); endmodule\n";
+    std::ofstream(runDirectory / "rtl" / "top.sv") << "module counter(input [2:0] a, output b); endmodule\n";
     const auto fromRtl = openvlsi::implementationTopLevelPins(project, run, root);
     REQUIRE(fromRtl.ok);
     REQUIRE(fromRtl.pins.size() == 4);
@@ -406,8 +402,7 @@ TEST_CASE("implementation top-level pins prefer mapped netlist and flatten buses
     CHECK(fromRtl.pins[3] == "b");
 
     std::filesystem::create_directories(runDirectory / "synth");
-    std::ofstream(runDirectory / "synth" / "2_tech_map.v")
-        << "module counter(input clk, output q); endmodule\n";
+    std::ofstream(runDirectory / "synth" / "2_tech_map.v") << "module counter(input clk, output q); endmodule\n";
     const auto fromMapped = openvlsi::implementationTopLevelPins(project, run, root);
     REQUIRE(fromMapped.ok);
     REQUIRE(fromMapped.pins.size() == 2);
@@ -634,16 +629,8 @@ TEST_CASE("implementation top-level pins cache reuses results and invalidates on
 
 TEST_CASE("implementation pin placement rows build deterministic side order") {
     const std::vector<openvlsi::ImplementationPinPlacement> rows = {
-        {"clk", "left"},
-        {"bus[0]", "right"},
-        {"done", "bottom"},
-        {"bus[1]", "left"},
-        {"auto_pin", ""},
-        {"reset", "top"},
-        {"duplicate", "right"},
-        {"duplicate", "left"},
-        {"invalid", "center"},
-        {"", "left"},
+        {"clk", "left"},  {"bus[0]", "right"},    {"done", "bottom"},    {"bus[1]", "left"},    {"auto_pin", ""},
+        {"reset", "top"}, {"duplicate", "right"}, {"duplicate", "left"}, {"invalid", "center"}, {"", "left"},
     };
     const auto ordered = openvlsi::orderImplementationPinPlacements(rows);
     REQUIRE(ordered.size() == 6);
@@ -727,8 +714,8 @@ TEST_CASE("implementation preparation generates backend scripts") {
     config.ctsRootBuffer = "BUF_X4";
     config.ctsBuffers = {"BUF_X1", "BUF_X2"};
     config.utilization = 0.45;
-    config.pins = {{"clk", "bottom"}, {"a", "left"}, {"b", "left"}, {"c", "top"},
-                   {"bus$[0]", "right"}, {"a\"b\\c", "right"}};
+    config.pins = {{"clk", "bottom"}, {"a", "left"},        {"b", "left"},
+                   {"c", "top"},      {"bus$[0]", "right"}, {"a\"b\\c", "right"}};
     config.macros = {{"sram_256x16", 2000, 3000, "mx90"}, {"pll", -1000, 5000, "r90"}};
     const auto runId = openvlsi::createImplementationRun(project, config);
     auto &run = project.implementationRuns.at(runId);
@@ -755,10 +742,10 @@ TEST_CASE("implementation preparation generates backend scripts") {
     const auto leftGroup = floorplanText.find("set_io_pin_constraint -group -order -pin_names [list \"a\" \"b\"]");
     const auto topRegion = floorplanText.find("set_io_pin_constraint -region top:* -pin_names [list \"c\"]");
     const auto bottomRegion = floorplanText.find("set_io_pin_constraint -region bottom:* -pin_names [list \"clk\"]");
-    const auto rightRegion = floorplanText.find(
-        "set_io_pin_constraint -region right:* -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
-    const auto rightGroup = floorplanText.find(
-        "set_io_pin_constraint -group -order -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
+    const auto rightRegion =
+        floorplanText.find("set_io_pin_constraint -region right:* -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
+    const auto rightGroup =
+        floorplanText.find("set_io_pin_constraint -group -order -pin_names [list \"bus\\$\\[0\\]\" \"a\\\"b\\\\c\"]");
     const auto placePins = floorplanText.find("place_pins");
     CHECK(leftRegion != std::string::npos);
     CHECK(leftGroup != std::string::npos);
@@ -772,8 +759,8 @@ TEST_CASE("implementation preparation generates backend scripts") {
     CHECK(rightGroup < topRegion);
     CHECK(topRegion < bottomRegion);
     CHECK(bottomRegion < placePins);
-    const auto firstMacro =
-        floorplanText.find("place_macro -macro_name \"sram_256x16\" -location [list 2 3] -orientation \"MXR90\" -exact");
+    const auto firstMacro = floorplanText.find(
+        "place_macro -macro_name \"sram_256x16\" -location [list 2 3] -orientation \"MXR90\" -exact");
     const auto secondMacro =
         floorplanText.find("place_macro -macro_name \"pll\" -location [list -1 5] -orientation \"R90\" -exact");
     CHECK(firstMacro != std::string::npos);
@@ -1764,28 +1751,15 @@ TEST_CASE("projects save as split directory files") {
     CHECK(std::filesystem::is_regular_file(root / "AGENTS.md"));
     std::ifstream agentsStream(root / "AGENTS.md");
     const std::string agentsText((std::istreambuf_iterator<char>(agentsStream)), {});
-    CHECK(agentsText.find("typical workflow") != std::string::npos);
-    CHECK(agentsText.find("tweak the schematic") != std::string::npos);
-    CHECK(agentsText.find("simulation-run") != std::string::npos);
-    CHECK(agentsText.find("saved to disk automatically") != std::string::npos);
-    CHECK(agentsText.find("scripts/*.py") != std::string::npos);
-    CHECK(agentsText.find("simulation script") != std::string::npos);
-    CHECK(agentsText.find("canvas schematic") != std::string::npos);
-    CHECK(agentsText.find("text SPICE schematic") != std::string::npos);
-    CHECK(agentsText.find("showcase the schematic behavior") != std::string::npos);
-    CHECK(agentsText.find("useful circuit metrics") != std::string::npos);
-    CHECK(agentsText.find("array of simulations") != std::string::npos);
-    CHECK(agentsText.find("normal simulation for simplicity") != std::string::npos);
-    CHECK(agentsText.find("openvlsi_doctor") != std::string::npos);
-    CHECK(agentsText.find("schematic_add_net") != std::string::npos);
-    CHECK(agentsText.find("available signals") != std::string::npos);
-    CHECK(agentsText.find("Do not guess an absolute PDK") != std::string::npos);
-    CHECK(agentsText.find("ask the user before drawing") != std::string::npos);
-    CHECK(agentsText.find("schematic specifications") != std::string::npos);
-    CHECK(agentsText.find("Never write or edit") != std::string::npos);
+    CHECK(agentsText.find("OpenVLSI generated guidance: begin") != std::string::npos);
+    CHECK(agentsText.find("simulation_script_create") != std::string::npos);
+    CHECK(agentsText.find("openvlsi_help") != std::string::npos);
+    CHECK(agentsText.find("Never hand-edit") != std::string::npos);
     CHECK(agentsText.find("project_repair") != std::string::npos);
-    CHECK(agentsText.find("behavioral or RC approximation") != std::string::npos);
-    CHECK(agentsText.find("zero crossings") != std::string::npos);
+    CHECK(agentsText.find("schematic_validate") != std::string::npos);
+    CHECK(agentsText.find("Canonical MCP target parameters") != std::string::npos);
+    CHECK(agentsText.find("simulation_experiment") != std::string::npos);
+    CHECK(agentsText.find("Non-destructive recovery") != std::string::npos);
 
     std::ifstream projectStream(root / "project.ovpro");
     const std::string projectJson((std::istreambuf_iterator<char>(projectStream)), {});
@@ -4023,7 +3997,7 @@ TEST_CASE("project validation rejects duplicate schematic instance names") {
     CHECK(!project.validate().empty());
 }
 
-TEST_CASE("project loading can quarantine invalid sidecar files") {
+TEST_CASE("project recovery is non-destructive and repair backs up before persisting") {
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-project-recovery-test";
     std::filesystem::remove_all(root);
     openvlsi::Project project;
@@ -4050,10 +4024,16 @@ TEST_CASE("project loading can quarantine invalid sidecar files") {
     const auto recovered = openvlsi::Project::load(root, openvlsi::ProjectLoadOptions{true}, &report);
     CHECK(recovered.schematicCells.size() == 1);
     CHECK(recovered.schematicCells.begin()->second.name == "good");
-    CHECK(report.quarantinedFiles.size() == 1);
-    CHECK(std::filesystem::exists(report.quarantinedFiles.front()));
-    CHECK(!std::filesystem::exists(badFile));
+    CHECK(report.skippedFiles.size() == 1);
+    // Non-destructive load leaves the bad file on disk.
+    CHECK(std::filesystem::exists(badFile));
     CHECK(!report.warnings.empty());
+
+    const auto repaired = openvlsi::repairProject(root);
+    CHECK(repaired.ok);
+    CHECK(!repaired.backupDirectory.empty());
+    CHECK(std::filesystem::is_regular_file(std::filesystem::path(repaired.backupDirectory) / "project.ovpro"));
+    CHECK(!std::filesystem::exists(badFile));
 
     const auto loadedAgain = openvlsi::Project::load(root);
     CHECK(loadedAgain.schematicCells.size() == 1);
@@ -4074,7 +4054,7 @@ TEST_CASE("build info exposes a feature fingerprint") {
     CHECK(info.buildType == "release" || info.buildType == "debug");
 }
 
-TEST_CASE("generated AGENTS guidance is created once and preserved") {
+TEST_CASE("generated AGENTS guidance refreshes only inside its markers") {
     const auto root = std::filesystem::temp_directory_path() / "openvlsi-agents-guidance-test";
     std::filesystem::remove_all(root);
     openvlsi::Project project;
@@ -4088,29 +4068,28 @@ TEST_CASE("generated AGENTS guidance is created once and preserved") {
         return std::string((std::istreambuf_iterator<char>(input)), {});
     };
     const auto first = read();
-    CHECK(first.find("OpenVLSI generated guidance: begin -->") != std::string::npos);
-    CHECK(first.find("simulation_measure") != std::string::npos);
-    CHECK(first.find("pdk_info") != std::string::npos);
-    CHECK(first.find("ask the user which installed PDK to use") != std::string::npos);
-    CHECK(first.find("project_migrate") == std::string::npos);
-    CHECK(first.find("zero crossings") != std::string::npos);
-    CHECK(first.find("implementation_export_gds") != std::string::npos);
-    CHECK(first.find("drc_run") != std::string::npos);
-    CHECK(first.find("layout_create_from_schematic") != std::string::npos);
-    CHECK(first.find("lvs_run") != std::string::npos);
-    CHECK(first.find("pex_run") != std::string::npos);
-    CHECK(first.find("mixed-signal GDS") != std::string::npos);
+    CHECK(first.find("OpenVLSI generated guidance: begin") != std::string::npos);
+    CHECK(first.find("simulation_script_create") != std::string::npos);
+    CHECK(first.find("openvlsi_help") != std::string::npos);
+    CHECK(first.find("text-schematic support") == std::string::npos);
+    CHECK(first.size() < 4500);
 
     project.save(root);
     CHECK(read() == first);
 
-    std::ofstream(path) << "# Old project\n\nOld guidance.\n\nUser note.\n";
+    const std::string custom = "# Old project\n\nOld guidance.\n\nUser note.\n";
+    std::ofstream(path) << custom;
     project.save(root);
-    const auto preserved = read();
-    CHECK(preserved.find("Old guidance.") != std::string::npos);
-    CHECK(preserved.find("User note.") != std::string::npos);
-    CHECK(preserved.find("OpenVLSI generated guidance: begin") == std::string::npos);
-    CHECK(preserved.find("simulation_measure") == std::string::npos);
+    CHECK(read() == custom);
+
+    std::ofstream(path) << "User header note.\n\n<!-- OpenVLSI generated guidance: begin v=1 -->\nOLD_INNER_TOKEN\n"
+                           "<!-- OpenVLSI generated guidance: end -->\n\nUser footer note.\n";
+    project.save(root);
+    const auto refreshed = read();
+    CHECK(refreshed.find("User header note.") != std::string::npos);
+    CHECK(refreshed.find("User footer note.") != std::string::npos);
+    CHECK(refreshed.find("OLD_INNER_TOKEN") == std::string::npos);
+    CHECK(refreshed.find("openvlsi_help") != std::string::npos);
     std::filesystem::remove_all(root);
 }
 
@@ -5310,7 +5289,8 @@ TEST_CASE("symbol artwork is stored outside schematic files") {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"10\"><path d=\"M0 10L20 0\"/></svg>";
     project.schematicCells.at(cell).symbols.at(symbol).artwork = replacement;
     CHECK(project.saveCellFile(cell) == schematicPath);
-    CHECK(!std::filesystem::exists(artworkPath));
+    // A single-cell save keeps unrelated artwork untouched; the next full save prunes it.
+    CHECK(std::filesystem::exists(artworkPath));
     const auto updated = parseDocument(schematicPath);
     const auto updatedReference = updated.at("symbols").at(0).at("artwork").get<std::string>();
     const auto updatedPath = (root / "sch" / updatedReference).lexically_normal();
@@ -5318,6 +5298,8 @@ TEST_CASE("symbol artwork is stored outside schematic files") {
     std::ifstream updatedStream(updatedPath);
     const std::string updatedArtwork((std::istreambuf_iterator<char>(updatedStream)), {});
     CHECK(updatedArtwork == replacement);
+    project.save(root);
+    CHECK(!std::filesystem::exists(artworkPath));
 
     std::filesystem::remove_all(root);
 }
@@ -5365,8 +5347,7 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         const auto symbolId = openvlsi::addSymbol(fixture.project, fixture.cellId, "Input");
         auto &cell = fixture.project.schematicCells.at(fixture.cellId);
         for (std::size_t index = 0; index < pinCount; ++index)
-            cell.symbols.at(symbolId).pins.push_back(
-                {fixture.project.nextId(), "P" + std::to_string(index), 0, 0});
+            cell.symbols.at(symbolId).pins.push_back({fixture.project.nextId(), "P" + std::to_string(index), 0, 0});
         for (const auto &pin : cell.symbols.at(symbolId).pins)
             fixture.pins.push_back(pin.id);
         return fixture;
@@ -5414,10 +5395,10 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
         auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
         net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[1], fixture.pins[2], 0.5, false};
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2])};
         const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
-                                                       fixture.pins[2], branches);
+                                                        fixture.pins[2], branches);
         CHECK(result.changed);
         CHECK(!result.originalRemoved);
         CHECK(result.newNetId == 0);
@@ -5446,11 +5427,11 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
         auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
         net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[2], fixture.pins[3], 0.25, true};
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
-            branch(fixture.pins[2], fixture.pins[3])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2]),
+                                                                 branch(fixture.pins[2], fixture.pins[3])};
         const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
-                                                       fixture.pins[2], branches);
+                                                        fixture.pins[2], branches);
         CHECK(result.changed);
         CHECK(!result.originalRemoved);
         CHECK(result.labelAnchorCleared);
@@ -5480,11 +5461,11 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
         auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
         net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[1], fixture.pins[0], 0.5, false};
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
-            branch(fixture.pins[2], fixture.pins[3])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2]),
+                                                                 branch(fixture.pins[2], fixture.pins[3])};
         const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[2],
-                                                       fixture.pins[1], branches);
+                                                        fixture.pins[1], branches);
         CHECK(result.changed);
         CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[2], fixture.pins[3]}));
         CHECK((result.newPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1]}));
@@ -5505,10 +5486,10 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
         auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
         net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[0], fixture.pins[1], 0.5, false};
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2])};
         const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
-                                                       fixture.pins[2], branches);
+                                                        fixture.pins[2], branches);
         CHECK(result.changed);
         CHECK(!result.labelAnchorCleared);
         CHECK((result.originalPins == std::vector<ObjectId>{fixture.pins[0], fixture.pins[1], fixture.pins[3]}));
@@ -5526,15 +5507,15 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
         auto &net = fixture.project.schematicCells.at(fixture.cellId).nets.at(netId);
         net.labelAnchor = openvlsi::NetLabelAnchor{fixture.pins[2], fixture.pins[3], 0.25, true};
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
-            branch(fixture.pins[2], fixture.pins[3])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2]),
+                                                                 branch(fixture.pins[2], fixture.pins[3])};
         openvlsi::ProjectSession session(std::move(fixture.project));
         const auto historyBefore = session.history().size();
         openvlsi::SchematicNetSplitResult result;
         session.execute("cut schematic connection", [&](openvlsi::Project &project) {
-            result = openvlsi::splitSchematicNet(project, fixture.cellId, netId, fixture.pins[1], fixture.pins[2],
-                                                 branches);
+            result =
+                openvlsi::splitSchematicNet(project, fixture.cellId, netId, fixture.pins[1], fixture.pins[2], branches);
         });
         CHECK(result.changed);
         CHECK(!result.originalRemoved);
@@ -5603,9 +5584,9 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
     {
         auto fixture = makeFixture(3);
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG", fixture.pins);
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
-            branch(fixture.pins[2], fixture.pins[0])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2]),
+                                                                 branch(fixture.pins[2], fixture.pins[0])};
         const auto cycle = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[0],
                                                        fixture.pins[1], branches);
         CHECK(!cycle.changed);
@@ -5624,17 +5605,17 @@ TEST_CASE("schematic net split follows wire-cut domain rules") {
         auto fixture = makeFixture(6);
         const auto netId = openvlsi::addNet(fixture.project, fixture.cellId, "SIG",
                                             {fixture.pins[0], fixture.pins[1], fixture.pins[2], fixture.pins[3]});
-        const auto collisionId = openvlsi::addNet(fixture.project, fixture.cellId, "OTHER",
-                                                  {fixture.pins[4], fixture.pins[5]});
+        const auto collisionId =
+            openvlsi::addNet(fixture.project, fixture.cellId, "OTHER", {fixture.pins[4], fixture.pins[5]});
         const auto candidate = fixture.project.nextId();
         auto &cell = fixture.project.schematicCells.at(fixture.cellId);
         const auto collidingName = "N" + std::to_string(candidate + 1);
         cell.nets.at(collisionId).name = collidingName;
-        const std::vector<openvlsi::SchematicNetBranch> branches{
-            branch(fixture.pins[0], fixture.pins[1]), branch(fixture.pins[1], fixture.pins[2]),
-            branch(fixture.pins[2], fixture.pins[3])};
+        const std::vector<openvlsi::SchematicNetBranch> branches{branch(fixture.pins[0], fixture.pins[1]),
+                                                                 branch(fixture.pins[1], fixture.pins[2]),
+                                                                 branch(fixture.pins[2], fixture.pins[3])};
         const auto result = openvlsi::splitSchematicNet(fixture.project, fixture.cellId, netId, fixture.pins[1],
-                                                       fixture.pins[2], branches);
+                                                        fixture.pins[2], branches);
         CHECK(result.changed);
         CHECK(result.newNetId != 0);
         CHECK(result.newNetId > candidate);
@@ -5656,13 +5637,13 @@ TEST_CASE("implementation pin helpers canonicalize compare merge and replace") {
     };
 
     const std::vector<ImplementationPinPlacement> interleaved = {
-        {"done", "top"}, {"clk", "left"}, {"d", "right"}, {"bus[1]", "left"},
-        {"odd", "middle"}, {"a", "bottom"}, {"auto", ""}, {"clk", "left"},
+        {"done", "top"},   {"clk", "left"}, {"d", "right"}, {"bus[1]", "left"},
+        {"odd", "middle"}, {"a", "bottom"}, {"auto", ""},   {"clk", "left"},
     };
     const auto canonical = openvlsi::canonicalizeImplementationPinPlacements(interleaved);
     const std::vector<ImplementationPinPlacement> expected = {
-        {"clk", "left"}, {"bus[1]", "left"}, {"clk", "left"}, {"d", "right"},
-        {"done", "top"}, {"a", "bottom"}, {"odd", "middle"}, {"auto", ""},
+        {"clk", "left"}, {"bus[1]", "left"}, {"clk", "left"},   {"d", "right"},
+        {"done", "top"}, {"a", "bottom"},    {"odd", "middle"}, {"auto", ""},
     };
     CHECK(pinsEqual(canonical, expected));
     CHECK(pinsEqual(openvlsi::canonicalizeImplementationPinPlacements(canonical), canonical));
@@ -5670,8 +5651,7 @@ TEST_CASE("implementation pin helpers canonicalize compare merge and replace") {
 
     // Cross-side order is not significant; within-side order is.
     CHECK(openvlsi::implementationPinPlacementsEqual({{"a", "top"}, {"b", "left"}}, {{"b", "left"}, {"a", "top"}}));
-    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"b", "left"}},
-                                                      {{"b", "left"}, {"a", "left"}}));
+    CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"b", "left"}}, {{"b", "left"}, {"a", "left"}}));
     CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}}, {{"a", "right"}}));
     CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"a", "left"}}, {{"a", "left"}}));
     CHECK(!openvlsi::implementationPinPlacementsEqual({{"a", "left"}, {"a", "middle"}}, {{"a", "left"}}));

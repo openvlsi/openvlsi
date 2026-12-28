@@ -21,6 +21,13 @@ A fixed port also works: `--ui-test-port 9000`. The server always binds to
 `127.0.0.1`. Set `OPENVLSI_UI_TEST_TOKEN` to require `?token=...` on connect.
 The same port can be supplied through `OPENVLSI_UI_TEST_PORT`.
 
+On Unix-like systems, `--ui-test-stdio` enables a listener-free transport over
+the application's standard input and output. It prints
+`OPENVLSI_UI_TEST_READY stdio`, then reads and writes one JSON object per line.
+This is useful in sandboxes that disallow local socket listeners. Keep the
+application's standard output reserved for protocol messages; diagnostics go
+to standard error.
+
 The server is only built when Qt6 WebSockets and Qt6 Test are available.
 Linux CI installs `qt6-websockets-dev` and runs the smoke test headless. macOS
 framework builds need the `QtWebSockets` and `QtTest` frameworks; MSYS2 builds
@@ -39,6 +46,9 @@ client.command("click", target="text=Select")
 print(client.ui("layout.state"))
 client.command("quit")
 ```
+
+Screenshot scripts can use the pipe transport by setting
+`OPENVLSI_UI_TEST_TRANSPORT=stdio`; the default remains WebSocket.
 
 Install the client dependency with `pip install -r tests/ui/requirements.txt`.
 

@@ -591,7 +591,16 @@ SimulationResult MixedSignalSimulator::run(const SimulationRequest &request, con
             if (!requestContainsSignal(analogRequest.probeSignals, node))
                 analogRequest.probeSignals.push_back("v(" + node + ")");
         }
+        std::set<std::string> digitalProbeNames;
+        for (const auto &output : outputs)
+            digitalProbeNames.insert(
+                normalizedNode(request.mixedSignal.blocks[output.block].instanceName + "." + output.signalName));
+        for (const auto &input : inputs)
+            digitalProbeNames.insert(
+                normalizedNode(request.mixedSignal.blocks[input.block].instanceName + "." + input.signalName));
         for (const auto &signal : request.probeSignals) {
+            if (digitalProbeNames.contains(normalizedNode(signal)))
+                continue;
             if (!requestContainsSignal(analogRequest.probeSignals, signal))
                 analogRequest.probeSignals.push_back(signal);
         }
@@ -650,9 +659,11 @@ SimulationResult MixedSignalSimulator::run(const SimulationRequest &request, con
         currentInputs = sampledInputs;
     }
 
-    if (!converged)
+    if (!converged) {
+        result.converged = false;
         result.warnings.push_back("Mixed-signal co-simulation did not converge within " + std::to_string(iterations) +
-                                  " iterations; the final pass is reported");
+                                  " iterations");
+    }
     if (finalDigital.state != JobState::succeeded || finalAnalog.state != JobState::succeeded) {
         result.state = JobState::failed;
         result.error = "Mixed-signal simulation did not complete a digital and analog pass";
@@ -661,6 +672,12 @@ SimulationResult MixedSignalSimulator::run(const SimulationRequest &request, con
     if (token.cancelled()) {
         result.state = JobState::cancelled;
         result.error = "simulation cancelled";
+        return result;
+    }
+    if (!converged) {
+        result.state = JobState::failed;
+        result.error =
+            "Mixed-signal co-simulation did not converge within " + std::to_string(iterations) + " iterations";
         return result;
     }
 

@@ -218,7 +218,7 @@ TEST_CASE("Editing text SPICE source reconciles parent symbol pins") {
     project.identity = "spice-edit";
     project.name = "spice-edit";
     const auto source = openvlsi::createTextSchematicCell(project, "block", openvlsi::genericPdkId,
-                                                     ".subckt block A B\nR1 A B 1k\n.ends block\n");
+                                                          ".subckt block A B\nR1 A B 1k\n.ends block\n");
     const auto parent = openvlsi::createSchematicCell(project, "top");
     openvlsi::ObjectId symbolId = 0;
     openvlsi::addTextSpiceInstance(project, parent, source, "X1", 0, 0, &symbolId);
@@ -242,7 +242,7 @@ TEST_CASE("Editing text SPICE source rejects removing connected pins") {
     project.identity = "spice-edit-connected";
     project.name = "spice-edit-connected";
     const auto source = openvlsi::createTextSchematicCell(project, "block", openvlsi::genericPdkId,
-                                                     ".subckt block A B\nR1 A B 1k\n.ends block\n");
+                                                          ".subckt block A B\nR1 A B 1k\n.ends block\n");
     const auto parent = openvlsi::createSchematicCell(project, "top");
     openvlsi::ObjectId symbolId = 0;
     openvlsi::addTextSpiceInstance(project, parent, source, "X1", 0, 0, &symbolId);
@@ -255,8 +255,9 @@ TEST_CASE("Editing text SPICE source rejects removing connected pins") {
     const auto blockPin = parentCell.symbols.at(symbolId).pins.front().id;
     const auto netId = project.nextId();
     parentCell.nets.emplace(netId, openvlsi::Net{netId, "net", {blockPin, otherPin}});
-    CHECK_THROWS_AS(openvlsi::setSchematicSourceText(project, source, false, ".subckt block C D\nR1 C D 2k\n.ends block\n"),
-                    openvlsi::ProjectError);
+    CHECK_THROWS_AS(
+        openvlsi::setSchematicSourceText(project, source, false, ".subckt block C D\nR1 C D 2k\n.ends block\n"),
+        openvlsi::ProjectError);
 }
 
 TEST_CASE("Text SPICE resolves includes and library sections") {
@@ -291,8 +292,8 @@ TEST_CASE("Text SPICE resolves includes and library sections") {
     });
     CHECK(hasAbsoluteInclude);
 
-    const auto missing = openvlsi::spiceInterfaceForText(".include \"missing.inc\"\n.subckt top A B\nR1 A B 1\n.ends top\n",
-                                                    "top", sourcePath);
+    const auto missing = openvlsi::spiceInterfaceForText(
+        ".include \"missing.inc\"\n.subckt top A B\nR1 A B 1\n.ends top\n", "top", sourcePath);
     CHECK(missing.ok);
     CHECK(!missing.warnings.empty());
     CHECK(missing.warnings.front().find("not found") != std::string::npos);
@@ -300,18 +301,21 @@ TEST_CASE("Text SPICE resolves includes and library sections") {
     openvlsi::Project project;
     project.identity = "spice-includes";
     project.name = "spice-includes";
-    const auto cell = openvlsi::createTextSchematicCell(project, "top", openvlsi::genericPdkId, source, sourcePath.string());
+    const auto cell =
+        openvlsi::createTextSchematicCell(project, "top", openvlsi::genericPdkId, source, sourcePath.string());
     const auto cellInterface = openvlsi::spiceInterfaceForCell(project.schematicCells.at(cell));
     CHECK(cellInterface.ok);
     CHECK(cellInterface.subcircuitName == "top");
     const auto serialized = project.serialize();
-    CHECK(serialized.find("spice_source_path") != std::string::npos);
+    CHECK(serialized.find("\"source_path\"") != std::string::npos);
+    CHECK(serialized.find("\"kind\": \"text\"") != std::string::npos);
     std::filesystem::remove_all(root);
 }
 
 TEST_CASE("SPICE element helpers expose LVS-facing types and values") {
     openvlsi::SpiceDocument document;
-    const auto parsed = openvlsi::parseSpiceDocument("R1 IN OUT 2k\nM1 D G S B nch W=2u L=0.15u M=2\nX1 A B cell param=3\n");
+    const auto parsed =
+        openvlsi::parseSpiceDocument("R1 IN OUT 2k\nM1 D G S B nch W=2u L=0.15u M=2\nX1 A B cell param=3\n");
     REQUIRE(parsed.elements.size() == 3);
     CHECK(openvlsi::spiceElementType(parsed.elements[0]) == "resistor");
     CHECK(openvlsi::spiceElementParameters(parsed.elements[0]).at("resistance") == "2k");

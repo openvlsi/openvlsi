@@ -292,7 +292,8 @@ ComponentPlacement addSchematicComponent(Project &project, ObjectId cellId, cons
             inherited = existing.parameters;
             break;
         }
-        const auto instanceId = addSchematicInstance(project, cellId, symbolId, instanceName, request.x, request.y);
+        const auto instanceId =
+            addSchematicInstance(project, cellId, symbolId, instanceName, request.x, request.y, request.orientation);
         if (!inherited.empty()) {
             auto &seeded = project.schematicCells.at(cellId);
             seedDefaultParameters(project, seeded.instances.at(instanceId), inherited);
@@ -326,8 +327,8 @@ ComponentPlacement addSchematicComponent(Project &project, ObjectId cellId, cons
             cell.symbols.emplace(symbolId, std::move(symbol));
             const auto instanceName = nextInstanceName(cell, fileSymbol->name, request.name);
             const auto instanceId = project.nextId();
-            cell.instances.emplace(instanceId,
-                                   SchematicInstance{instanceId, symbolId, instanceName, request.x, request.y});
+            cell.instances.emplace(instanceId, SchematicInstance{instanceId, symbolId, instanceName, request.x,
+                                                                 request.y, request.orientation});
             auto &instance = cell.instances.at(instanceId);
             seedDefaultParameters(project, instance, fileSymbol->defaultParameters);
             for (const auto &parameter : request.parameters)
@@ -377,7 +378,8 @@ ComponentPlacement addSchematicComponent(Project &project, ObjectId cellId, cons
 
     const auto instanceName = nextInstanceName(cell, fileSymbol->name, request.name);
     const auto instanceId = project.nextId();
-    cell.instances.emplace(instanceId, SchematicInstance{instanceId, symbolId, instanceName, request.x, request.y});
+    cell.instances.emplace(
+        instanceId, SchematicInstance{instanceId, symbolId, instanceName, request.x, request.y, request.orientation});
     auto &instance = cell.instances.at(instanceId);
     seedDefaultParameters(project, instance, fileSymbol->defaultParameters);
     for (const auto &parameter : request.parameters)
