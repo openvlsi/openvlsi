@@ -1,6 +1,8 @@
 #include "openvlsilib/simulation.hpp"
 #include "openvlsilib/vcd.hpp"
 
+#include "test_support.hpp"
+
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -79,7 +81,7 @@ TEST_CASE("VCD traces populate empty simulation signals and graphs") {
 }
 
 TEST_CASE("Icarus Verilog picks the testbench that owns the dump commands") {
-    if (std::system("command -v iverilog >/dev/null 2>&1") != 0)
+    if (!testsupport::requireExecutables({"iverilog", "vvp"}))
         return;
     const std::string source = R"(`timescale 1ns/1ps
 module tb_first;
@@ -116,7 +118,7 @@ endmodule
 }
 
 TEST_CASE("Icarus Verilog testbench produces VCD traces") {
-    if (std::system("command -v iverilog >/dev/null 2>&1") != 0)
+    if (!testsupport::requireExecutables({"iverilog", "vvp"}))
         return;
     const std::string source = R"(`timescale 1ns/1ps
 module tb;

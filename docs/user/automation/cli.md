@@ -30,7 +30,7 @@ openvlsi-cli project-info [folder|project.ovpro]
 openvlsi-cli project-validate <folder|project.ovpro>
 openvlsi-cli project-trust <folder|project.ovpro> <pdk|package> [trusted|untrusted]
 openvlsi-cli project-repair <folder|project.ovpro>
-openvlsi-cli doctor [project] [--probe]
+openvlsi-cli doctor [project] [--probe] [--text] [--strict] [--require <capability>]
 openvlsi-cli pdk-info [pdk] [--probe]
 ```
 
@@ -41,7 +41,10 @@ saves. `project-info` can omit the path: OpenVLSI uses `OPENVLSI_PROJECT` or sea
 the current directory and its parents for a single `project.ovpro`.
 
 `openvlsi-cli --version` prints the build fingerprint as JSON, including the git
-commit, build time, executable path, and feature flags.
+commit, build time, executable path, `build_targets` (`gui`, `python`,
+`openroad` booleans for the optional targets configured into this build), and
+feature flags. `openvlsi-cli doctor` includes the same `build_targets` object
+under `build` and prints a `Build targets:` line with `--text`.
 
 `project-trust` stores the package name in `project.ovpro` so procedural
 layouts in that project may execute the package's device generators without
@@ -51,16 +54,33 @@ Project metadata and sidecar writes are atomic and guarded by a project lock
 and revision check. A CLI process that loaded an older revision fails with
 `project.changed` instead of overwriting a newer save from another process.
 
-`doctor` reports Python, ngspice, installed PDKs, simulation model files, and
-Liberty timing libraries. `pdks_ready` means at least one installed PDK is
-ready; `all_pdks_ready` means every installed PDK is ready. Passing a project
-makes `doctor` fail when a PDK used by the project is not simulation-ready.
-`--probe` additionally runs a minimal transistor load check.
+`doctor [project] [--probe] [--text] [--strict] [--require <capability>]`
+reports external tools, capability readiness, Python, ngspice, installed PDKs,
+simulation model files, and Liberty timing libraries. `tools` lists ngspice
+(executable and shared library), the Python interpreter, the report runner,
+iverilog, vvp, yosys, klayout, openvlsi-openroad, and openroad with
+`found`/`path`/`version`/`purpose`/`capabilities`. `capabilities` maps each
+capability (`simulation_spice`, `simulation_digital`, `simulation_mixed`,
+`implementation_openroad`, `implementation_synthesis`, `layout_gds`,
+`implementation_python`) to `{ready, missing}`; `warnings`, `blocked_reasons`,
+and a readable `summary` explain what is missing. `report_runner` is null when
+the script is unavailable and `report_runner_available` is the matching
+boolean. `ok` keeps its existing meaning: the Python interpreter, report
+runner, and either the ngspice executable or shared library are available.
+`pdks_ready` means at least one installed PDK is ready; `all_pdks_ready` means
+every installed PDK is ready. Passing a project makes `doctor` fail when a PDK
+used by the project is not simulation-ready (the hint is added to `warnings`
+and `blocked_reasons`). `--probe` additionally runs a minimal transistor load
+check. `--text` prints the readable summary instead of JSON. `--strict` exits
+non-zero when any capability is blocked, and `--require <capability>` (repeatable)
+exits non-zero when that capability is blocked or unknown. With `--require`, only
+the requested capabilities govern the exit status (so a missing optional tool
+elsewhere does not fail the gate); otherwise `doctor` exits `1` when `ok` is
+false, and `--strict` additionally requires every capability to be ready.
 `pdk-info` returns the recommended `.lib` line, sections, OSDI and
 package/OpenVAF status, plus implementation readiness (`implementation_ready`,
 `implementation_engine`, `implementation_stack`, `implementation_missing`);
-its `--probe` flag runs the same simulation check. `doctor` exits with status `1`
-when `ok` is false, so scripts and agents can fail fast on a broken PDK setup.
+its `--probe` flag runs the same simulation check.
 
 ## Schematic
 
@@ -312,7 +332,7 @@ openvlsi-cli implementation-create <project> <name> --top <module> --pdk <pdk> \
   [--placement-density <value>] [--threads <n>] [--backend <name>] \
   [--die-area x,y,w,h] [--core-area x,y,w,h] [--site <name>] \
   [--io-horizontal-layers <a,b>] [--io-vertical-layers <a,b>] \
-  [--macro cell,x,y[,orientation]]... \
+  [--macro cell,x,y[,orientation]]... [--clear-macros] [--pin <pin>,<side>]... [--clear-pins] \
   [--timing-driven] [--routability-driven] [--no-cts] \
   [--cts-root-buffer <cell>] [--cts-buffers <a,b>] \
   [--routing-min-layer <layer>] [--routing-max-layer <layer>] [--no-antenna-repair] \
@@ -320,6 +340,7 @@ openvlsi-cli implementation-create <project> <name> --top <module> --pdk <pdk> \
 openvlsi-cli implementation-update <project> <run> [--from <stage>] [implementation options]
 openvlsi-cli implementation-list <project>
 openvlsi-cli implementation-status <project> <run>
+openvlsi-cli implementation-top-level-pins <project> <run>
 openvlsi-cli implementation-prepare <project> <run>
 openvlsi-cli implementation-run <project> <run> [--from <stage>] [--to <stage>] [--timeout <seconds>] [--verbose]
 openvlsi-cli implementation-map <project> <run> [--output <path>] [--verbose]
@@ -336,8 +357,43 @@ omitted. `--source-cell` refers to an existing SystemVerilog source cell in the
 project; `--source` refers to an external Verilog/SystemVerilog file.
 `--utilization` is a fraction of the core area (`0.5` means 50%).
 `--die-area` and `--core-area` take `x,y,width,height` in database units;
-`--macro` may be repeated. `implementation-update` edits an existing run and
-invalidates `--from` (default `elaboration`) and every later stage. Run
+`--macro cell,x,y[,orientation]` places an instance of a macro cell at fixed
+coordinates in database units and may be repeated; `--clear-macros` removes all
+configured macro placements. Macro options append in command-line order, which
+is significant because floorplan fixes macros in configuration order. When
+both `--clear-macros` and `--macro` are provided, existing placements are
+cleared first regardless of option order, then the supplied macros are appended
+in option order. The optional orientation defaults to `r0` and accepts `r0`,
+`r90`, `r180`, `r270`, `mx`, `my`, `mx90`, or `my90` case-insensitively (the
+stored value is kept as entered). Empty cell names, duplicate macro cells, and
+unsupported orientations are rejected with diagnostic code
+`implementation.macro`. During floorplan the native OpenROAD
+backend fixes each macro instance at the requested location (DEF status
+`FIXED`) after pin placement, in configuration order; placement and later
+stages retain the fixed macro. `scripts/01-floorplan.tcl` emits `place_macro`
+commands with canonical OpenROAD orientation names and `-exact` so OpenROAD
+places each macro at the requested location and orientation without snapping.
+The native backend does not run OpenROAD's Tcl core-bounds (MPL 34) or overlap
+(MPL 41) validation, so the Tcl script is an artifact for inspection and manual
+runs rather than strict parity with the native engine. A configured cell that
+is not a macro instance in the top module fails floorplan with an error naming
+the cell. `--pin` assigns a top-level pin to a side
+(`left`, `right`, `top`, or `bottom`) and may be repeated. CLI pin options
+merge into the run: `--clear-pins` removes all configured pin placements first,
+then each `--pin` updates an existing pin's side in place (keeping its position
+within that side) or appends a new pin; repeated `--pin` options for the same
+pin are last-wins. Pin placements are stored in the run's `pins` array and
+guide IO pin placement during floorplan. Stored placements are canonicalized
+to side order `left`, `right`, `top`, `bottom`, keeping the supplied order
+within each side: order within a side is the placement order and is
+significant, while cross-side option order does not matter. When both
+`--clear-pins` and `--pin` are provided, existing placements are cleared before
+the supplied pins are applied, regardless of option order. Empty pin names,
+invalid sides, and duplicate stored pins are rejected with the
+`implementation.pin` diagnostic. Pin and macro placements are floorplan inputs,
+so when updating an existing run pass `--from floorplan` (or an earlier stage)
+if any pin or macro placement changed. `implementation-update` edits an existing
+run and invalidates `--from` (default `elaboration`) and every later stage. Run
 `implementation-prepare` to inspect the resolved platform, copied RTL, and
 generated scripts without executing an external tool. The preparation
 generates:
@@ -411,6 +467,16 @@ extraction warnings.
 `implementation-toolchain` reports the resolved `openroad`, `yosys`, and
 `klayout` executables. Set `OPENVLSI_OPENROAD`, `OPENVLSI_YOSYS`, or `OPENVLSI_KLAYOUT` to
 override discovery.
+
+`implementation-top-level-pins <project> <run>` prints the run's resolved
+top-level pin names as `{"ok": true, "pins": ["clk", "bus[0]", "bus[1]",
+"done"], "error": ""}` without modifying or saving the project. Pin names come
+from the mapped netlist when present, otherwise prepared RTL under
+`build/impl/<run>/rtl`, otherwise the configured `--source` files, otherwise
+`--source-cell` SystemVerilog text. Multi-bit ports are flattened to `name[0]`,
+`name[1]`, ... in declaration order. When no source can be read or parsed,
+`ok` is `false`, `pins` is empty, and `error` explains why; an unknown run is
+an argument error.
 
 When a package declares `[pdk.implementation.orfs]`, OpenVLSI resolves missing LEF,
 Liberty, site, IO-layer, routing, and OpenRCX rule defaults from
@@ -488,8 +554,9 @@ generated cell name.
 
 ## PDK setup
 
-`openvlsi-cli doctor [project]` reports installed PDK packages and whether each one
-is simulation-ready. `openvlsi-cli pdk-info <pdk> --probe` shows the exact package
+`openvlsi-cli doctor [project]` reports external tools/capabilities and installed
+PDK packages, including whether each PDK is simulation-ready; `--strict` and
+`--require <capability>` turn blocked capabilities into a non-zero exit status. `openvlsi-cli pdk-info <pdk> --probe` shows the exact package
 model directory, section names, OSDI/OpenVAF status, recommended setup lines,
 example device names, and runs a minimal transistor load check.
 

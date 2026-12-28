@@ -140,6 +140,99 @@ std::string implementationTechnologyMapScriptRelativePath();
 std::string implementationTechnologyMapLogRelativePath();
 std::string implementationMappedNetlistRelativePath();
 
+// Top-level pin list resolved from a run's netlist/RTL sources. `ok` is false
+// and `error` explains why when no source can be read or parsed, so callers can
+// show a specific status instead of treating a failed read as an empty design.
+struct ImplementationTopPins {
+    bool ok = false;
+    std::vector<std::string> pins;
+    std::string error;
+};
+
+// Returns the top-level pin names of an implementation run. Reads the mapped
+// netlist when present, then prepared RTL sources, then the configured
+// `config.sources` and source cells. Multi-bit ports are flattened to name[0],
+// name[1], ... in declaration order. Read and parse failures are returned in
+// `error` rather than silently producing an empty pin list.
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot);
+
+// Memoization state for repeated top-level pin lookups (for example GUI
+// refreshes). `key` covers every input the lookup reads: project root, run
+// identity and directory, configured top module, mapped-netlist path with its
+// modification time and size, the prepared rtl/ file list with modification
+// times and sizes, configured source paths with modification times and sizes,
+// and configured source-cell ids with a hash of their SystemVerilog text.
+// Failed lookups are cached under the same key; any input change invalidates
+// the entry. The cache is owned by one caller and is not shared between
+// threads.
+struct ImplementationTopPinsCache {
+    std::string key;
+    ImplementationTopPins result;
+    // True when the most recent cached call returned `result` without reading
+    // or parsing any source; false when it recomputed the result.
+    bool hit = false;
+};
+
+// Cached variant of implementationTopLevelPins(). A null cache behaves like
+// the uncached call. The key is recomputed from filesystem metadata and
+// in-memory source cells only, so a hit does not re-read or re-parse RTL.
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot,
+                                                 ImplementationTopPinsCache *cache);
+
+// Builds a deterministic pin placement list from ordered GUI rows. Rows with
+// an empty pin name or an empty/unknown side (Auto) are skipped; duplicate pins
+// keep their first valid occurrence. Output is grouped by side in left, right,
+// top, bottom order and preserves the row order within each side.
+std::vector<ImplementationPinPlacement>
+orderImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows);
+
+// Canonical persisted ordering for pin placements. Rows whose side is `left`,
+// `right`, `top`, or `bottom` are grouped in that order; rows with any other
+// side (including empty/Auto) follow in their original relative order. The
+// order within each group is preserved. Unlike orderImplementationPinPlacements,
+// which filters GUI rows by dropping unset, unknown-side, and duplicate rows,
+// this keeps every row so validation still reports empty names, unknown sides,
+// and duplicates, and so cross-side ordering alone never changes the result.
+// Idempotent. Cross-side order is not significant; within-side order is the
+// placement order.
+std::vector<ImplementationPinPlacement>
+canonicalizeImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows);
+
+// Semantic pin placement equality: both lists are canonicalized first, so the
+// relative order of pins on different sides is ignored while each pin's side
+// and the order of pins within each side are significant. Because
+// canonicalization keeps every row, duplicate and unknown-side rows also take
+// part in the comparison.
+bool implementationPinPlacementsEqual(const std::vector<ImplementationPinPlacement> &left,
+                                      const std::vector<ImplementationPinPlacement> &right);
+
+// CLI merge semantics for `--pin`: when `clear` is true existing placements are
+// removed first regardless of option order. Each update then changes the side
+// of an existing placement in place (keeping its position within its side) or
+// appends a new placement; repeated updates for the same pin are last-wins. The
+// stored list is canonicalized with canonicalizeImplementationPinPlacements().
+void applyImplementationPinUpdates(ImplementationConfig &config,
+                                   const std::vector<ImplementationPinPlacement> &updates, bool clear);
+
+// Full replacement semantics for MCP `pins` and GUI Apply: existing placements
+// are discarded and the supplied list is stored in canonical order, preserving
+// the supplied order within each side. Duplicate pins and unknown sides are
+// retained so validateImplementationConfig() rejects them instead of silently
+// rewriting the configuration.
+void replaceImplementationPinPlacements(ImplementationConfig &config,
+                                        const std::vector<ImplementationPinPlacement> &pins);
+
+// Macro placement counterparts of the pin helpers. Macro placement order is
+// significant exactly as supplied (floorplan fixes macro instances in
+// configuration order), so no reordering is applied and duplicate or invalid
+// entries are retained for validateImplementationConfig().
+void applyImplementationMacroUpdates(ImplementationConfig &config,
+                                     const std::vector<ImplementationMacroPlacement> &updates, bool clear);
+void replaceImplementationMacros(ImplementationConfig &config,
+                                 const std::vector<ImplementationMacroPlacement> &macros);
+
 struct ImplementationProgress {
     ImplementationStage stage = ImplementationStage::created;
     ImplementationStageStatus status = ImplementationStageStatus::pending;

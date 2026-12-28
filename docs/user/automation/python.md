@@ -6,9 +6,102 @@ notebooks, package implementations, and reproducible device generators.
 
 ## Build and import
 
+`openvlsipy` is optional. `xmake` builds it when Python headers and `nanobind`
+sources are found, and otherwise prints a warning naming the environment
+variables below and skips the target. Pass these variables to both `xmake f`
+and `xmake build` (or export them for the shell), because `xmake.lua` re-reads
+them on every invocation:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `OPENVLSI_BUILD_PYTHON` | `0` skips the target even when headers exist; `1` requires it | on when headers and nanobind are found |
+| `OPENVLSI_PYTHON_VERSION` | Python version suffix | `3.14` |
+| `OPENVLSI_PYTHON_INCLUDE` | Directory containing `Python.h` | `/usr/include/python<version>` |
+| `OPENVLSI_PYTHON_LIBDIR` | Directory containing the Python shared library; also added to the extension RPATH | none |
+| `OPENVLSI_PYTHON_LIB` | Link name of the Python library | `python<version>` (`python<ver>` without dots on Windows) |
+| `NANOBIND_ROOT` | Directory of the `nanobind` package; must contain `include/` and `src/` | `/usr/lib/python<version>/site-packages/nanobind` |
+
+Check whether a configured build includes the bindings with
+`openvlsi-cli --version` (`build_targets.python`), the MCP `openvlsi_version`
+tool, or `openvlsi-cli doctor` (`build.build_targets`). The same object reports
+the `gui` and `openroad` optional targets.
+
+### Release build (system Python)
+
 ```sh
-xmake build openvlsipy
-export PYTHONPATH="$PWD/build/linux/x86_64/release:$PWD/python"
+xmake f -m release -y
+xmake build -y openvlsipy
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/release"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
+```
+
+### Debug build
+
+```sh
+xmake f -m debug -y
+xmake build -y openvlsipy
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
+```
+
+Use the matching host/architecture directory (`build/<host>/<arch>/{release,debug}`)
+on other platforms, or discover it from the built module:
+
+```sh
+export OPENVLSI_BUILD_DIR="$(dirname "$(find build -name 'openvlsipy*.so' -print -quit)")"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+```
+
+Setting `OPENVLSI_BUILD_DIR` explicitly also works for the test scripts.
+
+### uv or venv Python with nanobind
+
+A self-contained Python installation works when you point xmake at its headers,
+shared library directory, and `nanobind` package:
+
+```sh
+uv python install 3.13
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python nanobind
+PY="$PWD/.venv/bin/python"
+export OPENVLSI_BUILD_PYTHON=1
+export OPENVLSI_PYTHON_VERSION=3.13
+export OPENVLSI_PYTHON_INCLUDE="$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["include"])')"
+export OPENVLSI_PYTHON_LIBDIR="$("$PY" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+export NANOBIND_ROOT="$("$PY" -c 'import nanobind, pathlib; print(pathlib.Path(nanobind.__file__).parent)')"
+xmake f -m debug -y
+xmake build -y openvlsipy
+export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
+export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
+"$PY" -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
+```
+
+If you install `nanobind` with `pip`/`uv pip` into the selected Python,
+`NANOBIND_ROOT` is the `nanobind` package directory shown above. Source
+checkouts can also point `NANOBIND_ROOT` at a directory that has `include/` and
+`src/` from nanobind.
+
+### Shared-library search path and RPATH
+
+On Linux and macOS the `openvlsipy` extension embeds an RPATH containing its
+actual link directories: the xmake package library directories (spdlog,
+OpenSSL, ngspice, ...), `OPENVLSI_PYTHON_LIBDIR` when set, and the loader origin
+(`$ORIGIN` on Linux, `@loader_path` on macOS) for sibling libraries. Verify it
+with:
+
+```sh
+readelf -d build/linux/x86_64/debug/openvlsipy*.so | grep -E 'RPATH|RUNPATH'
+```
+
+Set `LD_LIBRARY_PATH` (or `DYLD_LIBRARY_PATH` on macOS) when a dependency is not
+covered by that list, for example libraries loaded indirectly from a
+conda/venv prefix or toolchains that ignore RPATH. Windows has no RPATH; add
+the prefix's `bin` directory to `PATH` there instead.
+
+```sh
+export LD_LIBRARY_PATH="/path/to/env/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
 ```python
@@ -98,6 +191,74 @@ resolved schematic cell and instance names, and `stale`/`duplicate` status.
 format. The root contains `project.ovpro`, `sch/*.ovsch`, `sch/artwork/*.svg`,
 `lay/*.ovlay`, `impl/*.ovimpl`, `sim/*.ovsim`, `scripts/`, `build/`,
 `.gitignore`, and `AGENTS.md`.
+
+Implementation runs are exposed through `ImplementationConfig`,
+`ImplementationPinPlacement`, `ImplementationRun`,
+`Project.create_implementation(config)`, `Project.implementation_run(name)`,
+and `Project.implementation_runs`. Pin placement round-trips through the run's
+`config.pins`, each `ImplementationPinPlacement` carrying `pin` and `side`
+(`left`, `right`, `top`, or `bottom`):
+
+```python
+config = openvlsipy.ImplementationConfig()
+config.name = "top_impl"
+config.top = "top"
+config.pdk = "sky130"
+config.source_cells = [sv_cell.id]
+pin = openvlsipy.ImplementationPinPlacement()
+pin.pin = "clk"
+pin.side = "left"
+config.pins = [pin]
+project.create_implementation(config)
+```
+
+Assigning `config.pins` replaces the whole list (there is no merge). Saving the
+run canonicalizes placements to side order `left`, `right`, `top`, `bottom`
+and keeps the assigned order within each side: within-side order is the
+placement order and is significant, while cross-side order is not. Duplicate
+pins, empty names, and invalid sides fail validation with the
+`implementation.pin` diagnostic instead of being rewritten.
+
+Macro placements round-trip through `config.macros` as
+`ImplementationMacroPlacement` entries (`cell`, `x`, `y`, `orientation`). The
+coordinates are in project database units and orientation defaults to `r0`:
+
+```python
+macro = openvlsipy.ImplementationMacroPlacement()
+macro.cell = "sram_256x16"
+macro.x = 2000
+macro.y = 3000
+macro.orientation = "r90"
+config.macros = [macro]
+project.create_implementation(config)
+```
+
+Assigning `config.macros` replaces the whole list; macro order is kept as
+assigned and is significant because floorplan fixes macros in configuration
+order. `orientation` accepts `r0`, `r90`, `r180`, `r270`, `mx`, `my`, `mx90`,
+or `my90` case-insensitively and is stored as entered. Validation before create or
+update rejects empty cell names, duplicate macro cells, and unsupported
+orientations with the `implementation.macro` diagnostic. During the floorplan
+stage the native OpenROAD backend fixes each macro instance at the requested
+location (DEF status `FIXED`) after pin placement; placement and later stages
+retain the fixed macro, and an unknown or non-macro cell fails floorplan with
+the cell name. Macro placements are floorplan inputs: pass `from="floorplan"`
+(or an earlier stage) when updating a run after changing them.
+
+`Project.implementation_top_level_pins(run_id, project_root="")` returns an
+`ImplementationTopPins` with `ok`, `pins`, and `error`. The lookup is
+read-only and follows the same order as pin placement: mapped netlist,
+prepared `rtl/`, configured `sources`, then `source_cells`, flattening buses
+to `name[0]`, `name[1]`, ... in declaration order. When no source can be read
+or parsed, `ok` is false, `pins` is empty, and `error` explains why:
+
+```python
+pins = project.implementation_top_level_pins(run.id)
+if pins.ok:
+    print(pins.pins)
+else:
+    print(pins.error)
+```
 
 ## Layout versus schematic
 
@@ -355,12 +516,15 @@ core model and transaction guarantees.
 ## Smoke test
 
 ```sh
-PYTHONPATH=build/linux/x86_64/release:python python3 tests/openvlsipy_smoke.py
+python3 tests/openvlsipy_smoke.py
 ```
 
-The test exercises the layout builder and project round-trip. If the IHP
-package is installed, it also generates the IHP nmos PCell through the
-package's `ihp_runtime.py` bridge.
+The script finds the build directory from `OPENVLSI_BUILD_DIR` or the
+`build/<host>/<arch>/{release,debug}` layout, adds it and `python/` to the
+import path, and prints `SKIP: openvlsipy smoke tests: ...` when the bindings
+are not built. The test exercises the layout builder and project round-trip.
+If the IHP package is installed, it also generates the IHP nmos PCell through
+the package's `ihp_runtime.py` bridge and reports a `SKIP` line otherwise.
 
 Procedural autorouter coverage is available separately:
 
@@ -371,8 +535,11 @@ python3 tests/procedural_router_test.py
 Package PCell regression coverage is available separately:
 
 ```sh
-PYTHONPATH=build/linux/x86_64/release:python python3 tests/package_pcells_test.py
+python3 tests/package_pcells_test.py
 ```
 
 It validates the package libraries and regenerates every declared PCell through
-the package generator contract.
+the package generator contract, reporting `SKIP` lines for missing package
+repositories. All Python test entry points accept the same build discovery;
+`xmake test` runs the no-external-tool fast suite and `xmake test-python`
+runs the full set.

@@ -25,6 +25,12 @@ struct MacroPlacement {
     std::string orientation;
 };
 
+struct PinPlacement {
+    std::string pin;
+    // One of left, right, top, or bottom.
+    std::string side;
+};
+
 struct StageOptions {
     // Floorplan (dimensions in microns).
     // Utilization is a fraction of the core area: 0.5 means 50%.
@@ -37,6 +43,7 @@ struct StageOptions {
     std::vector<std::string> io_horizontal_layers;
     std::vector<std::string> io_vertical_layers;
     std::vector<MacroPlacement> macros;
+    std::vector<PinPlacement> pins;
 
     // Placement.
     double placement_density = 0.0;

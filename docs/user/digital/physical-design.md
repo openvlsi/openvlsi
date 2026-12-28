@@ -18,7 +18,7 @@ center, and stage settings, display filters, and reports on the right.
 | Stage | What it does | Main settings |
 | --- | --- | --- |
 | **Floorplan** | Creates the die/core and places IO pins. | Utilization, aspect ratio, die/core area, placement site, IO layers. |
-| **Placement** | Places standard cells. | Density, timing driven, routability driven. |
+| **Placement** | Places standard cells. | Density, timing driven, routability driven, pin positions. |
 | **CTS** | Builds the clock tree. | Enable CTS, root buffer, clock buffers. |
 | **Routing** | Routes signal nets and repairs antennas. | Min/max routing layer, antenna repair. |
 | **Final** | Finishes the design and writes the final stream. | Shared threads and timeout. |
@@ -38,6 +38,40 @@ center, and stage settings, display filters, and reports on the right.
 The preview reads the stage ODB/DEF checkpoint. **Settings** on a heat map
 configures its scale, range, and legend. **Open in OpenROAD GUI** opens the
 active checkpoint in the standalone OpenROAD GUI.
+
+## Stage settings
+
+The Placement, CTS, Routing, and Final stage panes follow the same pattern:
+
+- Dependencies: floorplan requires the mapped netlist; placement requires
+  floorplan; CTS requires placement, or floorplan when CTS is disabled; routing
+  requires CTS, or placement when CTS is disabled; final requires routing.
+- Editable settings: placement density, timing-driven, routability-driven, and
+  pin positions; CTS enable/disable, root buffer, and clock buffer list;
+  routing minimum/maximum layers and antenna repair; final RC extraction
+  follows the platform rules; every stage also exposes threads and timeout.
+- The Placement pane's **Pin positions** section lists the top-level pins from
+  the mapped netlist or RTL sources with an `Auto`/`Left`/`Right`/`Top`/`Bottom`
+  selector per pin, **Move up**/**Move down** buttons for per-side ordering,
+  and **Reset** to restore the saved run pin placements before applying. Rows
+  keep die-edge order: bottom-to-top on `left`/`right` edges and left-to-right
+  on `top`/`bottom` edges. Configured pins missing from the current pin list are
+  marked with a warning. If the pin list cannot be read or parsed, the section
+  shows `Pin list unavailable: <reason>`, stays read-only, and preserves
+  existing configured pin placements. Applying pins writes them grouped by side
+  in `left`, `right`, `top`, `bottom` order with visible row order within each
+  side (within-side order is the placement order; cross-side order is
+  normalized). Pin lists that only differ in cross-side order are treated as
+  unchanged, so applying the Placement pane without editing pins keeps the
+  saved `pins` order and `config_hash` and does not rewrite the project.
+- Pressing **Apply** with no changed setting leaves the run, its checkpoints,
+  and the project file untouched and reports `Stage settings unchanged.`;
+  otherwise applying settings invalidates that stage and every later
+  checkpoint, and a changed pin placement also invalidates the floorplan
+  checkpoint from the Placement pane.
+- The middle canvas refreshes from `3_place.odb`, `4_cts.odb`, `5_route.odb`,
+  or `6_final.odb` after the stage completes, and shows pending/failed/skipped
+  messages instead of stale geometry.
 
 ## Finish and reuse
 

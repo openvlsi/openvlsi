@@ -1,5 +1,6 @@
 #include "openvlsilib/implementation.hpp"
 
+#include "openvlsilib/hdl.hpp"
 #include "openvlsilib/platform.hpp"
 
 #include <algorithm>
@@ -8,8 +9,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 
 namespace openvlsi {
@@ -123,6 +126,9 @@ json configJson(const ImplementationConfig &config) {
     json macros = json::array();
     for (const auto &macro : config.macros)
         macros.push_back({{"cell", macro.cell}, {"x", macro.x}, {"y", macro.y}, {"orientation", macro.orientation}});
+    json pins = json::array();
+    for (const auto &pin : config.pins)
+        pins.push_back({{"pin", pin.pin}, {"side", pin.side}});
 
     json result = {
         {"name", config.name},
@@ -158,6 +164,8 @@ json configJson(const ImplementationConfig &config) {
         result["die_area"] = rectJson(*config.dieArea);
     if (config.coreArea)
         result["core_area"] = rectJson(*config.coreArea);
+    if (!pins.empty())
+        result["pins"] = std::move(pins);
     return result;
 }
 
@@ -207,6 +215,17 @@ ImplementationConfig configFromJson(const json &value) {
                 continue;
             config.macros.push_back({macro.value("cell", std::string{}), macro.value("x", Coordinate{0}),
                                      macro.value("y", Coordinate{0}), macro.value("orientation", std::string{"r0"})});
+        }
+    }
+    if (value.contains("pins") && value.at("pins").is_array()) {
+        for (const auto &pin : value.at("pins")) {
+            if (!pin.is_object())
+                continue;
+            const auto pinName =
+                pin.contains("pin") && pin.at("pin").is_string() ? pin.at("pin").get<std::string>() : std::string{};
+            const auto side =
+                pin.contains("side") && pin.at("side").is_string() ? pin.at("side").get<std::string>() : std::string{};
+            config.pins.push_back({pinName, side});
         }
     }
     config.placementDensity = value.value("placement_density", 0.0);
@@ -318,6 +337,38 @@ std::string lowercase(std::string value) {
     for (auto &character : value)
         character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
     return value;
+}
+
+bool validImplementationPinSide(const std::string &side) {
+    return side == "left" || side == "right" || side == "top" || side == "bottom";
+}
+
+bool validImplementationMacroOrientation(const std::string &orientation) {
+    const auto name = lowercase(orientation);
+    return name == "r0" || name == "r90" || name == "r180" || name == "r270" || name == "mx" || name == "my" ||
+           name == "mx90" || name == "my90";
+}
+
+// Returns the canonical OpenROAD orientation token for a validated macro
+// orientation name. OpenROAD's Tcl `place_macro` accepts these ODB names, while
+// the OpenVLSI configuration also accepts `mx90`/`my90` (ODB `MXR90`/`MYR90`).
+std::string implementationMacroOrientationName(const std::string &orientation) {
+    const auto name = lowercase(orientation);
+    if (name == "r90")
+        return "R90";
+    if (name == "r180")
+        return "R180";
+    if (name == "r270")
+        return "R270";
+    if (name == "mx")
+        return "MX";
+    if (name == "my")
+        return "MY";
+    if (name == "mx90")
+        return "MXR90";
+    if (name == "my90")
+        return "MYR90";
+    return "R0";
 }
 
 std::filesystem::path implementationOrfsRoot() {
@@ -684,6 +735,381 @@ json implementationToolchainJson(const ImplementationToolchain &toolchain) {
 
 std::string implementationConfigHash(const ImplementationConfig &config) { return hashText(configJson(config).dump()); }
 
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot) {
+    const auto fail = [](std::string message) {
+        ImplementationTopPins result;
+        result.error = std::move(message);
+        return result;
+    };
+    const auto readFile = [](const std::filesystem::path &path, std::string &text) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input)
+            return false;
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        if (input.bad())
+            return false;
+        text = buffer.str();
+        return true;
+    };
+
+    const auto queryStatus = [](const std::filesystem::path &path, std::error_code &status) {
+        status.clear();
+        auto result = std::filesystem::status(path, status);
+        if (status == std::make_error_code(std::errc::no_such_file_or_directory) ||
+            status == std::make_error_code(std::errc::not_a_directory)) {
+            status.clear();
+            result = std::filesystem::file_status(std::filesystem::file_type::not_found);
+        }
+        return result;
+    };
+    const auto runDirectory = run.directory.empty() ? projectRoot / "build" / "impl" / implementationRunStem(run)
+                                                    : projectRoot / run.directory;
+    std::string source;
+    bool loadedSource = false;
+    std::error_code status;
+    const auto mappedNetlist = runDirectory / implementationMappedNetlistRelativePath();
+    const auto mappedStatus = queryStatus(mappedNetlist, status);
+    if (status)
+        return fail("Unable to inspect mapped netlist '" + mappedNetlist.string() + "': " + status.message());
+    if (std::filesystem::is_regular_file(mappedStatus)) {
+        if (!readFile(mappedNetlist, source))
+            return fail("Unable to read mapped netlist '" + mappedNetlist.string() + "'");
+        loadedSource = true;
+    }
+
+    if (!loadedSource) {
+        const auto rtlDirectory = runDirectory / "rtl";
+        const auto rtlStatus = queryStatus(rtlDirectory, status);
+        if (status) {
+            return fail("Unable to inspect prepared RTL directory '" + rtlDirectory.string() +
+                        "': " + status.message());
+        }
+        if (std::filesystem::is_directory(rtlStatus)) {
+            std::vector<std::filesystem::path> files;
+            for (std::filesystem::directory_iterator iterator(rtlDirectory, status), end;
+                 !status && iterator != end; iterator.increment(status)) {
+                if (iterator->is_regular_file())
+                    files.push_back(iterator->path());
+            }
+            if (status) {
+                return fail("Unable to read prepared RTL directory '" + rtlDirectory.string() + "': " +
+                            status.message());
+            }
+            std::sort(files.begin(), files.end());
+            for (const auto &file : files) {
+                std::string text;
+                if (!readFile(file, text))
+                    return fail("Unable to read prepared RTL source '" + file.string() + "'");
+                if (!source.empty())
+                    source.push_back('\n');
+                source += text;
+                loadedSource = true;
+            }
+        }
+    }
+
+    // If the run has not been prepared yet, read the configured project
+    // sources directly so pin placement can still offer top-level pin names.
+    if (!loadedSource) {
+        for (const auto &configured : run.config.sources) {
+            const auto path = (configured.is_absolute() ? configured : projectRoot / configured).lexically_normal();
+            std::error_code fileStatus;
+            const auto pathStatus = queryStatus(path, fileStatus);
+            if (fileStatus)
+                return fail("Unable to read RTL source '" + path.string() + "': " + fileStatus.message());
+            if (!std::filesystem::is_regular_file(pathStatus))
+                return fail("RTL source does not exist: " + path.string());
+            std::string text;
+            if (!readFile(path, text))
+                return fail("Unable to read RTL source '" + path.string() + "'");
+            if (!source.empty())
+                source.push_back('\n');
+            source += text;
+            loadedSource = true;
+        }
+        for (const auto sourceCellId : run.config.sourceCells) {
+            const auto cell = project.schematicCells.find(sourceCellId);
+            if (cell == project.schematicCells.end())
+                return fail("Configured RTL source cell does not exist");
+            if (!cell->second.systemVerilogSchematic)
+                return fail("Configured RTL source cell is not a SystemVerilog source cell");
+            if (!source.empty())
+                source.push_back('\n');
+            source += cell->second.systemVerilogText;
+            loadedSource = true;
+        }
+    }
+
+    if (!loadedSource)
+        return fail("No mapped netlist, prepared RTL sources, or configured RTL sources are available");
+    const auto parsed = parseSystemVerilogModule(source, run.config.top);
+    if (!parsed.ok) {
+        return fail(parsed.error.empty() ? "Unable to parse SystemVerilog source for top-level pins"
+                                         : parsed.error);
+    }
+    if (!run.config.top.empty() && parsed.module.name != run.config.top)
+        return fail("Module '" + run.config.top + "' was not found in the configured RTL sources");
+    ImplementationTopPins result;
+    result.ok = true;
+    for (const auto &port : parsed.module.ports) {
+        if (port.width > 1 && port.widthKnown && !port.real) {
+            for (int bit = 0; bit < port.width; ++bit)
+                result.pins.push_back(port.name + "[" + std::to_string(bit) + "]");
+        } else {
+            result.pins.push_back(port.name);
+        }
+    }
+    return result;
+}
+
+namespace {
+
+// Length-prefixed field encoding keeps distinct input tuples from colliding
+// when a path or module name contains separator characters.
+void appendCacheField(std::string &key, std::string_view value) {
+    key += std::to_string(value.size());
+    key.push_back(':');
+    key.append(value);
+    key.push_back(';');
+}
+
+void appendFileIdentity(std::string &key, const std::filesystem::path &path) {
+    std::error_code error;
+    auto status = std::filesystem::status(path, error);
+    if (error == std::make_error_code(std::errc::no_such_file_or_directory) ||
+        error == std::make_error_code(std::errc::not_a_directory)) {
+        error.clear();
+        status = std::filesystem::file_status(std::filesystem::file_type::not_found);
+    }
+    if (error) {
+        appendCacheField(key, "error");
+        appendCacheField(key, std::to_string(error.value()));
+        return;
+    }
+    if (!std::filesystem::exists(status)) {
+        appendCacheField(key, "missing");
+        return;
+    }
+    if (!std::filesystem::is_regular_file(status)) {
+        appendCacheField(key, std::filesystem::is_directory(status) ? "directory" : "other");
+        return;
+    }
+    appendCacheField(key, "file");
+    std::error_code sizeError;
+    const auto size = std::filesystem::file_size(path, sizeError);
+    appendCacheField(key, sizeError ? "unknown" : std::to_string(static_cast<unsigned long long>(size)));
+    std::error_code timeError;
+    const auto modified = std::filesystem::last_write_time(path, timeError);
+    appendCacheField(key, timeError ? "unknown"
+                                    : std::to_string(static_cast<long long>(modified.time_since_epoch().count())));
+}
+
+// Mirrors the prepared rtl/ lookup: only regular files are read, in sorted
+// path order, so the key records that same set with per-file metadata.
+void appendPreparedRtlIdentity(std::string &key, const std::filesystem::path &directory) {
+    std::error_code error;
+    auto status = std::filesystem::status(directory, error);
+    if (error == std::make_error_code(std::errc::no_such_file_or_directory) ||
+        error == std::make_error_code(std::errc::not_a_directory)) {
+        error.clear();
+        status = std::filesystem::file_status(std::filesystem::file_type::not_found);
+    }
+    if (error) {
+        appendCacheField(key, "error");
+        appendCacheField(key, std::to_string(error.value()));
+        return;
+    }
+    if (!std::filesystem::exists(status)) {
+        appendCacheField(key, "missing");
+        return;
+    }
+    if (!std::filesystem::is_directory(status)) {
+        appendCacheField(key, "not-directory");
+        return;
+    }
+    std::vector<std::filesystem::path> files;
+    std::filesystem::directory_iterator iterator(directory, error);
+    const std::filesystem::directory_iterator end;
+    while (!error && iterator != end) {
+        std::error_code entryError;
+        const auto regular = iterator->is_regular_file(entryError);
+        if (entryError) {
+            error = entryError;
+            break;
+        }
+        if (regular)
+            files.push_back(iterator->path());
+        iterator.increment(error);
+    }
+    if (error) {
+        appendCacheField(key, "error");
+        appendCacheField(key, std::to_string(error.value()));
+        return;
+    }
+    std::sort(files.begin(), files.end());
+    appendCacheField(key, "directory");
+    appendCacheField(key, std::to_string(files.size()));
+    for (const auto &file : files) {
+        appendCacheField(key, file.filename().generic_string());
+        appendFileIdentity(key, file);
+    }
+}
+
+std::string implementationTopPinsCacheKey(const Project &project, const ImplementationRun &run,
+                                          const std::filesystem::path &projectRoot) {
+    std::string key;
+    appendCacheField(key, "implementationTopPins.v1");
+    appendCacheField(key, projectRoot.lexically_normal().generic_string());
+    appendCacheField(key, std::to_string(run.id));
+    appendCacheField(key, run.name);
+    appendCacheField(key, run.directory);
+    appendCacheField(key, run.config.top);
+    const auto runDirectory = run.directory.empty() ? projectRoot / "build" / "impl" / implementationRunStem(run)
+                                                    : projectRoot / run.directory;
+    const auto mappedNetlist = runDirectory / implementationMappedNetlistRelativePath();
+    appendCacheField(key, "mapped");
+    appendCacheField(key, mappedNetlist.lexically_normal().generic_string());
+    appendFileIdentity(key, mappedNetlist);
+    const auto rtlDirectory = runDirectory / "rtl";
+    appendCacheField(key, "rtl");
+    appendCacheField(key, rtlDirectory.lexically_normal().generic_string());
+    appendPreparedRtlIdentity(key, rtlDirectory);
+    appendCacheField(key, "sources");
+    appendCacheField(key, std::to_string(run.config.sources.size()));
+    for (const auto &configured : run.config.sources) {
+        const auto path = (configured.is_absolute() ? configured : projectRoot / configured).lexically_normal();
+        appendCacheField(key, path.generic_string());
+        appendFileIdentity(key, path);
+    }
+    appendCacheField(key, "sourceCells");
+    appendCacheField(key, std::to_string(run.config.sourceCells.size()));
+    for (const auto sourceCellId : run.config.sourceCells) {
+        appendCacheField(key, std::to_string(sourceCellId));
+        const auto cell = project.schematicCells.find(sourceCellId);
+        if (cell == project.schematicCells.end()) {
+            appendCacheField(key, "missing");
+        } else if (!cell->second.systemVerilogSchematic) {
+            appendCacheField(key, "not-systemverilog");
+        } else {
+            appendCacheField(key, "systemverilog");
+            appendCacheField(key, std::to_string(cell->second.systemVerilogText.size()));
+            appendCacheField(key, hashText(cell->second.systemVerilogText));
+        }
+    }
+    return key;
+}
+
+} // namespace
+
+ImplementationTopPins implementationTopLevelPins(const Project &project, const ImplementationRun &run,
+                                                 const std::filesystem::path &projectRoot,
+                                                 ImplementationTopPinsCache *cache) {
+    const auto key = implementationTopPinsCacheKey(project, run, projectRoot);
+    if (cache && !cache->key.empty() && cache->key == key) {
+        cache->hit = true;
+        return cache->result;
+    }
+    auto result = implementationTopLevelPins(project, run, projectRoot);
+    if (cache) {
+        cache->key = key;
+        cache->result = result;
+        cache->hit = false;
+    }
+    return result;
+}
+
+std::vector<ImplementationPinPlacement>
+orderImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows) {
+    const auto validSide = [](const std::string &side) {
+        return side == "left" || side == "right" || side == "top" || side == "bottom";
+    };
+    std::vector<ImplementationPinPlacement> accepted;
+    std::set<std::string> seen;
+    for (const auto &row : rows) {
+        if (row.pin.empty() || !validSide(row.side))
+            continue;
+        if (!seen.insert(row.pin).second)
+            continue;
+        accepted.push_back(row);
+    }
+    std::vector<ImplementationPinPlacement> result;
+    for (const auto *side : {"left", "right", "top", "bottom"}) {
+        for (const auto &row : accepted) {
+            if (row.side == side)
+                result.push_back(row);
+        }
+    }
+    return result;
+}
+
+std::vector<ImplementationPinPlacement>
+canonicalizeImplementationPinPlacements(const std::vector<ImplementationPinPlacement> &rows) {
+    const auto knownSide = [](const std::string &side) {
+        return side == "left" || side == "right" || side == "top" || side == "bottom";
+    };
+    std::vector<ImplementationPinPlacement> result;
+    result.reserve(rows.size());
+    for (const auto *side : {"left", "right", "top", "bottom"}) {
+        for (const auto &row : rows) {
+            if (row.side == side)
+                result.push_back(row);
+        }
+    }
+    for (const auto &row : rows) {
+        if (!knownSide(row.side))
+            result.push_back(row);
+    }
+    return result;
+}
+
+bool implementationPinPlacementsEqual(const std::vector<ImplementationPinPlacement> &left,
+                                      const std::vector<ImplementationPinPlacement> &right) {
+    const auto canonicalLeft = canonicalizeImplementationPinPlacements(left);
+    const auto canonicalRight = canonicalizeImplementationPinPlacements(right);
+    if (canonicalLeft.size() != canonicalRight.size())
+        return false;
+    for (std::size_t index = 0; index < canonicalLeft.size(); ++index) {
+        if (canonicalLeft[index].pin != canonicalRight[index].pin ||
+            canonicalLeft[index].side != canonicalRight[index].side)
+            return false;
+    }
+    return true;
+}
+
+void applyImplementationPinUpdates(ImplementationConfig &config,
+                                   const std::vector<ImplementationPinPlacement> &updates, bool clear) {
+    if (clear)
+        config.pins.clear();
+    for (const auto &placement : updates) {
+        const auto existing = std::find_if(config.pins.begin(), config.pins.end(),
+                                           [&](const auto &current) { return current.pin == placement.pin; });
+        if (existing != config.pins.end())
+            existing->side = placement.side;
+        else
+            config.pins.push_back(placement);
+    }
+    config.pins = canonicalizeImplementationPinPlacements(config.pins);
+}
+
+void replaceImplementationPinPlacements(ImplementationConfig &config,
+                                        const std::vector<ImplementationPinPlacement> &pins) {
+    config.pins = canonicalizeImplementationPinPlacements(pins);
+}
+
+void applyImplementationMacroUpdates(ImplementationConfig &config,
+                                     const std::vector<ImplementationMacroPlacement> &updates, bool clear) {
+    if (clear)
+        config.macros.clear();
+    config.macros.insert(config.macros.end(), updates.begin(), updates.end());
+}
+
+void replaceImplementationMacros(ImplementationConfig &config,
+                                 const std::vector<ImplementationMacroPlacement> &macros) {
+    config.macros = macros;
+}
+
 ImplementationPlatform resolveImplementationPlatform(const PackageSpec &package, const std::string &stack,
                                                      std::vector<Diagnostic> &diagnostics) {
     ImplementationPlatform platform;
@@ -972,10 +1398,33 @@ std::vector<Diagnostic> validateImplementationConfig(const Project &project, con
     if (config.coreArea && !config.coreArea->valid())
         addDiagnostic(result, Diagnostic::Severity::error, "implementation.core_area",
                       "Core area must have positive width and height");
+    std::set<std::string> assignedMacros;
     for (const auto &macro : config.macros) {
-        if (macro.cell.empty())
+        if (macro.cell.empty()) {
             addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
                           "Macro placement requires a cell name");
+        } else if (!assignedMacros.insert(macro.cell).second) {
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
+                          "Duplicate macro placement for cell '" + macro.cell + "'");
+        }
+        if (!validImplementationMacroOrientation(macro.orientation))
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.macro",
+                          "Unsupported macro orientation '" + macro.orientation +
+                              "'; expected r0, r90, r180, r270, mx, my, mx90, or my90");
+    }
+    std::set<std::string> assignedPins;
+    for (const auto &pin : config.pins) {
+        if (pin.pin.empty()) {
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
+                          "Pin placement requires a pin name");
+        } else if (!assignedPins.insert(pin.pin).second) {
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
+                          "Duplicate pin placement for pin '" + pin.pin + "'");
+        }
+        if (!validImplementationPinSide(pin.side))
+            addDiagnostic(result, Diagnostic::Severity::error, "implementation.pin",
+                          "Invalid pin placement side '" + pin.side +
+                              "'; expected left, right, top, or bottom");
     }
     return result;
 }
@@ -988,6 +1437,8 @@ ObjectId createImplementationRun(Project &project, ImplementationConfig config) 
     if (std::any_of(project.implementationRuns.begin(), project.implementationRuns.end(),
                     [&](const auto &entry) { return entry.second.name == name; }))
         throw ProjectError("implementation.name", "An implementation run named '" + name + "' already exists");
+    // Validation ran first, so canonicalizing only reorders valid placements.
+    config.pins = canonicalizeImplementationPinPlacements(config.pins);
 
     ImplementationRun run;
     run.id = project.nextId();
@@ -1259,6 +1710,16 @@ ImplementationPreparation prepareImplementationRun(Project &project, Implementat
     floorplan << sdcLine;
     floorplan << "initialize_floorplan" << floorplanArgs << "\n";
     floorplan << "make_tracks\n";
+    for (const auto *side : {"left", "right", "top", "bottom"}) {
+        std::vector<std::string> pins;
+        for (const auto &pin : run.config.pins)
+            if (pin.side == side)
+                pins.push_back(pin.pin);
+        if (pins.empty())
+            continue;
+        floorplan << "set_io_pin_constraint -region " << side << ":* -pin_names " << tclList(pins) << "\n";
+        floorplan << "set_io_pin_constraint -group -order -pin_names " << tclList(pins) << "\n";
+    }
     const auto horizontal =
         !run.config.ioHorizontalLayers.empty() ? run.config.ioHorizontalLayers : platform.ioHorizontalLayers;
     const auto vertical =
@@ -1268,8 +1729,11 @@ ImplementationPreparation prepareImplementationRun(Project &project, Implementat
                   << tclQuote(vertical.front()) << "\n";
     }
     for (const auto &macro : run.config.macros) {
+        // `-exact` suppresses OpenROAD's macro snapping for R0/R180/MX/MY so the
+        // Tcl path places at the requested location like the native engine.
         floorplan << "place_macro -macro_name " << tclQuote(macro.cell) << " -location [list " << micro(macro.x) << " "
-                  << micro(macro.y) << "] -orientation " << tclQuote(macro.orientation) << "\n";
+                  << micro(macro.y) << "] -orientation "
+                  << tclQuote(implementationMacroOrientationName(macro.orientation)) << " -exact\n";
     }
     if (!platform.tapcellScript.empty())
         floorplan << "source " << tclPath(platform.tapcellScript) << "\n";

@@ -1,11 +1,15 @@
 #include "openvlsi_openroad/engine.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 
 #include "ant/AntennaChecker.hh"
@@ -65,6 +69,42 @@ bool writeText(const std::filesystem::path &path, const std::string &text, std::
     }
     output << text;
     return true;
+}
+
+std::optional<odb::Direction2D> pinPlacementEdge(const std::string &side) {
+    if (side == "left")
+        return odb::west;
+    if (side == "right")
+        return odb::east;
+    if (side == "top")
+        return odb::north;
+    if (side == "bottom")
+        return odb::south;
+    return std::nullopt;
+}
+
+std::optional<odb::dbOrientType> macroOrientation(const std::string &orientation) {
+    std::string normalized;
+    normalized.reserve(orientation.size());
+    for (const char character : orientation)
+        normalized.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+    if (normalized == "r0")
+        return odb::dbOrientType(odb::dbOrientType::R0);
+    if (normalized == "r90")
+        return odb::dbOrientType(odb::dbOrientType::R90);
+    if (normalized == "r180")
+        return odb::dbOrientType(odb::dbOrientType::R180);
+    if (normalized == "r270")
+        return odb::dbOrientType(odb::dbOrientType::R270);
+    if (normalized == "mx")
+        return odb::dbOrientType(odb::dbOrientType::MX);
+    if (normalized == "my")
+        return odb::dbOrientType(odb::dbOrientType::MY);
+    if (normalized == "mx90")
+        return odb::dbOrientType(odb::dbOrientType::MXR90);
+    if (normalized == "my90")
+        return odb::dbOrientType(odb::dbOrientType::MYR90);
+    return std::nullopt;
 }
 
 std::string jsonNumber(double value) {
@@ -608,17 +648,116 @@ struct Engine::Impl {
         auto *io = openroad->getIOPlacer();
         const auto horizontal = job.options.io_horizontal_layers;
         const auto vertical = job.options.io_vertical_layers;
-        if (!block->getBTerms().empty() && !horizontal.empty() && !vertical.empty()) {
+        std::vector<odb::dbTechLayer *> horizontalLayers;
+        std::vector<odb::dbTechLayer *> verticalLayers;
+        const auto resolveLayers = [&](const std::vector<std::string> &names, const char *axis,
+                                       std::vector<odb::dbTechLayer *> &layers) {
+            for (const auto &name : names) {
+                auto *layer = tech->findLayer(name.c_str());
+                if (layer == nullptr) {
+                    result.error = std::string("IO ") + axis + " layer '" + name + "' is not defined in the technology";
+                    return false;
+                }
+                layers.push_back(layer);
+            }
+            return true;
+        };
+        if (!resolveLayers(horizontal, "horizontal", horizontalLayers) ||
+            !resolveLayers(vertical, "vertical", verticalLayers)) {
+            return result;
+        }
+
+        // Attach configured side constraints and ordered groups to the ODB
+        // block before running IO placement.
+        if (!job.options.pins.empty()) {
+            if (block->getBTerms().empty()) {
+                result.error = "Pin placement is configured but the design has no top-level pins";
+                return result;
+            }
+            if (horizontal.empty() || vertical.empty()) {
+                result.error = "Pin placement is configured but IO horizontal or vertical layers are missing";
+                return result;
+            }
+        }
+        std::map<std::string, std::vector<odb::dbBTerm*>> pinsBySide;
+        for (const auto &placement : job.options.pins) {
+            if (!pinPlacementEdge(placement.side)) {
+                result.error = "Invalid pin placement side '" + placement.side + "' for pin '" + placement.pin +
+                               "'";
+                return result;
+            }
+            auto *bterm = block->findBTerm(placement.pin.c_str());
+            if (bterm == nullptr) {
+                result.error = "Configured pin '" + placement.pin + "' is not a top-level pin of '" + job.top +
+                               "'";
+                return result;
+            }
+            pinsBySide[placement.side].push_back(bterm);
+        }
+        if (!pinsBySide.empty()) {
+            const auto die = block->getDieArea();
+            for (const auto side : {std::string_view("left"), std::string_view("right"),
+                                    std::string_view("top"), std::string_view("bottom")}) {
+                const auto found = pinsBySide.find(std::string(side));
+                if (found == pinsBySide.end() || found->second.empty())
+                    continue;
+                const auto edge = pinPlacementEdge(std::string(side));
+                const bool vertical_edge = side == "left" || side == "right";
+                // findConstraintRegion's begin/end run along the edge: Y for
+                // left/right and X for top/bottom. Passing the exact die bounds
+                // covers the full edge and avoids ODB clamping (and warning)
+                // when the die origin is nonzero or negative.
+                const int begin = vertical_edge ? die.yMin() : die.xMin();
+                const int end = vertical_edge ? die.yMax() : die.xMax();
+                const auto region = block->findConstraintRegion(*edge, begin, end);
+                block->addBTermsToConstraint(found->second, region);
+                block->addBTermGroup(found->second, true);
+                if (log) {
+                    log("Pin placement: " + std::string(side) + " side constrained (" +
+                        std::to_string(found->second.size()) + " pin(s))");
+                }
+            }
+        }
+
+        if (!block->getBTerms().empty() && !horizontalLayers.empty() && !verticalLayers.empty()) {
             io->clear();
-            for (const auto &name : horizontal) {
-                if (auto *layer = tech->findLayer(name.c_str()))
-                    io->addHorLayer(layer);
-            }
-            for (const auto &name : vertical) {
-                if (auto *layer = tech->findLayer(name.c_str()))
-                    io->addVerLayer(layer);
-            }
+            for (auto *layer : horizontalLayers)
+                io->addHorLayer(layer);
+            for (auto *layer : verticalLayers)
+                io->addVerLayer(layer);
             io->runHungarianMatching(false);
+        }
+
+        // Place configured macros after IO placement to match the generated
+        // 01-floorplan.tcl order. Mirror the pinned OpenROAD `place_macro`
+        // behavior: require an existing BLOCK instance, set the orientation
+        // before the location (the bounding-box origin depends on it), convert
+        // the requested micron origin to DBU, and lock the instance so the DEF
+        // writer emits FIXED and later stages retain the placement.
+        for (const auto &macro : job.options.macros) {
+            auto *inst = block->findInst(macro.cell.c_str());
+            if (inst == nullptr) {
+                result.error = "Configured macro '" + macro.cell + "' is not an instance of top module '" +
+                               job.top + "'";
+                return result;
+            }
+            if (!inst->isBlock()) {
+                result.error = "Configured macro '" + macro.cell + "' is not a macro instance in top module '" +
+                               job.top + "'";
+                return result;
+            }
+            const auto orientation = macroOrientation(macro.orientation);
+            if (!orientation) {
+                result.error = "Invalid macro orientation '" + macro.orientation + "' for macro '" + macro.cell +
+                               "'";
+                return result;
+            }
+            inst->setOrient(*orientation);
+            inst->setLocation(block->micronsToDbu(macro.x), block->micronsToDbu(macro.y));
+            inst->setPlacementStatus(odb::dbPlacementStatus::LOCKED);
+            if (log)
+                log("Macro placement: " + macro.cell + " fixed at (" + jsonNumber(macro.x) + ", " +
+                    jsonNumber(macro.y) + ") um orientation " + orientation->getString());
         }
 
         if (!source(job.tapcell_script, error)) {
@@ -688,7 +827,6 @@ struct Engine::Impl {
 
         result.success = true;
         result.tool_versions["openroad"] = openroadVersion();
-        (void)log;
         return result;
     }
 };

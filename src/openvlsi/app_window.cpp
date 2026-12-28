@@ -3481,7 +3481,14 @@ class DocumentWindow : public QMainWindow {
                           openvlsi::ImplementationStage stage) {
         if (!project_ || projectPath_.isEmpty())
             return;
-        const auto diagnostics = openvlsi::validateImplementationConfig(project_->project(), config);
+        auto effective = config;
+        const auto stored = project_->project().implementationRuns.find(runId);
+        if (stored != project_->project().implementationRuns.end() &&
+            openvlsi::implementationPinPlacementsEqual(stored->second.config.pins, effective.pins))
+            // Semantically equal pins keep the stored order so an Apply that
+            // only reorders sides leaves the saved config and hash untouched.
+            effective.pins = stored->second.config.pins;
+        const auto diagnostics = openvlsi::validateImplementationConfig(project_->project(), effective);
         const auto fatal = std::find_if(diagnostics.begin(), diagnostics.end(), [](const auto &diagnostic) {
             return diagnostic.severity == openvlsi::Diagnostic::Severity::error;
         });
@@ -3489,10 +3496,24 @@ class DocumentWindow : public QMainWindow {
             QMessageBox::warning(this, QStringLiteral("Stage Settings"), QString::fromStdString(fatal->message));
             return;
         }
+        if (stored != project_->project().implementationRuns.end() &&
+            openvlsi::implementationConfigHash(stored->second.config) ==
+                openvlsi::implementationConfigHash(effective)) {
+            // Nothing in the form changed: do not rewrite the project or
+            // invalidate any checkpoints.
+            statusBar()->showMessage(QStringLiteral("Stage settings unchanged."), 5000);
+            return;
+        }
         try {
             project_->execute("update stage settings", [&](openvlsi::Project &project) {
                 auto &run = project.implementationRuns.at(runId);
-                openvlsi::updateImplementationConfig(run, config, stage);
+                auto invalidateFrom = stage;
+                // Pin placement is a floorplan input even when edited from the
+                // Placement pane, so pin changes must also invalidate floorplan.
+                if (static_cast<int>(invalidateFrom) > static_cast<int>(openvlsi::ImplementationStage::floorplan) &&
+                    !openvlsi::implementationPinPlacementsEqual(run.config.pins, effective.pins))
+                    invalidateFrom = openvlsi::ImplementationStage::floorplan;
+                openvlsi::updateImplementationConfig(run, effective, invalidateFrom);
             });
             project_->save(projectPath_.toStdString());
         } catch (const openvlsi::ProjectError &error) {
@@ -12951,6 +12972,10 @@ class DocumentWindow : public QMainWindow {
             restored.proceduralLayouts = entries[position].project.proceduralLayouts;
         }
         project_->replaceProject(std::move(restored));
+        // replaceProject clears the global history and resets its position to 0; re-base the sync
+        // counter so syncSectionHistories does not mistake it for a history rewind and wipe both
+        // section histories.
+        syncedGlobalHistoryPosition_ = project_->historyPosition();
         schematicRouteCache_.clear();
         if (schematic)
             schematicHistoryPosition_ = position;
@@ -16462,6 +16487,110 @@ class DocumentWindow : public QMainWindow {
                 if (changed)
                     refreshProject();
             });
+            schematicCanvas_->setCutConnectionCallback(
+                [this](openvlsi::ObjectId netId, openvlsi::ObjectId fromPin, openvlsi::ObjectId toPin) {
+                    if (!project_)
+                        return false;
+                    auto cellIt = project_->project().schematicCells.find(activeSchematicId_);
+                    if (cellIt == project_->project().schematicCells.end())
+                        cellIt = project_->project().schematicCells.begin();
+                    if (cellIt == project_->project().schematicCells.end()) {
+                        statusBar()->showMessage(QStringLiteral("Cut connection failed: no schematic is open"), 5000);
+                        return false;
+                    }
+                    const auto cellId = cellIt->first;
+                    const auto netIt = cellIt->second.nets.find(netId);
+                    if (netIt == cellIt->second.nets.end()) {
+                        statusBar()->showMessage(
+                            QStringLiteral("Cut connection failed: the wire is no longer part of this net"), 5000);
+                        return false;
+                    }
+                    const auto originalName = QString::fromStdString(netIt->second.name);
+                    std::vector<openvlsi::SchematicNetBranch> branches;
+                    std::optional<SchematicNetRoute> oldRoute;
+                    if (const auto cellRoutes = schematicRouteCache_.find(cellId);
+                        cellRoutes != schematicRouteCache_.end()) {
+                        if (const auto netRoute = cellRoutes->second.find(netId);
+                            netRoute != cellRoutes->second.end()) {
+                            oldRoute = netRoute->second;
+                            for (const auto &branch : netRoute->second.branches)
+                                branches.push_back({branch.fromPin, branch.toPin});
+                        }
+                    }
+                    openvlsi::SchematicNetSplitResult split;
+                    bool changed = false;
+                    try {
+                        project_->execute("cut schematic connection", [&](openvlsi::Project &project) {
+                            split = openvlsi::splitSchematicNet(project, cellId, netId, fromPin, toPin, branches);
+                            if (!split.changed)
+                                return;
+                            changed = true;
+                            updateAutomaticNetLabelPositions(project);
+                        });
+                    } catch (const openvlsi::ProjectError &error) {
+                        statusBar()->showMessage(
+                            QStringLiteral("Cut connection failed: %1")
+                                .arg(QString::fromStdString(error.what())),
+                            5000);
+                        return false;
+                    }
+                    if (!changed) {
+                        statusBar()->showMessage(
+                            QStringLiteral("Cut connection failed: the wire branch is no longer part of this net"),
+                            5000);
+                        return false;
+                    }
+                    const auto routeMatches = [](const SchematicBranchRoute &route,
+                                                 const std::vector<openvlsi::SchematicNetBranch> &kept) {
+                        for (const auto &branch : kept) {
+                            if ((route.fromPin == branch.fromPin && route.toPin == branch.toPin) ||
+                                (route.fromPin == branch.toPin && route.toPin == branch.fromPin))
+                                return true;
+                        }
+                        return false;
+                    };
+                    if (oldRoute) {
+                        std::vector<SchematicBranchRoute> originalRoutes;
+                        std::vector<SchematicBranchRoute> newRoutes;
+                        for (const auto &route : oldRoute->branches) {
+                            if (routeMatches(route, split.originalBranches))
+                                originalRoutes.push_back(route);
+                            else if (routeMatches(route, split.newBranches))
+                                newRoutes.push_back(route);
+                        }
+                        if (split.originalRemoved)
+                            schematicRouteCache_[cellId].erase(netId);
+                        else
+                            schematicRouteCache_[cellId][netId].branches = std::move(originalRoutes);
+                        if (split.newNetId != 0)
+                            schematicRouteCache_[cellId][split.newNetId].branches = std::move(newRoutes);
+                    }
+                    const auto &updatedCell = project_->project().schematicCells.at(cellId);
+                    if (split.newNetId != 0) {
+                        const auto newName = QString::fromStdString(updatedCell.nets.at(split.newNetId).name);
+                        statusBar()->showMessage(
+                            QStringLiteral("Cut connection: split net into %1 (%2 pins) and %3 (%4 pins)")
+                                .arg(originalName)
+                                .arg(static_cast<int>(split.originalPins.size()))
+                                .arg(newName)
+                                .arg(static_cast<int>(split.newPins.size())),
+                            5000);
+                    } else if (split.originalRemoved) {
+                        statusBar()->showMessage(
+                            QStringLiteral("Cut connection: net %1 disconnected (%2 pins unconnected)")
+                                .arg(originalName)
+                                .arg(static_cast<int>(split.disconnectedPins.size())),
+                            5000);
+                    } else {
+                        statusBar()->showMessage(
+                            QStringLiteral("Cut connection: %1 pin(s) disconnected; %2 remains")
+                                .arg(static_cast<int>(split.disconnectedPins.size()))
+                                .arg(originalName),
+                            5000);
+                    }
+                    refreshProject();
+                    return true;
+                });
             schematicCanvas_->setNetLabelMovedCallback(
                 [this](openvlsi::ObjectId netId, const openvlsi::NetLabelAnchor &anchor, QPointF position) {
                     if (!project_)

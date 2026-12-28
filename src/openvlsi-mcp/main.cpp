@@ -1,6 +1,7 @@
 #include "openvlsilib/agent_api.hpp"
 #include "openvlsilib/connectivity.hpp"
 #include "openvlsilib/core.hpp"
+#include "openvlsilib/diagnostics.hpp"
 #include "openvlsilib/drc.hpp"
 #include "openvlsilib/implementation.hpp"
 #include "openvlsilib/interchange.hpp"
@@ -918,8 +919,9 @@ json helpJson(const std::string &requestedTopic) {
            json::array({"schematic_create_systemverilog", "schematic_set_text", "schematic_hdl_ports",
                         "schematic_add_hdl_instance", "simulation_create", "simulation_run", "simulation_result",
                         "implementation_create", "implementation_update", "implementation_prepare",
-                        "implementation_map", "implementation_run", "implementation_status", "implementation_log",
-                        "implementation_import_layout", "implementation_export_gds", "lvs_run", "drc_run"})},
+                        "implementation_map", "implementation_run", "implementation_status",
+                        "implementation_top_level_pins", "implementation_log", "implementation_import_layout",
+                        "implementation_export_gds", "lvs_run", "drc_run"})},
           {"steps",
            json::array({"schematic_create_systemverilog(name=\"top\", text=\"module top(...); ... endmodule\") for RTL",
                         "schematic_create_systemverilog(name=\"top_tb\", text=\"...\") for a self-checking or "
@@ -940,9 +942,10 @@ json helpJson(const std::string &requestedTopic) {
                       "and stream a merged GDS."},
           {"tools",
            json::array({"implementation_create", "implementation_update", "implementation_list",
-                        "implementation_status", "implementation_toolchain", "implementation_prepare",
-                        "implementation_map", "implementation_run", "implementation_log", "implementation_cancel",
-                        "implementation_import_layout", "implementation_export_gds", "implementation_delete"})},
+                        "implementation_status", "implementation_top_level_pins", "implementation_toolchain",
+                        "implementation_prepare", "implementation_map", "implementation_run", "implementation_log",
+                        "implementation_cancel", "implementation_import_layout", "implementation_export_gds",
+                        "implementation_delete"})},
           {"notes", json::array({"Stages: elaboration, synthesis, floorplan, placement, cts, routing, final.",
                                  "implementation_run defaults to synthesis through final; use from/to to "
                                  "run one stage or resume from a checkpoint.",
@@ -1045,6 +1048,8 @@ json buildJson(const std::filesystem::path &executablePath) {
             {"build_time", info.buildTime},
             {"build_type", info.buildType},
             {"executable", executablePath.string()},
+            {"build_targets",
+             {{"gui", info.hasGui}, {"python", info.hasPython}, {"openroad", info.hasOpenroad}}},
             {"features", info.features}};
 }
 
@@ -1308,86 +1313,6 @@ json experimentPointJson(const openvlsi::ExperimentPoint &point) {
     for (const auto &measurement : point.result.measurements)
         result["measurements"].push_back(measurementResultJson(measurement));
     return result;
-}
-
-json doctorJson(const std::filesystem::path &executablePath) {
-    const auto python = openvlsi::reportPythonExecutable();
-    const auto runner = openvlsi::reportRunnerScriptPath(executablePath);
-    const auto commandAvailable = [](const std::string &program) {
-        openvlsi::ProcessOptions options;
-        options.arguments = {program, "--version"};
-        options.timeoutSeconds = 10;
-        const auto result = openvlsi::runProcess(options);
-        return result.started && result.exitCode == 0;
-    };
-    const auto pythonAvailable = !python.empty() && commandAvailable(python);
-    const auto ngspiceAvailable = commandAvailable("ngspice");
-    const auto ngspiceLibrary = openvlsi::ngspiceLibraryAvailable();
-
-    const auto roots = openvlsi::defaultPdkRoots();
-    const auto pdks = openvlsi::discoverPdks(roots);
-    json pdkArray = json::array();
-    json simulationLibraries = json::array();
-    json readyPdks = json::array();
-    bool pdksReady = false;
-    bool allPdksReady = !pdks.empty();
-    for (const auto &pdk : pdks) {
-        pdkArray.push_back(openvlsi::pdkInfoJson(pdk, false));
-        pdksReady = pdksReady || pdk.simulationReady;
-        allPdksReady = allPdksReady && pdk.simulationReady;
-        if (pdk.simulationReady)
-            readyPdks.push_back(pdk.id);
-        for (const auto &file : pdk.modelFiles) {
-            simulationLibraries.push_back(
-                {{"pdk", pdk.id}, {"version", pdk.version}, {"path", file.path.string()}, {"sections", file.sections}});
-        }
-    }
-
-    std::vector<std::string> timingLibraries;
-    for (const auto &root : roots) {
-        std::error_code status;
-        if (!std::filesystem::is_directory(root, status) || status)
-            continue;
-        for (std::filesystem::recursive_directory_iterator it(root, status), end; !status && it != end;
-             it.increment(status)) {
-            if (it.depth() > 8) {
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (!it->is_regular_file())
-                continue;
-            const auto filename = it->path().filename().string();
-            if (!filename.ends_with(".lib") && !filename.ends_with(".lib.gz"))
-                continue;
-            if (it->path().string().find("/implementation/common/lib/") == std::string::npos)
-                continue;
-            timingLibraries.push_back(it->path().string());
-            if (timingLibraries.size() >= 50)
-                break;
-        }
-        if (timingLibraries.size() >= 50)
-            break;
-    }
-
-    std::vector<std::string> rootStrings;
-    for (const auto &root : roots)
-        rootStrings.push_back(root.string());
-
-    return {{"build", buildJson(executablePath)},
-            {"python", python},
-            {"python_available", pythonAvailable},
-            {"report_runner", runner.string()},
-            {"report_runner_available", !runner.empty()},
-            {"ngspice_executable_available", ngspiceAvailable},
-            {"ngspice_library_available", ngspiceLibrary},
-            {"pdk_roots", std::move(rootStrings)},
-            {"pdks", std::move(pdkArray)},
-            {"pdks_ready", pdksReady},
-            {"all_pdks_ready", allPdksReady},
-            {"ready_pdks", std::move(readyPdks)},
-            {"simulation_model_libraries", std::move(simulationLibraries)},
-            {"timing_libraries", std::move(timingLibraries)},
-            {"ok", pythonAvailable && !runner.empty() && (ngspiceAvailable || ngspiceLibrary)}};
 }
 
 openvlsi::ObjectId resolveLayoutCell(const openvlsi::Project &project, const json &arguments, const char *key = "cell") {
@@ -1825,11 +1750,17 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
         config.ioHorizontalLayers = parseSignalListValue(arguments.at("io_horizontal_layers"), "io_horizontal_layers");
     if (has("io_vertical_layers"))
         config.ioVerticalLayers = parseSignalListValue(arguments.at("io_vertical_layers"), "io_vertical_layers");
-    if (has("macros")) {
+    // Clear existing placements before applying replacements from the same call
+    // so `clear_macros`/`clear_pins` are deterministic regardless of JSON key
+    // order. Supplying `macros`/`pins` replaces the whole list through the
+    // shared core helpers; a clear flag alone empties it.
+    if (optionalBoolean(arguments, "clear_macros", false))
         config.macros.clear();
+    if (has("macros")) {
         const auto &macros = arguments.at("macros");
         if (!macros.is_array())
             throw ToolError("Argument 'macros' must be an array.");
+        std::vector<openvlsi::ImplementationMacroPlacement> placements;
         for (const auto &entry : macros) {
             if (!entry.is_object())
                 throw ToolError("Each macro entry must be an object.");
@@ -1838,11 +1769,27 @@ void applyImplementationConfigJson(openvlsi::ImplementationConfig &config, const
             macro.x = coordinateValue(requiredValue(entry, "x"), "macro x");
             macro.y = coordinateValue(requiredValue(entry, "y"), "macro y");
             macro.orientation = optionalString(entry, "orientation", "r0");
-            config.macros.push_back(std::move(macro));
+            placements.push_back(std::move(macro));
         }
+        openvlsi::replaceImplementationMacros(config, placements);
     }
-    if (optionalBoolean(arguments, "clear_macros", false))
-        config.macros.clear();
+    if (optionalBoolean(arguments, "clear_pins", false))
+        config.pins.clear();
+    if (has("pins")) {
+        const auto &pins = arguments.at("pins");
+        if (!pins.is_array())
+            throw ToolError("Argument 'pins' must be an array.");
+        std::vector<openvlsi::ImplementationPinPlacement> placements;
+        for (const auto &entry : pins) {
+            if (!entry.is_object())
+                throw ToolError("Each pin entry must be an object.");
+            openvlsi::ImplementationPinPlacement placement;
+            placement.pin = requiredString(entry, "pin");
+            placement.side = requiredString(entry, "side");
+            placements.push_back(std::move(placement));
+        }
+        openvlsi::replaceImplementationPinPlacements(config, placements);
+    }
     if (has("timing_driven"))
         config.timingDriven = optionalBoolean(arguments, "timing_driven", config.timingDriven);
     if (has("routability_driven"))
@@ -2277,7 +2224,7 @@ class OpenVLSIMcpServer {
     }
 
     json doctorWithChecks(const json &arguments) const {
-        auto result = doctorJson(executablePath_);
+        auto result = openvlsi::doctorReport(executablePath_).json;
         if (!startupWarning_.empty())
             result["startup_warning"] = startupWarning_;
         if (!session_)
@@ -2292,21 +2239,10 @@ class OpenVLSIMcpServer {
             schematicId = project.simulations.at(simulation).schematic;
         }
 
-        std::set<std::string> pdkIds;
-        const auto collectPdk = [&](const std::string &pdk) {
-            if (!pdk.empty() && pdk != openvlsi::genericPdkId && pdk != "generic")
-                pdkIds.insert(pdk);
-        };
-        for (const auto &[_, cell] : project.schematicCells)
-            collectPdk(cell.pdk);
-        for (const auto &[_, cell] : project.layoutCells)
-            collectPdk(cell.pdk);
-        for (const auto &[_, procedural] : project.proceduralLayouts)
-            collectPdk(procedural.pdk);
+        const auto pdkIds = openvlsi::projectPdkIds(project);
 
         if (schematicId != 0) {
             const auto &cell = project.schematicCells.at(schematicId);
-            collectPdk(cell.pdk);
             std::vector<std::string> notes;
             const auto netlist = openvlsi::buildSimulationNetlist(project, schematicId, &notes);
             json checks = json::array();
@@ -2347,58 +2283,26 @@ class OpenVLSIMcpServer {
             result["model_checks"] = std::move(checks);
             result["model_paths_ok"] = allPresent;
             result["netlist_notes"] = notes;
-            if (!allPresent)
+            if (!allPresent) {
                 result["ok"] = false;
+                const auto message =
+                    "Schematic '" + cell.name + "' references missing model/include files; see model_checks";
+                result["warnings"].push_back(message);
+                result["blocked_reasons"].push_back("simulation_models: " + message);
+            }
         }
 
         if (!pdkIds.empty()) {
             const bool probe = optionalBoolean(arguments, "probe", false);
-            json checks = json::array();
-            bool allReady = true;
-            std::string missingSummary;
-            for (const auto &id : pdkIds) {
-                const auto matches = openvlsi::findPdks(id);
-                if (matches.empty()) {
-                    allReady = false;
-                    if (!missingSummary.empty())
-                        missingSummary += "; ";
-                    missingSummary += id + ": OpenVLSI PDK package is not installed";
-                    checks.push_back(
-                        {{"id", id}, {"simulation_ready", false}, {"missing", {"PDK package not installed"}}});
-                    continue;
-                }
-                for (const auto &pdk : matches) {
-                    auto item = openvlsi::pdkInfoJson(pdk, false);
-                    allReady = allReady && pdk.simulationReady;
-                    if (probe) {
-                        const auto probeResult = openvlsi::probePdk(pdk);
-                        item["probe"] = {{"attempted", probeResult.attempted},
-                                         {"ok", probeResult.ok},
-                                         {"summary", probeResult.summary},
-                                         {"log", probeResult.log}};
-                        allReady = allReady && probeResult.ok;
-                        if (!probeResult.ok && !probeResult.summary.empty()) {
-                            if (!missingSummary.empty())
-                                missingSummary += "; ";
-                            missingSummary += id + ": " + probeResult.summary;
-                        }
-                    }
-                    if (!pdk.simulationReady) {
-                        for (const auto &missing : pdk.missing) {
-                            if (!missingSummary.empty())
-                                missingSummary += "; ";
-                            missingSummary += id + ": " + missing;
-                        }
-                    }
-                    checks.push_back(std::move(item));
-                }
-            }
-            result["pdk_checks"] = std::move(checks);
-            result["pdk_ready"] = allReady;
-            if (!allReady) {
+            const auto pdkChecks = openvlsi::checkDoctorPdks(pdkIds, probe);
+            result["pdk_checks"] = pdkChecks.checks;
+            result["pdk_ready"] = pdkChecks.ready;
+            if (!pdkChecks.ready) {
                 result["ok"] = false;
-                result["pdk_hint"] = "The project PDK is not simulation-ready: " + missingSummary +
+                result["pdk_hint"] = "The project PDK is not simulation-ready: " + pdkChecks.missingSummary +
                                      ". Run pdk_info with probe=true after installing the missing package.";
+                result["warnings"].push_back(result["pdk_hint"]);
+                result["blocked_reasons"].push_back("project_pdk: " + pdkChecks.missingSummary);
             }
         }
         return result;
@@ -2925,7 +2829,8 @@ class OpenVLSIMcpServer {
             json suggested = json::array();
             if (result.state != openvlsi::JobState::succeeded) {
                 summary["hint"] =
-                    "Inspect netlist, trace_details, and available_signals; run openvlsi_doctor to check ngspice/PDK paths.";
+                    "Inspect netlist, trace_details, and available_signals; run openvlsi_doctor to check external "
+                    "tools (tools/capabilities, ngspice, iverilog, vvp) and PDK paths.";
                 suggested.push_back(
                     {{"tool", "schematic_validate"}, {"arguments", {{"schematic", schematic->second.name}}}});
                 suggested.push_back({{"tool", "openvlsi_doctor"}, {"arguments", {{"schematic", schematic->second.name}}}});
@@ -5157,6 +5062,12 @@ class OpenVLSIMcpServer {
             const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
             return openvlsi::implementationRunJson(session.project().implementationRuns.at(runId));
         }
+        if (name == "implementation_top_level_pins") {
+            const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
+            const auto &run = session.project().implementationRuns.at(runId);
+            const auto pins = openvlsi::implementationTopLevelPins(session.project(), run, projectRootPath());
+            return {{"ok", pins.ok}, {"pins", pins.pins}, {"error", pins.error}};
+        }
         if (name == "implementation_run") {
             const auto runId = resolveImplementationRun(session.project(), requiredValue(arguments, "run"));
             auto &run = session.project().implementationRuns.at(runId);
@@ -5413,7 +5324,8 @@ class OpenVLSIMcpServer {
             return result;
         };
         tools.push_back(tool_builder("openvlsi_version")
-                            .with_description("Return the OpenVLSI build fingerprint and feature flags.")
+                            .with_description("Return the OpenVLSI build fingerprint, enabled optional targets "
+                                              "(gui/python/openroad), and feature flags.")
                             .build());
         tools.push_back(tool_builder("pdk_info")
                             .with_description("Inspect OpenVLSI PDK packages, ngspice models, OSDI setup, and sections.")
@@ -5483,8 +5395,10 @@ class OpenVLSIMcpServer {
                             .build());
         tools.push_back(
             tool_builder("openvlsi_doctor")
-                .with_description("Inspect ngspice, Python, report-runner, PDK readiness/model libraries, "
-                                  "and optional schematic/simulation includes.")
+                .with_description("Inspect external tools and capability readiness (ngspice, Python, "
+                                  "report-runner, iverilog, vvp, yosys, klayout, openvlsi-openroad), PDK "
+                                  "readiness/model libraries, and optional schematic/simulation includes. Reports "
+                                  "tools, capabilities, warnings, blocked_reasons, and summary.")
                 .with_string_param("schematic", "Optional schematic to validate includes", false)
                 .with_string_param("simulation", "Optional simulation whose schematic includes to validate", false)
                 .with_boolean_param("probe", "Run a minimal transistor load check for the project PDK", false)
@@ -6201,8 +6115,11 @@ class OpenVLSIMcpServer {
             R"("site":{"type":"string"},"die_area":{"type":["array","object"]},"core_area":{"type":["array","object"]},)"
             R"("io_horizontal_layers":{"type":["array","string"]},"io_vertical_layers":{"type":["array","string"]},)"
             R"("macros":{"type":"array","items":{"type":"object","properties":{"cell":{"type":"string"},)"
-            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
+            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string","description":"Macro orientation; default r0. One of r0, r90, r180, r270, mx, my, mx90, or my90 (case-insensitive)."}},)"
             R"("required":["cell","x","y"]}},)"
+            R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
+            R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"
+            R"("required":["pin","side"]}},"clear_pins":{"type":"boolean"},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"
@@ -6213,7 +6130,7 @@ class OpenVLSIMcpServer {
             "implementation_update",
             "Update an implementation run's configuration and invalidate downstream stage checkpoints.",
             R"({"type":"object","properties":{"run":{"type":["string","integer"]},)"
-            R"("from":{"type":"string","description":"First invalidated stage; default elaboration"},)"
+            R"("from":{"type":"string","description":"First invalidated stage; default elaboration. Use floorplan or earlier when changing pins or macros."},)"
             R"("top":{"type":"string"},"pdk":{"type":"string"},"stack":{"type":"string"},)"
             R"("sources":{"type":["array","string"],"items":{"type":"string"}},)"
             R"("source_cells":{"type":"array","items":{}},"sdc":{"type":"string"},"corner":{"type":"string"},)"
@@ -6224,8 +6141,11 @@ class OpenVLSIMcpServer {
             R"("clear_die_area":{"type":"boolean"},"clear_core_area":{"type":"boolean"},)"
             R"("io_horizontal_layers":{"type":["array","string"]},"io_vertical_layers":{"type":["array","string"]},)"
             R"("macros":{"type":"array","items":{"type":"object","properties":{"cell":{"type":"string"},)"
-            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string"}},)"
+            R"("x":{"type":"integer"},"y":{"type":"integer"},"orientation":{"type":"string","description":"Macro orientation; default r0. One of r0, r90, r180, r270, mx, my, mx90, or my90 (case-insensitive)."}},)"
             R"("required":["cell","x","y"]}},"clear_macros":{"type":"boolean"},)"
+            R"("pins":{"type":"array","items":{"type":"object","properties":{"pin":{"type":"string"},)"
+            R"("side":{"type":"string","enum":["left","right","top","bottom"]}},)"
+            R"("required":["pin","side"]}},"clear_pins":{"type":"boolean"},)"
             R"("timing_driven":{"type":"boolean"},"routability_driven":{"type":"boolean"},)"
             R"("cts_enabled":{"type":"boolean"},"cts_root_buffer":{"type":"string"},)"
             R"("cts_buffers":{"type":["array","string"]},)"
@@ -6237,6 +6157,12 @@ class OpenVLSIMcpServer {
                             .build());
         tools.push_back(tool_builder("implementation_status")
                             .with_description("Return stage states, metrics, artifacts, and tool versions for a run.")
+                            .with_string_param("run", "Implementation run name or id")
+                            .build());
+        tools.push_back(tool_builder("implementation_top_level_pins")
+                            .with_description("Resolve a run's top-level pin names from its mapped netlist, "
+                                              "prepared RTL, or configured RTL sources, flattening buses, without "
+                                              "changing or saving the project.")
                             .with_string_param("run", "Implementation run name or id")
                             .build());
         tools.push_back(tool_builder("implementation_toolchain")

@@ -1,0 +1,37 @@
+digraph NightlyHardening {
+  graph [
+    goal="Find and fix one small, high-value gap in OpenVLSI (correctness, tests, docs/code drift, or build hygiene) and verify it with deterministic gates.",
+    on_failure="exit"
+  ]
+
+  start  [shape=Mdiamond, label="Start"]
+  exit   [shape=Msquare, label="Exit", max_visits=10]
+
+  setup [
+    label="Setup checkout",
+    script="set -euo pipefail; git submodule update --init --recursive; OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi-cli openvlsi-mcp",
+    timeout="45m",
+    max_retries=0
+  ]
+
+  implement [
+    label="Implement with OpenCode",
+    backend="acp",
+    acp.command="opencode acp",
+    prompt="@prompts/implement.md",
+    timeout="60m",
+    max_visits=3
+  ]
+
+  verify [
+    label="Verify build and tests",
+    script="set -euo pipefail; OPENVLSI_ENABLE_OPENROAD=0 xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp; xmake run doctest; python3 tests/mcp_tools_smoke.py; PYTHONPATH=python python3 tests/openvlsipy_sim_tests.py; python3 tests/openvlsipy_report_runner_tests.py",
+    timeout="45m",
+    max_retries=0,
+    max_visits=3
+  ]
+
+  start -> setup -> implement -> verify
+  verify -> implement [label="Fix", condition="outcome=failed", weight=10]
+  verify -> exit      [label="Pass"]
+}

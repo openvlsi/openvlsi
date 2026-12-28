@@ -64,6 +64,11 @@ class ImplementationUiController {
     openvlsi::ObjectId activeRunId() const { return activeRunId_; }
     const openvlsi::ImplementationRun *activeRun() const;
 
+    // Top-level pins for the active run. Reuses the last lookup while none of
+    // the inputs read by implementationTopLevelPins() has changed; returns an
+    // unsuccessful result when no project or active run is selected.
+    openvlsi::ImplementationTopPins activeRunTopLevelPins();
+
     void setActiveRunId(openvlsi::ObjectId id);
     void run(openvlsi::ImplementationStage from, openvlsi::ImplementationStage to);
     void exportMapped(openvlsi::ObjectId runId, const QString &destination);
@@ -139,6 +144,7 @@ class ImplementationUiController {
     std::function<bool()> beforeRun_;
     std::vector<std::function<void(openvlsi::ImplementationStage, const QString &)>> logListeners_;
     std::map<int, PreviewCacheEntry> previewCache_;
+    openvlsi::ImplementationTopPinsCache topPinsCache_;
 };
 
 class ImplementationPage : public QWidget {
@@ -241,6 +247,16 @@ class ImplementationPage : public QWidget {
     void refreshStageForm();
     void updateStageActions();
     void applyStageForm();
+    struct PinPositionRow {
+        std::string pin;
+        std::string side;
+        bool missing = false;
+    };
+    void refreshPinPositions();
+    void populatePinTable();
+    void updatePinControls();
+    void moveSelectedPin(int delta);
+    void resetPinPositions();
     void refreshProperties();
     void refreshOutline();
     void refreshIpLibraries();
@@ -327,6 +343,13 @@ class ImplementationPage : public QWidget {
     QCheckBox *antennaRepairCheck_ = nullptr;
     QSpinBox *threadsSpin_ = nullptr;
     QSpinBox *timeoutSpin_ = nullptr;
+    QTableWidget *pinTable_ = nullptr;
+    QPushButton *pinUpButton_ = nullptr;
+    QPushButton *pinDownButton_ = nullptr;
+    QPushButton *pinResetButton_ = nullptr;
+    QLabel *pinStatusLabel_ = nullptr;
+    std::vector<PinPositionRow> pinRows_;
+    bool pinListAvailable_ = false;
     QPushButton *applyStageButton_ = nullptr;
     QPushButton *cancelStageButton_ = nullptr;
     QPushButton *runAllButton_ = nullptr;

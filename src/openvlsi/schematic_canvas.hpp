@@ -40,6 +40,10 @@ class SchematicCanvas : public QGraphicsView {
     virtual void setSymbolContextMenuCallback(std::function<void(openvlsi::ObjectId, const QPoint &globalPos)> callback) = 0;
     virtual void setDeleteCallback(std::function<void(std::vector<openvlsi::ObjectId>)> callback) = 0;
     virtual void setDisconnectCallback(std::function<void(openvlsi::ObjectId)> callback) = 0;
+    // Invoked when the selected wire branch is cut. Returns true when the cut
+    // was applied so the canvas clears the selection, or false to keep it.
+    virtual void setCutConnectionCallback(
+        std::function<bool(openvlsi::ObjectId, openvlsi::ObjectId, openvlsi::ObjectId)> callback) = 0;
     virtual void
     setNetLabelMovedCallback(std::function<void(openvlsi::ObjectId, const openvlsi::NetLabelAnchor &, QPointF)> callback) = 0;
     virtual void setNetLabelActivatedCallback(std::function<void(openvlsi::ObjectId)> callback) = 0;

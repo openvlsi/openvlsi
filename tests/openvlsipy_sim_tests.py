@@ -1,11 +1,22 @@
-"""Tests for the pure-Python simulation result and metrics API."""
+"""Tests for the pure-Python simulation result and metrics API.
+
+Run from the repository root with no PYTHONPATH setup:
+
+    python3 tests/openvlsipy_sim_tests.py
+"""
 
 from __future__ import annotations
 
 import json
 import math
 from pathlib import Path
+import sys
 import tempfile
+
+from _support import REPO_ROOT
+
+if str(REPO_ROOT / "python") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "python"))
 
 import openvlsipy_sim as sim
 

@@ -642,6 +642,11 @@ NB_MODULE(openvlsipy, module) {
         .def_rw("y", &ImplementationMacroPlacement::y)
         .def_rw("orientation", &ImplementationMacroPlacement::orientation);
 
+    nb::class_<ImplementationPinPlacement>(module, "ImplementationPinPlacement")
+        .def(nb::init<>())
+        .def_rw("pin", &ImplementationPinPlacement::pin)
+        .def_rw("side", &ImplementationPinPlacement::side);
+
     nb::class_<ImplementationConfig>(module, "ImplementationConfig")
         .def(nb::init<>())
         .def_rw("name", &ImplementationConfig::name)
@@ -661,6 +666,7 @@ NB_MODULE(openvlsipy, module) {
         .def_rw("io_horizontal_layers", &ImplementationConfig::ioHorizontalLayers)
         .def_rw("io_vertical_layers", &ImplementationConfig::ioVerticalLayers)
         .def_rw("macros", &ImplementationConfig::macros)
+        .def_rw("pins", &ImplementationConfig::pins)
         .def_rw("placement_density", &ImplementationConfig::placementDensity)
         .def_rw("timing_driven", &ImplementationConfig::timingDriven)
         .def_rw("routability_driven", &ImplementationConfig::routabilityDriven)
@@ -722,6 +728,11 @@ NB_MODULE(openvlsipy, module) {
         .def_prop_ro("completed_stage",
                      [](const ImplementationExecutionResult &result) { return result.completedStage; })
         .def_prop_ro("diagnostics", [](const ImplementationExecutionResult &result) { return result.diagnostics; });
+
+    nb::class_<ImplementationTopPins>(module, "ImplementationTopPins")
+        .def_ro("ok", &ImplementationTopPins::ok)
+        .def_ro("pins", &ImplementationTopPins::pins)
+        .def_ro("error", &ImplementationTopPins::error);
 
     nb::class_<LayoutCell>(module, "LayoutCell")
         .def(nb::init<>())
@@ -1529,6 +1540,17 @@ NB_MODULE(openvlsipy, module) {
                 return imported.layout;
             },
             nb::arg("run_id"), nb::arg("project_root"), nb::arg("layout_name") = "", nb::arg("replace") = false)
+        .def(
+            "implementation_top_level_pins",
+            [](const Project &project, ObjectId runId, const std::string &projectRoot) {
+                const auto *run = findImplementationRun(project, runId);
+                if (!run)
+                    throw ProjectError("openvlsipy.implementation", "Implementation run does not exist");
+                const auto root =
+                    projectRoot.empty() ? std::filesystem::current_path() : std::filesystem::path(projectRoot);
+                return implementationTopLevelPins(project, *run, root);
+            },
+            nb::arg("run_id"), nb::arg("project_root") = "")
         .def("next_id", &Project::nextId)
         .def("validate", [](const Project &project) { return project.validate().size(); })
         .def("diagnostics", [](const Project &project) { return project.validate(); })
