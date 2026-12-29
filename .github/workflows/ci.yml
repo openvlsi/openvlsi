@@ -16,39 +16,23 @@ jobs:
       - name: Install dependencies
         run: sudo scripts/install-deps-linux.sh
       - name: Verify build fingerprint
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: bash scripts/check-build-fingerprint.sh
-      - name: Configure preflight
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
-        run: bash scripts/preflight.sh --strict
+      - name: Configure
+        run: xmake f -y -m release --openroad=n --gui=y --python=n
       - name: Build
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
       - name: Documentation parity
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: python3 tests/docs_parity_test.py
       - name: Fast test suite
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake test
       - name: External-tool test suite
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake test-external
       - name: UI smoke test
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: |
           python3 -m venv /tmp/openvlsi-ui-venv
           /tmp/openvlsi-ui-venv/bin/pip install -r tests/ui/requirements.txt
           /tmp/openvlsi-ui-venv/bin/python tests/ui/smoke.py
       - name: Package smoke test
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
         run: xmake pack -f targz --autobuild=n -o dist
       - run: python3 -m pip install -r docs/requirements.txt
       - run: sphinx-build -b html docs docs/_build -W --keep-going

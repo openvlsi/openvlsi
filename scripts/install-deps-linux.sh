@@ -10,10 +10,6 @@
 #   scripts/install-deps-linux.sh --print       print all packages (one line)
 #   scripts/install-deps-linux.sh --print-build print build packages (one line)
 #   scripts/install-deps-linux.sh --print-test  print test tool packages (one line)
-#   scripts/install-deps-linux.sh --package-for <pkg-config-module>
-#                                               print the package providing a
-#                                               pkg-config module (used by
-#                                               scripts/preflight.sh for hints)
 set -euo pipefail
 
 # Packages needed to configure and build openvlsilib and its interfaces.
@@ -55,52 +51,10 @@ Options:
   --print                   Print all packages on one line.
   --print-build             Print build packages on one line.
   --print-test              Print test tool packages on one line.
-  --package-for <module>    Print the package that provides a pkg-config module.
   -h, --help                Show this help.
 
 For macOS and Windows see docs/developer/building.md.
 EOF
-}
-
-package_for() {
-    case "$1" in
-        toml++|tomlplusplus)
-            printf '%s\n' "libtomlplusplus-dev"
-            ;;
-        spdlog)
-            printf '%s\n' "libspdlog-dev"
-            ;;
-        nlohmann_json)
-            printf '%s\n' "nlohmann-json3-dev"
-            ;;
-        simdjson)
-            printf '%s\n' "libsimdjson-dev"
-            ;;
-        openssl)
-            printf '%s\n' "libssl-dev"
-            ;;
-        zlib)
-            printf '%s\n' "zlib1g-dev"
-            ;;
-        libcurl|curl)
-            printf '%s\n' "libcurl4-openssl-dev"
-            ;;
-        ngspice|libngspice)
-            printf '%s\n' "libngspice0-dev"
-            ;;
-        Qt6Widgets|Qt6Gui|Qt6Core)
-            printf '%s\n' "qt6-base-dev"
-            ;;
-        Qt6Svg|Qt6SvgWidgets)
-            printf '%s\n' "qt6-svg-dev"
-            ;;
-        Qt6WebSockets)
-            printf '%s\n' "qt6-websockets-dev"
-            ;;
-        *)
-            return 1
-            ;;
-    esac
 }
 
 build_only=0
@@ -121,16 +75,6 @@ while [[ $# -gt 0 ]]; do
         --print-test)
             printf '%s\n' "${test_tool_packages[*]}"
             exit 0
-            ;;
-        --package-for)
-            if [[ $# -lt 2 ]]; then
-                echo "error: --package-for requires a pkg-config module name" >&2
-                exit 2
-            fi
-            if package_for "$2"; then
-                exit 0
-            fi
-            exit 1
             ;;
         -h|--help)
             usage

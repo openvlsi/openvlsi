@@ -11,9 +11,8 @@ and `openvlsipy` are interfaces to that core.
 git submodule update --init --recursive
 
 # Build headless targets without OpenROAD, the Qt GUI, or Python bindings
-# (fast path for routine work). Run scripts/preflight.sh if configure fails.
-export OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0
-xmake f -m debug -y
+# (fast path for routine work).
+xmake f -m debug -y --openroad=n --gui=n --python=n
 xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 
 # Tests (fast suite: doctest + headless Python smoke, no external tools)
@@ -35,9 +34,9 @@ the build directory from `OPENVLSI_BUILD_DIR` or
 `SKIP:` lines.
 
 - For routine work disable the optional components with
-  `OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0`
-  unless the change specifically touches `openroad_sdk`/`openvlsi-openroad`,
-  the Qt GUI, or the Python bindings.
+  `xmake f --openroad=n --gui=n --python=n` (cached xmake options) unless the
+  change specifically touches `openroad_sdk`/`openvlsi-openroad`, the Qt GUI,
+  or the Python bindings.
 - Format C++ with `xmake format`.
 - Adding or renaming a CLI command, MCP tool, or openvlsipy export requires
   updating `docs/developer/capabilities.md` and the matching `docs/user/` page

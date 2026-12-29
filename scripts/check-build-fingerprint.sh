@@ -23,9 +23,6 @@ fi
 
 # The check runs headless and must not inherit an explicit override.
 unset OPENVLSI_BUILD_TIME
-export OPENVLSI_ENABLE_OPENROAD=0
-export OPENVLSI_BUILD_GUI=0
-export OPENVLSI_BUILD_PYTHON=0
 
 # Save xmake.lua's original timestamp and restore it on exit so local runs do
 # not leave the checkout modified.
@@ -83,7 +80,7 @@ read_fingerprint() {
 fingerprint_before="$(read_fingerprint)"
 
 configure_first_log=""
-if ! configure_first_log="$("$xmake_bin" f -y -m release 2>&1)"; then
+if ! configure_first_log="$("$xmake_bin" f -y -m release --openroad=n --gui=n --python=n 2>&1)"; then
     echo "error: first xmake configure failed:" >&2
     printf '%s\n' "$configure_first_log" >&2
     exit 1
@@ -91,7 +88,7 @@ fi
 fingerprint_after_first="$(read_fingerprint)"
 
 configure_second_log=""
-if ! configure_second_log="$("$xmake_bin" f -y -m release 2>&1)"; then
+if ! configure_second_log="$("$xmake_bin" f -y -m release --openroad=n --gui=n --python=n 2>&1)"; then
     echo "error: second xmake configure failed:" >&2
     printf '%s\n' "$configure_second_log" >&2
     exit 1

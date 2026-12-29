@@ -37,6 +37,8 @@ Common prerequisites:
 - Qt 6 (Widgets, Gui, Core, Svg, SvgWidgets) for the `openvlsi` target
 - `libngspice`, `tomlplusplus`, `spdlog`, `nlohmann_json`, `simdjson`, OpenSSL,
   zlib, `libcurl`
+- Python 3 development files and `nanobind` for the optional `openvlsipy`
+  bindings
 - `clang-format` for `xmake format`
 - The bundled `agentsdk-cpp` submodule. Clone with `--recursive`, or run
   `git submodule update --init --recursive` after cloning. The SDK is linked
@@ -45,8 +47,7 @@ Common prerequisites:
 Set `OPENVLSI_OPENSSL_PREFIX` or `OPENVLSI_NGSPICE_PREFIX` to an installation
 prefix whose `include`/`lib` should be used when pkg-config metadata is
 unavailable, and `AGENTSDK_CPP_DIR` to point at an `agentsdk-cpp` checkout
-outside the submodule location. `scripts/preflight.sh` honors the same
-settings.
+outside the submodule location.
 
 `clipper2` is installed by xmake from source, so a broken distribution-provided
 Clipper2 archive cannot break the link.
@@ -108,74 +109,63 @@ Linux-only by default. Disable it on other platforms (the rest of OpenVLSI build
 normally):
 
 ```sh
-OPENVLSI_ENABLE_OPENROAD=0 xmake build openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+xmake f --openroad=n
+xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
-Force it on an unsupported host with `OPENVLSI_ENABLE_OPENROAD=1` only when you
-have provided a compatible `openvlsi-openroad` helper yourself.
+Force it on an unsupported host with `xmake f --openroad=y` only when you have
+provided a compatible `openvlsi-openroad` helper yourself.
 
-Optional targets can be disabled with `OPENVLSI_BUILD_GUI=0` and
-`OPENVLSI_BUILD_PYTHON=0`. Python bindings additionally accept
-`OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`, `OPENVLSI_PYTHON_LIBDIR`,
-`OPENVLSI_PYTHON_LIB`, and `NANOBIND_ROOT`. Configure warnings name those
-variables when a target is skipped; after configuration, the same decision is
-visible at runtime in `openvlsi-cli --version`, the MCP `openvlsi_version` tool,
-and the doctor `build.build_targets` object as
-`{"gui": bool, "python": bool, "openroad": bool}`.
+Optional targets are cached xmake options: `--gui` and `--python` default to
+enabled when their SDKs are found (pass `=n` to skip or `=y` to require them),
+and `--tracy` enables Tracy profiling for the GUI. With Tracy enabled, start the
+GUI with `OPENVLSI_TRACY_WAIT_CONNECT=1` and connect a profiler to
+`127.0.0.1:8086` to capture the startup zones before the window is constructed.
+Python bindings are enabled
+automatically when Python development files (discovered through pkg-config
+`python3-embed` or `python-<version>-embed.pc`) and a `nanobind` source package
+are found. The configured decision is visible at runtime in
+`openvlsi-cli --version`, the MCP `openvlsi_version` tool, and the doctor
+`build.build_targets` object as `{"gui": bool, "python": bool, "openroad": bool}`.
 
 ## Build
-
-Run the configure preflight first. It checks xmake, the C++20 compiler,
-pkg-config modules, and the optional components selected by the environment
-toggles; it is read-only and `--strict` exits non-zero when something required
-is missing.
-
-```sh
-scripts/preflight.sh --strict
-```
 
 Headless quick start (no OpenROAD/Bazel, no Qt GUI, no Python bindings):
 
 ```sh
-export OPENVLSI_ENABLE_OPENROAD=0 OPENVLSI_BUILD_GUI=0 OPENVLSI_BUILD_PYTHON=0
-xmake f -m debug -y
+xmake f -m debug -y --openroad=n --gui=n --python=n
 xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
-Enable optional components with their environment toggles. `xmake.lua` reads
-the toggles on every invocation, so pass them to the build command as well:
+Optional targets are normal cached xmake options; configure them once with
+`xmake f` and subsequent `xmake build` commands reuse the configuration:
 
-- **Qt desktop app** (requires Qt 6):
+- **Qt desktop app** (requires Qt 6; enabled automatically when Qt is found):
 
   ```sh
-  OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
-  OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi
+  xmake f -m debug -y --gui=y --openroad=n
+  xmake build -y openvlsi
   ```
 
-- **Python bindings** (requires Python headers and `nanobind`; configure
-  `OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`,
-  `OPENVLSI_PYTHON_LIBDIR`, `OPENVLSI_PYTHON_LIB`, and `NANOBIND_ROOT` as
-  needed):
+- **Python bindings** (requires Python development files and `nanobind`;
+  detected automatically when present):
 
   ```sh
-  OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
-  OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
+  xmake f -m debug -y --python=y --openroad=n
+  xmake build -y openvlsipy
   ```
 
 - **OpenROAD helper** (requires `bazelisk` or `bazel`; enabled by default on
   Linux):
 
   ```sh
-  OPENVLSI_ENABLE_OPENROAD=1 xmake f -m debug -y
-  OPENVLSI_ENABLE_OPENROAD=1 xmake build -y openvlsi-openroad
+  xmake f -m debug -y --openroad=y
+  xmake build -y openvlsi-openroad
   ```
 
-Full-feature release build (Linux, with Qt 6 and the OpenROAD helper). The
-headless quick start above exports the toggles for the rest of the shell, so
-clear them first (or use a fresh shell):
+Full-feature release build (Linux, with Qt 6 and the OpenROAD helper):
 
 ```sh
-unset OPENVLSI_ENABLE_OPENROAD OPENVLSI_BUILD_GUI OPENVLSI_BUILD_PYTHON
 xmake f -m release -y
 xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
@@ -235,25 +225,23 @@ x86_64 package also runs on Apple Silicon through Rosetta 2.
 Build the desktop app (requires Qt 6; see the Qt GUI commands above):
 
 ```sh
-OPENVLSI_BUILD_GUI=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsi
+xmake f --gui=y --openroad=n
+xmake build -y openvlsi
 ```
 
-Build the optional Python bindings (pass the Python/nanobind variables to
-both `xmake f` and `xmake build`; use the `debug` output directory for a debug
-build):
+Build the optional Python bindings (use the `debug` output directory for a
+debug build):
 
 ```sh
-OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake f -m debug -y
-OPENVLSI_BUILD_PYTHON=1 OPENVLSI_ENABLE_OPENROAD=0 xmake build -y openvlsipy
+xmake f -m debug -y --python=y --openroad=n
+xmake build -y openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"   # or .../release
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ```
 
-See {doc}`/user/automation/python` for the release/debug recipes, the uv/venv Python
-environment variables (`OPENVLSI_PYTHON_VERSION`, `OPENVLSI_PYTHON_INCLUDE`,
-`OPENVLSI_PYTHON_LIBDIR`, `OPENVLSI_PYTHON_LIB`, `NANOBIND_ROOT`), the embedded
-RPATH, and the layout builder and PDK PCell runtime.
+See {doc}`/user/automation/python` for the release/debug and virtualenv
+recipes, the embedded RPATH, and the layout builder and PDK PCell runtime.
 
 Simulation PDKs are provided by OpenVLSI packages under `~/.openvlsi/packages` (or
 `OPENVLSI_PACKAGE_ROOT`); Volare, CIEL, `PDK_ROOT`, and `PDK` are not used.
@@ -349,7 +337,7 @@ SDK or Bazel. Relative helper options resolve against `--run-dir`; unknown
 stages or options, missing values, malformed numbers, invalid pin sides, and
 unsupported macro orientations are rejected with exit code 2.
 
-Hosted CI keeps running only the fast suite (`OPENVLSI_ENABLE_OPENROAD=0`). The
+Hosted CI keeps running only the fast suite (configured with `--openroad=n`). The
 real helper is exercised by an opt-in manual (or nightly) gate:
 
 ```sh

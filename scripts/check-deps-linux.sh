@@ -2,8 +2,7 @@
 # Lightweight drift check for the canonical Linux dependency list.
 #
 # Ensures README.md, docs/developer/building.md, and the GitHub workflows point
-# at scripts/install-deps-linux.sh instead of duplicating apt package lists, and
-# that scripts/preflight.sh derives its package hints from the same script.
+# at scripts/install-deps-linux.sh instead of duplicating apt package lists.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -55,10 +54,6 @@ require_absent_pattern README.md "$apt_package_pattern" "use scripts/install-dep
 require_absent_pattern docs/developer/building.md "$apt_package_pattern" "use scripts/install-deps-linux.sh"
 require_absent_pattern .github/workflows/ci.yml 'apt-get (install|update)' "let scripts/install-deps-linux.sh run apt-get"
 require_absent_pattern .github/workflows/release.yml 'apt-get (install|update)' "let scripts/install-deps-linux.sh run apt-get"
-
-# preflight.sh stays in sync by asking the canonical script for package hints.
-require_contains scripts/preflight.sh "$install_script" "shared dependency list"
-require_contains scripts/preflight.sh "--package-for" "package hints derived from install-deps-linux.sh"
 
 if [[ "$fail" -ne 0 ]]; then
     echo "dependency list drift check: FAILED" >&2

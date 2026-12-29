@@ -447,7 +447,7 @@ built with `xmake build openvlsi-openroad` (also pulled in by `openvlsi`, `openv
 `openvlsi-mcp` on Linux) from the pinned OpenROAD/OpenSTA revisions; use
 `scripts/build-openvlsi-openroad.sh --sdk-install <prefix>` for an SDK install. See
 `openroad_sdk/README.md`. The helper is Linux-only by default; on Windows and
-macOS build with `OPENVLSI_ENABLE_OPENROAD=0`, which leaves the physical
+macOS build with `--openroad=n`, which leaves the physical
 implementation commands unavailable but keeps schematics, layout editing,
 simulation, packages, and MCP fully functional. Yosys synthesis is technology-independent and writes
 the generic `synth/1_synth.v` netlist. `implementation-map` then maps it to the platform

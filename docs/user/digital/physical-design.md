@@ -125,7 +125,7 @@ stage rather than starting over.
 
 | Symptom | Check |
 | --- | --- |
-| Physical stages unavailable | The build has `OPENVLSI_ENABLE_OPENROAD=0`, or OpenROAD was not found. |
+| Physical stages unavailable | The build was configured with `--openroad=n`, or OpenROAD was not found. |
 | Floorplan fails | Mapped netlist or standard-cell LEF/Liberty missing; run `implementation-map`. |
 | Placement fails with `RSZ-0089` | The platform has no wire resistance/capacitance for the corner. Use a stack that defines `set_wire_rc`, or add the values to the platform config. |
 | Routing fails | Congestion or layer limits; lower utilization or widen routing layers. |

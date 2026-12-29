@@ -23,16 +23,10 @@ jobs:
       - name: Install dependencies
         run: sudo scripts/install-deps-linux.sh --build-only
       - name: Build
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
-          OPENVLSI_BUILD_PYTHON: "0"
         run: |
-          xmake f -y -m release
+          xmake f -y -m release --openroad=n --python=n
           xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
       - name: Package
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
-          OPENVLSI_BUILD_PYTHON: "0"
         run: xmake pack -f targz,zip --autobuild=n -o dist
       - uses: actions/upload-artifact@v4
         with:
@@ -89,16 +83,10 @@ jobs:
           echo "$RUNNER_TEMP/xmake-bin" >>"$GITHUB_PATH"
           "$RUNNER_TEMP/xmake-bin/xmake" --version
       - name: Build
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
-          OPENVLSI_BUILD_PYTHON: "0"
         run: |
-          xmake f -y -m release
+          xmake f -y -m release --openroad=n --python=n
           xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
       - name: Package
-        env:
-          OPENVLSI_ENABLE_OPENROAD: "0"
-          OPENVLSI_BUILD_PYTHON: "0"
         run: xmake pack -f zip --autobuild=n -o dist
       - uses: actions/upload-artifact@v4
         with:
@@ -157,12 +145,10 @@ jobs:
         run: |
           nsis_dir="$(cygpath -u "$RUNNER_TEMP")/nsis/nsis-3.09"
           export PATH="$nsis_dir/Bin:$nsis_dir:$PATH"
-          export OPENVLSI_ENABLE_OPENROAD=0
-          export OPENVLSI_BUILD_PYTHON=0
           export OPENVLSI_MINGW_SYSROOT="$(cygpath -w "$MINGW_PREFIX")"
           export OPENVLSI_PKG_CONFIG_DIR="$(cygpath -w "$MINGW_PREFIX/lib/pkgconfig")"
           export OPENVLSI_BASH="$(cygpath -w /usr/bin/bash.exe)"
-          xmake f -p mingw -a x86_64 --toolchain=mingw --mingw="$(cygpath -w "$MINGW_PREFIX")" -y -m release
+          xmake f -p mingw -a x86_64 --toolchain=mingw --mingw="$(cygpath -w "$MINGW_PREFIX")" -y -m release --openroad=n --python=n
           xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
           xmake pack -f nsis,zip --autobuild=n -o dist
       - uses: actions/upload-artifact@v4

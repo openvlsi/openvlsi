@@ -6,20 +6,19 @@ notebooks, package implementations, and reproducible device generators.
 
 ## Build and import
 
-`openvlsipy` is optional. `xmake` builds it when Python headers and `nanobind`
-sources are found, and otherwise prints a warning naming the environment
-variables below and skips the target. Pass these variables to both `xmake f`
-and `xmake build` (or export them for the shell), because `xmake.lua` re-reads
-them on every invocation:
+`openvlsipy` is optional. `xmake` builds it automatically when Python
+development files (discovered through pkg-config `python3-embed` or
+`python-<version>-embed.pc`) and a `nanobind` source package are found, and
+otherwise prints an info message and skips the target. Control it with the
+cached xmake option:
 
-| Variable | Meaning | Default |
+| Option | Meaning | Default |
 | --- | --- | --- |
-| `OPENVLSI_BUILD_PYTHON` | `0` skips the target even when headers exist; `1` requires it | on when headers and nanobind are found |
-| `OPENVLSI_PYTHON_VERSION` | Python version suffix | `3.14` |
-| `OPENVLSI_PYTHON_INCLUDE` | Directory containing `Python.h` | `/usr/include/python<version>` |
-| `OPENVLSI_PYTHON_LIBDIR` | Directory containing the Python shared library; also added to the extension RPATH | none |
-| `OPENVLSI_PYTHON_LIB` | Link name of the Python library | `python<version>` (`python<ver>` without dots on Windows) |
-| `NANOBIND_ROOT` | Directory of the `nanobind` package; must contain `include/` and `src/` | `/usr/lib/python<version>/site-packages/nanobind` |
+| `--python=y` / `--python=n` | Require / skip the bindings | auto (enabled when Python and nanobind are found) |
+
+Install `python3-dev` (or your platform's Python development package) and
+`nanobind` (for example `python3 -m pip install nanobind`) to enable the
+bindings.
 
 Check whether a configured build includes the bindings with
 `openvlsi-cli --version` (`build_targets.python`), the MCP `openvlsi_version`
@@ -29,7 +28,7 @@ the `gui` and `openroad` optional targets.
 ### Release build (system Python)
 
 ```sh
-xmake f -m release -y
+xmake f -m release -y --python=y
 xmake build -y openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/release"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
@@ -39,7 +38,7 @@ python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ### Debug build
 
 ```sh
-xmake f -m debug -y
+xmake f -m debug -y --python=y
 xmake build -y openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
@@ -56,40 +55,31 @@ export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 
 Setting `OPENVLSI_BUILD_DIR` explicitly also works for the test scripts.
 
-### uv or venv Python with nanobind
+### Virtual environment with nanobind
 
-A self-contained Python installation works when you point xmake at its headers,
-shared library directory, and `nanobind` package:
+Install `nanobind` into a virtualenv created from the same system Python, and
+point `OPENVLSI_PYTHON` at its interpreter so xmake uses it for build-time
+generation and finds `nanobind` in the virtualenv:
 
 ```sh
-uv python install 3.13
-uv venv .venv --python 3.13
-uv pip install --python .venv/bin/python nanobind
+python3 -m venv .venv
+.venv/bin/pip install nanobind
 PY="$PWD/.venv/bin/python"
-export OPENVLSI_BUILD_PYTHON=1
-export OPENVLSI_PYTHON_VERSION=3.13
-export OPENVLSI_PYTHON_INCLUDE="$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["include"])')"
-export OPENVLSI_PYTHON_LIBDIR="$("$PY" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
-export NANOBIND_ROOT="$("$PY" -c 'import nanobind, pathlib; print(pathlib.Path(nanobind.__file__).parent)')"
-xmake f -m debug -y
+export OPENVLSI_PYTHON="$PY"
+xmake f -m debug -y --python=y
 xmake build -y openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 "$PY" -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 ```
 
-If you install `nanobind` with `pip`/`uv pip` into the selected Python,
-`NANOBIND_ROOT` is the `nanobind` package directory shown above. Source
-checkouts can also point `NANOBIND_ROOT` at a directory that has `include/` and
-`src/` from nanobind.
-
 ### Shared-library search path and RPATH
 
 On Linux and macOS the `openvlsipy` extension embeds an RPATH containing its
 actual link directories: the xmake package library directories (spdlog,
-OpenSSL, ngspice, ...), `OPENVLSI_PYTHON_LIBDIR` when set, and the loader origin
-(`$ORIGIN` on Linux, `@loader_path` on macOS) for sibling libraries. Verify it
-with:
+OpenSSL, ngspice, ...), the Python link directory from pkg-config, and the
+loader origin (`$ORIGIN` on Linux, `@loader_path` on macOS) for sibling
+libraries. Verify it with:
 
 ```sh
 readelf -d build/linux/x86_64/debug/openvlsipy*.so | grep -E 'RPATH|RUNPATH'
