@@ -27,24 +27,32 @@ Everything operates on one canonical project model in `openvlsilib`: the desktop
 application, CLI, package manager, MCP server, Python API, and agents are
 interfaces to the same core.
 
-## Quick start
+## Requirements
 
-Requirements: a C++20 compiler, [xmake](https://xmake.io/) 3.1+, Qt 6 (GUI),
-pkg-config libraries (`libngspice`, `tomlplusplus`, `spdlog`, `nlohmann_json`,
-`simdjson`, OpenSSL, zlib, `libcurl`), and the bundled `agentsdk-cpp` submodule.
-Python 3 development files and `nanobind` are needed for the optional Python
-bindings.
+OpenVLSI builds on Linux, macOS, and Windows. Dependencies are resolved through
+`pkg-config`.
 
-Clone with submodules, then install Linux dependencies (Debian/Ubuntu):
+- C++20 compiler
+- [xmake](https://xmake.io/) 3.1+ (build system, see `xmake.lua`)
+- Qt 6 (Widgets, Gui, Core, Svg, SvgWidgets, and WebSockets for the optional UI
+  test server) for the `openvlsi` target
+- `libngspice`, `tomlplusplus`, `spdlog`, `nlohmann_json`, `simdjson`, OpenSSL,
+  zlib, `libcurl`
+- Python 3 development files and `nanobind` for the optional `openvlsipy`
+  bindings
+- Bundled `agentsdk-cpp` submodule for the Agent Client Protocol tab and MCP
+  server. Clone with `--recursive`, or run:
+  ```sh
+  git submodule update --init --recursive
+  ```
+- `clang-format` (formatting via `xmake format`), `doctest` sources (bundled
+  under `include/doctest`)
 
-```sh
-git clone --recursive https://github.com/openvlsi/openvlsi.git
-cd openvlsi
-sudo scripts/install-deps-linux.sh
-```
+On Debian/Ubuntu, `scripts/install-deps-linux.sh` installs the dependencies; see
+[`docs/developer/building.md`](docs/developer/building.md) for Linux, macOS, and
+Windows setup.
 
-macOS and Windows dependencies are covered in
-[`docs/developer/building.md`](docs/developer/building.md).
+## Build
 
 Build the headless targets:
 
