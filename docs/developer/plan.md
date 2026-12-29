@@ -18,7 +18,7 @@ docs/
 │   ├── digital/                 # HDL, synthesis, physical design, testbenches
 │   ├── shared/                  # packages and procedural layout
 │   ├── reference/               # symbols, shortcuts, troubleshooting
-│   └── automation/              # CLI, Python, MCP, agent cookbook
+│   └── automation/              # CLI (index + cli/ reference), Python, MCP, cookbook
 ├── developer/                   # building and extending OpenVLSI
 │   ├── index.md
 │   ├── building.md

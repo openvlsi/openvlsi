@@ -8,7 +8,8 @@ without documentation and removed surfaces cannot linger in the docs:
 
 * CLI: ``openvlsi-cli --help`` (or the ``printHelp`` source text) is compared
   with dispatched commands in ``src/openvlsi-cli/main.cpp`` and commands
-  documented in ``docs/user/automation/cli.md``.  Capability-matrix CLI names must exist;
+  documented in ``docs/user/automation/cli.md`` plus its reference pages under
+  ``docs/user/automation/cli/``. Capability-matrix CLI names must exist;
   glob tokens such as ``simulation-corner-*`` must match at least one command.
 * MCP: ``openvlsi-mcp`` is spawned and asked for ``initialize`` and
   ``tools/list`` (or the ``tool_builder``/``customTool``/``.name`` assignments
@@ -42,10 +43,18 @@ import subprocess
 import threading
 from pathlib import Path
 
-from _support import REPO_ROOT, build_executable, find_build_dir, import_openvlsipy, skip
+from _support import (
+    REPO_ROOT,
+    build_executable,
+    find_build_dir,
+    import_openvlsipy,
+    skip,
+)
 
 CAPABILITIES_DOC = REPO_ROOT / "docs/developer/capabilities.md"
 CLI_DOC = REPO_ROOT / "docs/user/automation/cli.md"
+CLI_DIR = REPO_ROOT / "docs/user/automation/cli"
+CLI_DOCS = [CLI_DOC, *sorted(CLI_DIR.glob("*.md"))]
 MCP_DOC = REPO_ROOT / "docs/user/automation/mcp.md"
 PYTHON_DOC = REPO_ROOT / "docs/user/automation/python.md"
 ALLOWLIST_PATH = REPO_ROOT / "tests/docs_parity_allowlist.json"
@@ -67,7 +76,9 @@ def fail(message: str) -> None:
 
 
 class Row:
-    def __init__(self, operation: str, cells: dict[str, str], tokens: dict[str, list[str]]):
+    def __init__(
+        self, operation: str, cells: dict[str, str], tokens: dict[str, list[str]]
+    ):
         self.operation = operation
         self.cells = cells
         self.tokens = tokens
@@ -91,10 +102,7 @@ def parse_capabilities() -> list[Row]:
 
     header = [cell.strip() for cell in table_lines[0].strip("|").split("|")]
     if header != EXPECTED_COLUMNS:
-        fail(
-            "capabilities matrix columns must be "
-            f"{EXPECTED_COLUMNS}, found {header}"
-        )
+        fail(f"capabilities matrix columns must be {EXPECTED_COLUMNS}, found {header}")
     if len(table_lines) < 3:
         fail("capabilities matrix table has no data rows")
 
@@ -148,7 +156,9 @@ def load_allowlist() -> dict[str, dict[str, str]]:
             name = entry.get("name", "")
             reason = entry.get("reason", "")
             if not name or not reason:
-                fail(f"tests/docs_parity_allowlist.json entry in {key} needs name and reason")
+                fail(
+                    f"tests/docs_parity_allowlist.json entry in {key} needs name and reason"
+                )
                 continue
             entries[name] = reason
         sections[key] = entries
@@ -240,10 +250,11 @@ def static_cli_dispatch_commands() -> set[str]:
 
 def documented_cli_commands() -> set[str]:
     commands: set[str] = set()
-    for line in CLI_DOC.read_text(encoding="utf-8").splitlines():
-        match = re.match(r"^\s*openvlsi-cli\s+([a-z][a-z0-9-]*)", line)
-        if match:
-            commands.add(match.group(1))
+    for path in CLI_DOCS:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^\s*openvlsi-cli\s+([a-z][a-z0-9-]*)", line)
+            if match:
+                commands.add(match.group(1))
     return commands
 
 
@@ -257,7 +268,10 @@ def check_cli(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
             source_label = f"runtime ({executable})"
         except Exception as error:  # noqa: BLE001 - report and fall back to source
             fail(f"openvlsi-cli --help failed: {error}")
-            skip("docs parity CLI runtime check", "openvlsi-cli --help failed; using source")
+            skip(
+                "docs parity CLI runtime check",
+                "openvlsi-cli --help failed; using source",
+            )
             help_commands = static_cli_help_commands()
             source_label = "static source"
     else:
@@ -276,24 +290,38 @@ def check_cli(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
     if not dispatch_commands:
         fail("no dispatched commands parsed from src/openvlsi-cli/main.cpp")
     if not doc_commands:
-        fail("no commands parsed from docs/user/automation/cli.md")
+        fail("no commands parsed from docs/user/automation/cli.md and reference pages")
 
     missing_docs = sorted(dispatch_commands - doc_commands - allowed_undocumented)
     if missing_docs:
-        fail("dispatched CLI commands missing from docs/user/automation/cli.md: " + ", ".join(missing_docs))
+        fail(
+            "dispatched CLI commands missing from docs/user/automation/cli: "
+            + ", ".join(missing_docs)
+        )
     missing_help = sorted(dispatch_commands - help_commands - allowed_undocumented)
     if missing_help:
-        fail("dispatched CLI commands missing from openvlsi-cli --help: " + ", ".join(missing_help))
+        fail(
+            "dispatched CLI commands missing from openvlsi-cli --help: "
+            + ", ".join(missing_help)
+        )
     stale_docs = sorted(doc_commands - dispatch_commands)
     if stale_docs:
-        fail("docs/user/automation/cli.md documents commands that are not dispatched: " + ", ".join(stale_docs))
+        fail(
+            "docs/user/automation/cli documents commands that are not dispatched: "
+            + ", ".join(stale_docs)
+        )
     stale_help = sorted(help_commands - dispatch_commands)
     if stale_help:
-        fail("openvlsi-cli --help lists commands that are not dispatched: " + ", ".join(stale_help))
+        fail(
+            "openvlsi-cli --help lists commands that are not dispatched: "
+            + ", ".join(stale_help)
+        )
 
     used_undocumented: set[str] = set()
     for name in allowed_undocumented:
-        if name in dispatch_commands and (name not in help_commands or name not in doc_commands):
+        if name in dispatch_commands and (
+            name not in help_commands or name not in doc_commands
+        ):
             used_undocumented.add(name)
     check_allowlist_usage(
         "cli_undocumented_commands",
@@ -309,7 +337,9 @@ def check_cli(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
             if command.startswith("openvlsi-cli "):
                 parts = command.split()
                 if len(parts) < 2:
-                    fail(f"capabilities row {row.operation!r} has malformed CLI token {token!r}")
+                    fail(
+                        f"capabilities row {row.operation!r} has malformed CLI token {token!r}"
+                    )
                     continue
                 command = parts[1]
             if command in external_executables:
@@ -338,7 +368,8 @@ def check_cli(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
     print(
         "docs parity CLI: "
         f"{len(help_commands)} help commands, {len(dispatch_commands)} dispatched, "
-        f"{len(doc_commands)} documented in docs/user/automation/cli.md [{source_label}]; "
+        f"{len(doc_commands)} documented in docs/user/automation/cli.md + {len(CLI_DOCS) - 1} reference pages "
+        f"[{source_label}]; "
         f"allowlisted undoc={sorted(allowed_undocumented)}, external={sorted(external_executables)}"
     )
 
@@ -432,9 +463,7 @@ def static_mcp_tools() -> set[str]:
     region = source[start:end]
     names = set(re.findall(r'tool_builder\(\s*"([A-Za-z0-9_]+)"', region))
     names |= set(re.findall(r'customTool\(\s*"([A-Za-z0-9_]+)"', region))
-    names |= set(
-        re.findall(r'\.name\s*=\s*"([A-Za-z0-9_]+)"', region)
-    )
+    names |= set(re.findall(r'\.name\s*=\s*"([A-Za-z0-9_]+)"', region))
     return names
 
 
@@ -465,7 +494,10 @@ def check_mcp(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
             source_label = f"runtime ({executable})"
         except Exception as error:  # noqa: BLE001 - report and fall back to source
             fail(f"openvlsi-mcp tools/list failed: {error}")
-            skip("docs parity MCP runtime check", "openvlsi-mcp tools/list failed; using source")
+            skip(
+                "docs parity MCP runtime check",
+                "openvlsi-mcp tools/list failed; using source",
+            )
             tools = static_mcp_tools()
             source_label = "static source"
     else:
@@ -483,10 +515,16 @@ def check_mcp(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
 
     missing_docs = sorted(tools - documented - allowed_undocumented)
     if missing_docs:
-        fail("MCP tools missing from docs/user/automation/mcp.md: " + ", ".join(missing_docs))
+        fail(
+            "MCP tools missing from docs/user/automation/mcp.md: "
+            + ", ".join(missing_docs)
+        )
     documented_not_running = sorted(documented - tools)
     if documented_not_running:
-        fail("docs/user/automation/mcp.md names tools the server does not expose: " + ", ".join(documented_not_running))
+        fail(
+            "docs/user/automation/mcp.md names tools the server does not expose: "
+            + ", ".join(documented_not_running)
+        )
 
     used_undocumented: set[str] = set()
     for name in allowed_undocumented:
@@ -529,9 +567,13 @@ def top_level_python_names(path: Path) -> set[str]:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     names.add(target.id)
-                    if target.id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple)):
+                    if target.id == "__all__" and isinstance(
+                        node.value, (ast.List, ast.Tuple)
+                    ):
                         for element in node.value.elts:
-                            if isinstance(element, ast.Constant) and isinstance(element.value, str):
+                            if isinstance(element, ast.Constant) and isinstance(
+                                element.value, str
+                            ):
                                 names.add(element.value)
     return names
 
@@ -607,16 +649,22 @@ def runtime_python_surface(module) -> PythonSurface:
     for name in module_members:
         value = getattr(module, name)
         if isinstance(value, type):
-            classes[name] = {member for member in dir(value) if not member.startswith("_")}
+            classes[name] = {
+                member for member in dir(value) if not member.startswith("_")
+            }
     submodules: dict[str, set[str]] = {}
     for name, path in (("pcells", PYTHON_PCELLS), ("sim", PYTHON_SIM)):
         value = getattr(module, name, None)
         if value is None:
             submodules[name] = top_level_python_names(path)
         else:
-            submodules[name] = {member for member in dir(value) if not member.startswith("_")}
+            submodules[name] = {
+                member for member in dir(value) if not member.startswith("_")
+            }
     module_file = getattr(module, "__file__", "compiled extension")
-    return PythonSurface(module_members, classes, submodules, f"built module ({module_file})")
+    return PythonSurface(
+        module_members, classes, submodules, f"built module ({module_file})"
+    )
 
 
 def strip_fenced_blocks(text: str) -> str:
@@ -695,7 +743,9 @@ def check_python(rows: list[Row], allowlist: dict[str, dict[str, str]]) -> None:
         if result is True:
             resolved += 1
         elif result is False:
-            fail(f"docs/user/automation/python.md: Python name {token!r} does not exist in {surface.label}")
+            fail(
+                f"docs/user/automation/python.md: Python name {token!r} does not exist in {surface.label}"
+            )
 
     check_allowlist_usage(
         "python_external_references",
