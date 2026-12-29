@@ -1,44 +1,48 @@
 # openvlsi-mcp server
 
-`openvlsi-mcp` is OpenVLSI's Model Context Protocol server. It speaks newline-delimited
-JSON-RPC over stdio using the `agentsdk-cpp` MCP server implementation and calls
-the same `openvlsilib` operations as the GUI and CLI.
+`openvlsi-mcp` is OpenVLSI's Model Context Protocol server. It speaks
+newline-delimited JSON-RPC over stdio using the `agentsdk-cpp` MCP server
+implementation and calls the same `openvlsilib` operations as the GUI and CLI.
 
-## Build and run
+## Quick start
+
+### Build
 
 ```sh
 xmake f -m debug -y
 xmake build openvlsi-mcp
 ```
 
-The MCP server is always built (it is not an optional target). Both build
-modes work; run the binary from the matching output directory or from your
-install path:
+The MCP server is always built (it is not an optional target). Run the binary
+from the matching build directory or an install path:
 
 ```sh
 build/linux/x86_64/debug/openvlsi-mcp --project design/project.ovpro
 build/linux/x86_64/release/openvlsi-mcp --project design/project.ovpro
 ```
 
-Run without a project and open/create one through tools (the server also reads
-`OPENVLSI_PROJECT` when `--project` is omitted):
+Run without a project and open or create one through tools. The server also
+reads `OPENVLSI_PROJECT` when `--project` is omitted:
 
 ```sh
 openvlsi-mcp
 ```
 
-Check what the configured build contains before launching a client:
-`openvlsi-mcp --version`, `openvlsi-cli --version`, and `openvlsi-cli doctor`
-report `build_targets` (`gui`, `python`, `openroad`), and the MCP
-`openvlsi_version` tool returns the same object. External-tool overrides
-(`OPENVLSI_IVERILOG`, `OPENVLSI_VVP`, `OPENVLSI_NGSPICE`, `OPENVLSI_YOSYS`,
-`OPENVLSI_KLAYOUT`, `OPENVLSI_OPENROAD`, `OPENVLSI_OPENROAD_HELPER`,
-`OPENVLSI_PYTHON`, `OPENVLSI_REPORT_RUNNER`) are read by the server's doctor
-and tool probes when a tool is not on `PATH`; set them in the environment that
-launches `openvlsi-mcp`.
+### Verify the build
 
-After building, run the MCP tool smoke test. It discovers the build directory
-from `OPENVLSI_BUILD_DIR` or `build/<host>/<arch>/{release,debug}`:
+- `openvlsi-mcp --version`, `openvlsi-cli --version`, and `openvlsi-cli doctor`
+  report `build_targets` (`gui`, `python`, `openroad`).
+- The MCP `openvlsi_version` tool returns the same build fingerprint.
+- External-tool overrides are read by doctor and tool probes when a tool is
+  not on `PATH`: `OPENVLSI_IVERILOG`, `OPENVLSI_VVP`, `OPENVLSI_NGSPICE`,
+  `OPENVLSI_YOSYS`, `OPENVLSI_KLAYOUT`, `OPENVLSI_OPENROAD`,
+  `OPENVLSI_OPENROAD_HELPER`, `OPENVLSI_PYTHON`, `OPENVLSI_REPORT_RUNNER`.
+  Set them in the environment that launches `openvlsi-mcp`.
+
+### Smoke tests
+
+The smoke tests discover the build directory from `OPENVLSI_BUILD_DIR` or
+`build/<host>/<arch>/{release,debug}`:
 
 ```sh
 python3 tests/mcp_tools_smoke.py --suite fast      # no external tools
@@ -49,49 +53,46 @@ python3 tests/mcp_tools_smoke.py --suite external  # iverilog/vvp/ngspice sectio
 `xmake test` runs the fast suite (doctest plus headless Python smoke);
 `xmake test-external` runs the external-tool simulation sections. Missing
 iverilog, vvp, or ngspice prints `SKIP: <section>: missing external tool(s): ...`
-and continues instead of failing the suite. It exercises drawn-schematic
-creation with pins and nets, parameter editing, SystemVerilog source and port
-inspection, mixed-signal co-simulation, simulation diagnostics, and doctor/PDK
-discovery.
+and continues instead of failing the suite. The smoke test covers drawn
+schematic creation with pins and nets, parameter editing, SystemVerilog source
+and port inspection, mixed-signal co-simulation, simulation diagnostics, and
+doctor/PDK discovery.
 
-The MCP server exposes `simulation_create`, `simulation_update`,
-`simulation_run`, and `simulation_experiment`, so a client can create,
-configure, sweep/corner, and run simulations without switching to `openvlsi-cli`. `project_reload` explicitly refreshes an open
-project (`discard=true` throws unsaved in-memory changes away first); the server
-also detects changes made by another OpenVLSI client before a mutation. A mutation
-whose automatic save fails is rolled back to the on-disk state and reported, so
-a read-only call afterwards still works. Existing text SPICE and SystemVerilog
-cells can be edited with `schematic_set_text`.
+### Project changes and recovery
 
-Or open a project at startup:
-
-```sh
-openvlsi-mcp --project design/project.ovpro
-openvlsi-mcp --project design/project.ovpro --recover
-```
-
-If the startup project has a malformed sidecar, the server starts in a degraded
-state instead of exiting, reports the warning in `openvlsi_version`/`openvlsi_doctor`, and
-still exposes `project_open(recover=true)` and `project_repair`. `--recover`
-quarantines the invalid file immediately.
-
-The process is silent on stdout except for JSON-RPC messages; diagnostic logs
-go to stderr.
+- `project_reload` refreshes an open project; pass `discard=true` to throw away
+  unsaved in-memory changes.
+- The server detects changes made by another OpenVLSI client before a mutation.
+- A mutation whose automatic save fails is rolled back to the on-disk state and
+  reported; read-only calls continue to work.
+- Existing text SPICE and SystemVerilog cells are edited with
+  `schematic_set_text`.
+- Open a project at startup with `--project design/project.ovpro` (add
+  `--recover` to quarantine an invalid file immediately).
+- A malformed startup project starts the server in a degraded state instead of
+  exiting, reports the warning in `openvlsi_version`/`openvlsi_doctor`, and
+  keeps `project_open(recover=true)` and `project_repair` callable.
+- The process is silent on stdout except for JSON-RPC messages; diagnostic logs
+  go to stderr.
 
 ## Build fingerprint and restarting
 
 `openvlsi_version` returns the version, git commit, build time, build type,
-executable path, `build_targets` (`gui`, `python`, `openroad` booleans for the
-optional targets enabled at configure time), and feature flags. The same
-fingerprint is included in the MCP instructions. Restart the MCP client after installing or rebuilding OpenVLSI:
-a long-lived server keeps the binary code it loaded at process start, even when
+executable path, `build_targets`, and feature flags. The same fingerprint is
+included in the MCP instructions.
+
+Restart the MCP client after installing or rebuilding OpenVLSI: a long-lived
+server keeps the binary code it loaded at process start, even when
 `~/.local/bin/openvlsi-mcp` has been replaced.
 
-At the start of a session, call `openvlsi_version` and confirm features such as
-`project_repair`, `simulation_metrics`, and `pdk_status`.
-Call `openvlsi_help(topic="overview")` or one of its topic variants to discover the
-current workflow and exact tool names. If a required feature is missing, stop
-and ask the user to rebuild/restart OpenVLSI.
+At the start of a session:
+
+1. Call `openvlsi_version` and confirm required features such as
+   `project_repair`, `simulation_metrics`, and `pdk_status`.
+2. Call `openvlsi_help(topic="overview")` or a specific topic to discover the
+   current workflow and exact tool names.
+3. If a required feature is missing, stop and ask the user to rebuild or
+   restart OpenVLSI.
 
 ## Tools
 
@@ -254,18 +255,28 @@ The server exposes tools by workflow area. Use `openvlsi_help(topic=...)` for gu
 | `simulation_script_run` | Run a script and return output plus generated graphs. |
 | `simulation_script_delete` | Delete script metadata; the file remains. |
 
-`layout_regenerate` returns structured `layout_quality`, `layout_plan`, and
-`layout_review` objects in addition to `generation_log`. Procedural scripts use
-`layout.plan(...)` and `layout.finish_placement()` to make the compaction target
-a hard pre-routing gate, and `layout.review(...)` for the independent review
-step. `layout_review` applies optional thresholds to the stored metadata without
-regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
+## Behavior notes
+
+### Procedural layouts
+
+- `layout_regenerate` returns `layout_quality`, `layout_plan`, and
+  `layout_review` objects in addition to `generation_log`.
+- Procedural scripts use `layout.plan(...)` and
+  `layout.finish_placement()` to make the compaction target a hard pre-routing
+  gate.
+- `layout.review(...)` adds the independent review step; `layout_review`
+  applies optional thresholds to stored metadata without regenerating.
+- Use `openvlsi_help(topic="analog-layout")` for the full workflow.
+
+### Pagination
 
 `project_summary`, `schematic_info`, and `layout_list` accept optional `limit`
 and `offset` arguments. Each returned collection reports its total and whether
-another page exists. The `openvlsi://project/summary` resource accepts the same query
-parameters, and `openvlsi://project/json` accepts `?offset=&limit=` for byte-range
-chunks with `total_bytes` and `next_offset`.
+another page exists. The `openvlsi://project/summary` resource accepts the same
+query parameters, and `openvlsi://project/json` accepts `?offset=&limit=` for
+byte-range chunks with `total_bytes` and `next_offset`.
+
+### Destructive tools
 
 Destructive tools accept `dry_run` where applicable: `schematic_delete`,
 `layout_delete`, `simulation_delete`, `simulation_script_delete`, and
@@ -273,105 +284,138 @@ Destructive tools accept `dry_run` where applicable: `schematic_delete`,
 project. A blocked layout or schematic delete returns `deleted: false`,
 `blocked: true`, and the referencing instances.
 
-Cells, layers, simulations, graphs, and simulation scripts may be referenced by
-name or numeric id. Coordinates are integer database units. Layout tools expose
-the cell's `pdk` and `stack`; `layout_create` and
-`layout_create_from_schematic` accept an optional `stack` (for example
-`"3LM_1TM"`), defaulting to the package's `default_stack`. Instances must use
-the same PDK and stack as their parent layout. `lvs_run` accepts a
-layout name or id and an optional schematic; when the schematic is omitted, OpenVLSI
-infers it from planned-device links or matching layout/schematic names. The
-schematic may be drawn, text SPICE, or a structural SystemVerilog source cell.
-Parsed SPICE subcircuits and includes are flattened recursively. Gate-level
-SystemVerilog instances and primitives are compared device by device;
-behavioral RTL is rejected rather than compared as ports only. Layout
-connectivity combines planned metadata with shapes, routed paths, vias, and
-placed-device port overlaps, and `m=` multiplicity is expanded before matching.
-`lvs_run` returns `summary`, `devices`, `nets`, and `ports` arrays. Device
-matches report `linked`, `name`, or `topology`, include both typed object refs,
-parameter comparisons, and pin-to-net mappings. Mismatches carry typed
-`schematic_ref`/`layout_ref`, an optional `hint`, and up to three candidate
-objects. `layout_device_links` lists the authored links and marks stale or
-duplicate ones; `layout_bind_device` and `layout_unbind_device` edit them.
-`layout_link_schematic` associates an existing layout with an existing
-schematic cell and `layout_unlink_schematic` removes that cell-level link.
-`layout_info` reports the linked schematic as `schematic_cell` and `schematic`.
+### References, units, and PDK stacks
+
+- Cells, layers, simulations, graphs, and simulation scripts may be referenced
+  by name or numeric id.
+- Coordinates are integer database units.
+- Layout tools expose the cell's `pdk` and `stack`. `layout_create` and
+  `layout_create_from_schematic` accept an optional `stack` (for example
+  `"3LM_1TM"`), defaulting to the package's `default_stack`.
+- Instances must use the same PDK and stack as their parent layout.
+
+### LVS and schematic links
+
+- `lvs_run` accepts a layout name or id and an optional schematic. When the
+  schematic is omitted, OpenVLSI infers it from planned-device links or
+  matching layout/schematic names.
+- The schematic may be drawn, text SPICE, or a structural SystemVerilog source
+  cell. Parsed SPICE subcircuits and includes are flattened recursively.
+  Gate-level SystemVerilog instances and primitives are compared device by
+  device; behavioral RTL is rejected rather than compared as ports only.
+- Layout connectivity combines planned metadata with shapes, routed paths,
+  vias, and placed-device port overlaps; `m=` multiplicity is expanded before
+  matching.
+- `lvs_run` returns `summary`, `devices`, `nets`, and `ports` arrays. Device
+  matches report `linked`, `name`, or `topology`, include both typed object
+  refs, parameter comparisons, and pin-to-net mappings. Mismatches carry typed
+  `schematic_ref`/`layout_ref`, an optional `hint`, and up to three candidate
+  objects.
+- `layout_device_links` lists authored links and marks stale or duplicate
+  entries; `layout_bind_device` and `layout_unbind_device` edit them.
+- `layout_link_schematic` associates an existing layout with an existing
+  schematic cell and `layout_unlink_schematic` removes that cell-level link.
+  `layout_info` reports the linked schematic as `schematic_cell` and
+  `schematic`.
+
+### PEX
+
 `pex_run` accepts a layout plus optional coefficient overrides
 (`metal_sheet_resistance`, `poly_sheet_resistance`,
 `diffusion_sheet_resistance`, `via_resistance`, `area_capacitance`,
 `perimeter_capacitance`) and an optional `name` for the generated text cell.
-It extracts placed device-library instances by default; set
-`extract_placed_devices=false` to skip them. It also recognizes polygon devices
-through the PDK's `technology/extraction.json`; set `extract_polygon_devices=false`
-to disable that pass, or `extraction_rules_path` to override the package file.
-Net resistance is an effective value from a series/parallel conductor graph;
-parallel conductors and via arrays at one location combine instead of adding
-in series. If no layout devices are recognized, it copies the inferred source schematic
-netlist by default; set `include_linked_schematic=false` to emit only the
-extracted RC network. The response includes `devices`, `devices_from_layout`,
-and `devices_from_schematic`.
+
+- Extracts placed device-library instances by default; set
+  `extract_placed_devices=false` to skip them.
+- Recognizes polygon devices through the PDK's `technology/extraction.json`;
+  set `extract_polygon_devices=false` to disable that pass, or
+  `extraction_rules_path` to override the package file.
+- Net resistance is an effective value from a series/parallel conductor graph;
+  parallel conductors and via arrays at one location combine instead of adding
+  in series.
+- If no layout devices are recognized, it copies the inferred source
+  schematic netlist by default; set `include_linked_schematic=false` to emit
+  only the extracted RC network.
+- The response includes `devices`, `devices_from_layout`, and
+  `devices_from_schematic`.
+
+### Schematic authoring
 
 A drawn schematic can be created and connected entirely through MCP:
-`schematic_add_symbol` can create a symbol with its pins, `schematic_add_instance`
-accepts either `symbol_id` or `symbol`, and `schematic_add_net` accepts pin ids
-or readable names such as `I1.Y` and `I2.A`. Use `schematic_info` to inspect the
-result and `schematic_netlist` to check the generated SPICE. Duplicate symbol
-names and duplicate pin names are rejected.
+`schematic_add_symbol` can create a symbol with its pins,
+`schematic_add_instance` accepts either `symbol_id` or `symbol`, and
+`schematic_add_net` accepts pin ids or readable names such as `I1.Y` and
+`I2.A`. Use `schematic_info` to inspect the result and `schematic_netlist` to
+check the generated SPICE. Duplicate symbol names and duplicate pin names are
+rejected.
 
-`simulation_run` returns the state, error, netlist context, x-axis, scalars,
-trace statistics, declarative measurement results, and available signal names.
-Configure AC/DC/noise/TF analysis fields, corners, sweeps, Monte Carlo, and
-measurements with `simulation_update`, then use `simulation_experiment` to run
-every variant. `simulation_corner_defaults` reads the active PDK's declared
-TT/FF/SS sections. `simulation_runs` lists stored run ids for comparison;
-`simulation_graph_update` can set `view` (`linear`, `db`, `phase`), `fft`,
-`derived_traces`, `overlays`, and `markers` on a graph. `simulation_waveform`
-returns the same analysis numerically, including FFT magnitude/phase and
-derived math channels, without rerunning the circuit. A simulation that points
-at a SystemVerilog cell uses the `iverilog` simulator and `digital` analysis
-automatically; the result
-traces come from the generated VCD, and empty capture/graph selections are
-filled from the first traces and saved. If ngspice or a PDK library cannot initialize, run
-`openvlsi_doctor` with the schematic or simulation name to validate model includes
-and PDK readiness before editing the circuit. `simulation_result` and
-`simulation_signals` read the latest stored run without requiring shell access
-to `build/`. `simulation_measure` computes min/max/mean/RMS, zero crossings,
-rising crossings, period, frequency, amplitude, and settling time for one or all
-captured signals. Pass `metric="gain"`, `"bandwidth"`, `"phase_margin"`,
-`"slew_rate"`, `"settling_time"`, or `"power"` for a one-off declarative check.
-Measurements declared on the simulation are evaluated automatically after every
-run.
+### Simulation results and graphs
+
+- `simulation_run` returns the state, error, netlist context, x-axis, scalars,
+  trace statistics, declarative measurement results, and available signal names.
+- Configure AC/DC/noise/TF analysis fields, corners, sweeps, Monte Carlo, and
+  measurements with `simulation_update`, then run every variant with
+  `simulation_experiment`. `simulation_corner_defaults` reads the active PDK's
+  declared TT/FF/SS sections.
+- `simulation_runs` lists stored run ids for comparison. `simulation_graph_update`
+  can set `view` (`linear`, `db`, `phase`), `fft`, `derived_traces`,
+  `overlays`, and `markers` on a graph.
+- `simulation_waveform` returns the same analysis numerically, including FFT
+  magnitude/phase and derived math channels, without rerunning the circuit.
+- A simulation that points at a SystemVerilog cell uses the `iverilog`
+  simulator and `digital` analysis automatically. Traces come from the
+  generated VCD, and empty capture/graph selections are filled from the first
+  traces and saved.
+- If ngspice or a PDK library cannot initialize, run `openvlsi_doctor` with
+  the schematic or simulation name to validate model includes and PDK
+  readiness before editing the circuit.
+- `simulation_result` and `simulation_signals` read the latest stored run
+  without requiring shell access to `build/`.
+- `simulation_measure` computes min/max/mean/RMS, zero crossings, rising
+  crossings, period, frequency, amplitude, and settling time for one or all
+  captured signals. Pass `metric="gain"`, `"bandwidth"`, `"phase_margin"`,
+  `"slew_rate"`, `"settling_time"`, or `"power"` for a one-off declarative
+  check. Measurements declared on the simulation are evaluated automatically
+  after every run.
 
 A successful transient run is not proof of oscillation. Use
 `simulation_measure` and report the measurements before claiming that an
 oscillator works.
+
 ## PDK readiness
 
-Simulation PDKs come from OpenVLSI packages only. Volare, CIEL, `PDK_ROOT`, `PDK`,
-and global `~/.spiceinit` files are not used.
+Simulation PDKs come from OpenVLSI packages only. Volare, CIEL, `PDK_ROOT`,
+`PDK`, and global `~/.spiceinit` files are not used.
 
-`openvlsi_doctor` (same shared probe as `openvlsi-cli doctor`) returns `tools`
-entries for ngspice (executable and shared library), Python, the report runner,
-iverilog, vvp, yosys, klayout, openvlsi-openroad, and openroad with
-`found`/`path`/`version`/`purpose`/`capabilities`. `capabilities` maps
-`simulation_spice`, `simulation_digital`, `simulation_mixed`,
-`implementation_openroad`, `implementation_synthesis`, `layout_gds`, and
-`implementation_python` to `{ready, missing}`. `warnings`, `blocked_reasons`,
-and `summary` explain missing tools and PDKs; `report_runner` is null when
-unavailable and `report_runner_available` is the matching boolean. It also
-includes per-PDK readiness, and `pdk_info` returns the package
-name/version, exact ngspice model directory, `.lib` sections, OSDI files,
-OpenVAF availability, ordered `recommended_setup` lines, and example devices.
-`pdks_ready` is true when at least one installed PDK package is ready;
-`all_pdks_ready` is true only when every installed package is ready. When a
-project uses a PDK that is not simulation-ready, `openvlsi_doctor` returns `ok: false`
-with a `pdk_hint` naming the missing pieces. Pass `probe: true` to `openvlsi_doctor`
-to run a minimal transistor load check. When a simulation run fails because an
-external tool is missing, the result error names the tool (for example
-`iverilog was not found` or `vvp was not found`), gives an install hint such as
-`OPENVLSI_IVERILOG`, and points at `openvlsi_doctor` and `openvlsi-cli doctor`
-instead of reporting a compile failure. Do not replace a transistor-level
-request with a behavioral model silently; report the blocker and ask the user.
+### Doctor and pdk_info
+
+- `openvlsi_doctor` (same shared probe as `openvlsi-cli doctor`) returns
+  `tools` entries for ngspice (executable and shared library), Python, the
+  report runner, iverilog, vvp, yosys, klayout, openvlsi-openroad, and openroad
+  with `found`/`path`/`version`/`purpose`/`capabilities`.
+- `capabilities` maps `simulation_spice`, `simulation_digital`,
+  `simulation_mixed`, `implementation_openroad`, `implementation_synthesis`,
+  `layout_gds`, and `implementation_python` to `{ready, missing}`.
+  `warnings`, `blocked_reasons`, and `summary` explain missing tools and PDKs;
+  `report_runner` is null when unavailable and `report_runner_available` is
+  the matching boolean.
+- `pdk_info` returns the package name/version, exact ngspice model directory,
+  `.lib` sections, OSDI files, OpenVAF availability, ordered
+  `recommended_setup` lines, and example devices. `pdks_ready` is true when at
+  least one installed PDK package is ready; `all_pdks_ready` is true only when
+  every installed package is ready.
+- When a project uses a PDK that is not simulation-ready,
+  `openvlsi_doctor` returns `ok: false` with a `pdk_hint` naming the missing
+  pieces. Pass `probe: true` to run a minimal transistor load check.
+- When a simulation run fails because an external tool is missing, the error
+  names the tool (for example `iverilog was not found` or `vvp was not found`),
+  gives an install hint such as `OPENVLSI_IVERILOG`, and points at
+  `openvlsi_doctor` and `openvlsi-cli doctor` instead of reporting a compile
+  failure.
+- Do not replace a transistor-level request with a behavioral model silently;
+  report the blocker and ask the user.
+
+### OSDI builds
 
 OSDI PDKs need a one-time local build:
 
@@ -379,59 +423,71 @@ OSDI PDKs need a one-time local build:
 pdk_build pdk="ihp-sg13g2"
 ```
 
-This compiles the package Verilog-A sources into the OpenVLSI OSDI cache. OpenVLSI then
-loads those files explicitly for each simulation; no global `.spiceinit` is
-needed.
+This compiles the package Verilog-A sources into the OpenVLSI OSDI cache.
+OpenVLSI then loads those files explicitly for each simulation; no global
+`.spiceinit` is needed.
 
-For IHP SG13G2, the correct model entry is a top-level call such as:
+### Model setup by PDK
 
-```spice
-.lib "<package>/simulation/ngspice/models/cornerMOSlv.lib" mos_tt
-```
+| PDK | Model entry | Example devices |
+| --- | --- | --- |
+| Sky130 | `.option scale=1u` and `.lib "<package>/.../sky130.lib.spice" tt` | `sky130_fd_pr__nfet_01v8` |
+| GF180 | `.include "<package>/.../design.ngspice"` then `.lib "<package>/.../sm141064.ngspice" typical` | `nfet_03v3` |
+| IHP SG13G2 | `.lib "<package>/.../models/cornerMOSlv.lib" mos_tt` — not `.include` | `sg13_lv_nmos` |
 
-not `.include cornerMOSlv.lib`. Sky130 and GF180 use different layouts
-(`sky130.lib.spice` with `.option scale=1u`, and `design.ngspice` plus
-`sm141064.ngspice`); `pdk_info` returns the ordered `recommended_setup` lines and
-example device names. Use `pdk_info` with `probe: true` for an explicit
-transistor-level load check.
+`pdk_info` returns the ordered `recommended_setup` lines and example device
+names. Use `pdk_info` with `probe: true` for an explicit transistor-level load
+check. PSP devices also need the package's OSDI models.
 
 ## Source schematics
 
-Use `schematic_create` with `kind: "text"` (or `schematic_create_text`) when a
-text SPICE cell is intended. Use
-`kind: "systemverilog"` or `schematic_create_systemverilog` for a digital HDL
-cell. Do not create a drawn cell and then write its sidecar by hand.
+### Create and edit source cells
 
-`schematic_set_text` replaces the source of an existing text SPICE or
-SystemVerilog cell; pass `kind` only when its language must be explicit. It can
-also convert an empty drawn cell when called with `convert: true`; non-empty
-drawn cells are rejected. A source cell cannot switch between SPICE and
-SystemVerilog in place. Parent symbols generated from that cell are reconciled
-by pin name; removing a pin that is still connected fails instead of changing
-connectivity silently. Pass `source_path` to retain relative SPICE include
-resolution.
+- Use `schematic_create` with `kind: "text"` (or `schematic_create_text`) for a
+  text SPICE cell.
+- Use `kind: "systemverilog"` or `schematic_create_systemverilog` for a
+  digital HDL cell.
+- Do not create a drawn cell and then write its sidecar by hand.
+- `schematic_set_text` replaces the source of an existing text SPICE or
+  SystemVerilog cell; pass `kind` only when its language must be explicit. It
+  can convert an empty drawn cell with `convert: true`; non-empty drawn cells
+  are rejected. A source cell cannot switch between SPICE and SystemVerilog in
+  place.
+- Parent symbols generated from that cell are reconciled by pin name; removing
+  a pin that is still connected fails instead of changing connectivity
+  silently. Pass `source_path` to retain relative SPICE include resolution.
+
+### SystemVerilog simulation
 
 SystemVerilog cells are simulated with Icarus Verilog and the `digital`
 analysis. `simulation_create` selects those defaults for such a cell, and
 `simulation_run` returns VCD-derived traces. If the testbench does not create a
-VCD, OpenVLSI adds a wrapper that dumps the design. Source-level `$dumpfile` and
-`$dumpvars` calls are respected.
+VCD, OpenVLSI adds a wrapper that dumps the design. Source-level `$dumpfile`
+and `$dumpvars` calls are respected.
 
 ## Mixed-signal schematics
 
+### Place and wire HDL blocks
+
 `kind: "systemverilog"` cells are digital blocks. Place one in a drawn
-schematic with `schematic_add_hdl_instance`; OpenVLSI parses the module ports and
-generates a box symbol with matching pins. `schematic_add_symbol` also
+schematic with `schematic_add_hdl_instance`; OpenVLSI parses the module ports
+and generates a box symbol with matching pins. `schematic_add_symbol` also
 auto-generates pins and artwork when it is given a SystemVerilog `source_cell`
-without an explicit `pins` array. HDL instances may be nested inside drawn
-subcells; mixed-signal planning flattens those drawn blocks and gives nested
-signals scoped node names. Connect pins with readable names such as
-`U1.in` and `U1.out` via `schematic_add_net`. Set analog instance values with
-`schematic_set_parameter`, for example `resistance="1k"` or
-`value="PULSE(0 1 5n 1n 1n 20n 40n)"`. A drawn cell can also declare parameters
-with `schematic_set_cell_parameter`; components use them as `{R}` values. When
-the cell is placed as a hierarchical block, its parameters become subcircuit
-`params:` defaults and matching parameters on the block instance override them:
+without an explicit `pins` array.
+
+- HDL instances may be nested inside drawn subcells; mixed-signal planning
+  flattens those drawn blocks and gives nested signals scoped node names.
+- Connect pins with readable names such as `U1.in` and `U1.out` via
+  `schematic_add_net`.
+- Set analog instance values with `schematic_set_parameter`, for example
+  `resistance="1k"` or `value="PULSE(0 1 5n 1n 1n 20n 40n)"`.
+
+### Parameters
+
+A drawn cell can declare parameters with `schematic_set_cell_parameter`;
+components use them as `{R}` values. When the cell is placed as a hierarchical
+block, its parameters become subcircuit `params:` defaults and matching
+parameters on the block instance override them:
 
 ```python
 schematic_set_cell_parameter(cell="divider", name="R", value="1k")
@@ -442,25 +498,34 @@ schematic_set_parameter(cell="top", instance="X1", name="R", value="2k")
 `schematic_info` returns both `parameters` on the cell and each instance's
 `parameters`.
 
-Call `schematic_hdl_ports` to inspect the parsed module and
-`schematic_validate_hierarchy` to check pin/port names, missing nets, bus
-widths, `inout` ports, and duplicate output drivers. HDL instances may be
-nested in drawn subcells; mixed-signal planning flattens the drawn path and
-reports scoped instance names. Pure SPICE netlisting (`schematic_netlist`, or
-analog `simulation_run`) rejects hierarchical SystemVerilog blocks explicitly
-instead of silently dropping them.
+### Validation
+
+- Call `schematic_hdl_ports` to inspect the parsed module.
+- Call `schematic_validate_hierarchy` to check pin/port names, missing nets,
+  bus widths, `inout` ports, and duplicate output drivers.
+- HDL instances may be nested in drawn subcells; mixed-signal planning
+  flattens the drawn path and reports scoped instance names.
+- Pure SPICE netlisting (`schematic_netlist`, or analog `simulation_run`)
+  rejects hierarchical SystemVerilog blocks explicitly instead of silently
+  dropping them.
+
+### Mixed simulation
 
 A drawn schematic containing HDL blocks is detected as mixed-signal.
 `simulation_create` selects `simulator="mixed"` and `transient` analysis
-automatically. Mixed simulation iterates ngspice and Icarus Verilog:
-digital outputs drive PWL sources in the analog deck, analog input nodes are
-sampled through a logic threshold, and the loop stops when sampled input bits
-stabilize. Results contain analog node traces plus `<instance>.<port>` digital
-traces. `real` input/output ports are bridged without thresholding, and buses
-can be flattened into pins such as `data[0]` with `bus_mode="flatten"`. HDL
-instances may be nested inside drawn subcells; planning flattens the drawn
-hierarchy and uses scoped instance names such as `U1_U2`. `inout` ports and
-unflattened buses are rejected explicitly.
+automatically.
+
+- Mixed simulation iterates ngspice and Icarus Verilog: digital outputs drive
+  PWL sources in the analog deck, analog input nodes are sampled through a
+  logic threshold, and the loop stops when sampled input bits stabilize.
+- Results contain analog node traces plus `<instance>.<port>` digital traces.
+- `real` input/output ports are bridged without thresholding, and buses can be
+  flattened into pins such as `data[0]` with `bus_mode="flatten"`.
+- HDL instances may be nested inside drawn subcells; planning flattens the
+  drawn hierarchy and uses scoped instance names such as `U1_U2`.
+- `inout` ports and unflattened buses are rejected explicitly.
+
+### Results and diagnostics
 
 `simulation_run` returns `analog_signals`, `digital_signals`, the applied
 `pdk_setup`, current `graphs`, `hints`, and `suggested_calls`. If a requested
@@ -468,6 +533,8 @@ probe uses analog syntax for a digital port, for example `v(U1.pwm_out)`, the
 hint tells you to use `U1.pwm_out` instead.
 
 ## Digital RTL-to-GDS flow
+
+### Implementation runs
 
 Use `schematic_create_systemverilog` (or `schematic_create` with
 `kind: "systemverilog"`) for RTL and testbench cells. A cell may contain both a
@@ -500,6 +567,7 @@ automatically; `implementation_map` remains available for an explicit export.
 `implementation_status` returns stage states, artifacts, tool versions, and
 metrics, including OpenROAD timing and power keys. `implementation_update`
 edits a run and invalidates the selected `from` stage and every later stage.
+
 `implementation_top_level_pins(run="top_impl")` returns `{"ok": true,
 "pins": ["clk", "bus[0]", "bus[1]", "done"], "error": ""}` without changing or
 saving the project. Pin names come from the mapped netlist when present,
@@ -508,38 +576,36 @@ otherwise prepared RTL under `build/impl/<run>/rtl`, otherwise the configured
 are flattened to `name[0]`, `name[1]`, ... in declaration order. When no
 source can be read or parsed, `ok` is `false`, `pins` is empty, and `error`
 explains why.
-Both tools accept `pins` as `[{"pin": "clk", "side": "left"}, ...]` with sides
-`left`, `right`, `top`, or `bottom`, and `clear_pins: true` to remove all
-configured pin placements (on `implementation_create` the new run has no
-placements to clear yet). Supplying `pins` replaces the entire configured pin
-list; supplying `clear_pins: true` alone empties it. When `pins` and
-`clear_pins: true` are both supplied, existing placements are cleared first and
-then replaced by the supplied pins. Stored placements are canonicalized to
-side order `left`, `right`, `top`, `bottom` with the supplied order preserved
-within each side: order within a side is the placement order and is
-significant, while cross-side order is normalized. Duplicate pins, empty names,
-and invalid sides are rejected with `implementation.pin` error diagnostics
-instead of being rewritten. Pin placements are floorplan inputs, so when
-changing them with `implementation_update` pass `from: "floorplan"` or an
-earlier stage so the floorplan checkpoint is rerun.
-Both tools also accept `macros` as `[{"cell": "sram_256x16", "x": 2000,
-"y": 3000, "orientation": "r90"}, ...]` with coordinates in project database
-units, and `clear_macros: true` to remove all configured macro placements.
-Supplying `macros` replaces the entire configured macro list in supplied order;
-`clear_macros: true` alone empties it, and when both are supplied existing
-placements are cleared first before the supplied macros are stored. Macro
-order is significant as supplied (floorplan fixes macros in configuration
-order). Orientation defaults to `r0` and accepts `r0`, `r90`, `r180`, `r270`,
-`mx`, `my`, `mx90`, or `my90` case-insensitively (the stored value is kept as
-entered). Empty cell names, duplicate cells, and unsupported orientations are
-rejected with `implementation.macro` error diagnostics. During floorplan the
-native OpenROAD backend fixes each macro instance at the requested location
-(DEF status `FIXED`) after pin placement, in configuration order; placement and
-later stages retain the fixed macro. A configured cell that is not a macro
-instance in the top module fails floorplan with an error naming the cell.
-Macro placements are floorplan inputs, so when changing them with
-`implementation_update` pass `from: "floorplan"` or an earlier stage so the
-floorplan checkpoint is rerun.
+
+### Pin and macro placement
+
+- `implementation_create` and `implementation_update` accept `pins` as
+  `[{"pin": "clk", "side": "left"}, ...]`, with sides `left`, `right`, `top`,
+  or `bottom`, and `clear_pins: true` to remove all configured pin placements.
+- Supplying `pins` replaces the entire configured pin list; supplying
+  `clear_pins: true` alone empties it. With both, existing placements are
+  cleared first and then replaced by the supplied pins.
+- Placements are canonicalized to side order `left`, `right`, `top`, `bottom`
+  with the supplied order preserved within each side. Within-side order is
+  significant; cross-side order is normalized. Duplicate pins, empty names,
+  and invalid sides are rejected with `implementation.pin`.
+- Pin placements are floorplan inputs; when changing them with
+  `implementation_update`, pass `from: "floorplan"` or an earlier stage.
+- `macros` entries are `{"cell": "sram_256x16", "x": 2000, "y": 3000,
+  "orientation": "r90"}` with database-unit coordinates and optional
+  orientation (`r0`, `r90`, `r180`, `r270`, `mx`, `my`, `mx90`, or `my90`,
+  default `r0`). Supplying `macros` replaces the list; `clear_macros: true`
+  removes all configured placements.
+- Macro order is significant because floorplan fixes macros in configuration
+  order. Empty cell names, duplicate cells, and unsupported orientations are
+  rejected with `implementation.macro`. During floorplan the native OpenROAD
+  backend fixes each macro instance at the requested location (DEF status
+  `FIXED`) after pin placement; placement and later stages retain it. A
+  configured cell that is not a macro instance in the top module fails
+  floorplan with an error naming the cell.
+
+### GDS export and DRC/LVS
+
 The `final` stage attempts a KLayout merge of the routed DEF with the platform
 standard-cell GDS decks and records `final/6_final.gds`; the package
 `layer_map` keeps DEF geometry on the PDK's real GDS layers. Missing KLayout or
@@ -551,8 +617,8 @@ export.
 without a DRC configuration fall back to a generic identifier normalization,
 not a PDK-specific process table. Optional `engine` and `deck` arguments
 override the package deck, and `suite` selects a named variant. The response
-includes `engine`, `deck`, and `suite`. DRC and LVS results are
-separate from physical-flow route DRC metrics in `implementation_status`.
+includes `engine`, `deck`, and `suite`. DRC and LVS results are separate from
+physical-flow route DRC metrics in `implementation_status`.
 
 ## Agent authoring shortcuts
 
@@ -560,48 +626,47 @@ separate from physical-flow route DRC metrics in `implementation_status`.
 `overview`, `project`, `schematic`, `analog-layout`, `mixed-signal`, `digital`,
 `implementation`, `verification`, `simulation`, and `pdk`.
 
-`schematic_add_component` creates a primitive and returns its pin handles.
-`schematic_add_circuit` accepts components and nets in one atomic call.
-`schematic_list_symbols` shows valid PDK symbols, pin names, and defaults; the
-generic Ports category includes `Input`, `Output`, and the bidirectional `Pin`.
-Place a bidirectional port marker with `schematic_add_component(type="pin")`
-and connect its `PIN` pin. `schematic_validate` returns diagnostics with
-suggested calls, and `schematic_delete(dry_run=true)` lists simulation and
-hierarchy dependencies before deletion.
+### Components, symbols, and ports
 
-`schematic_add_symbol` with a known library name (`RES`, `NMOS`, `VDD`, `GND`,
-`IDC`, ...) auto-loads real artwork and pins. If a symbol is unknown and no pins
-are supplied it is rejected instead of creating a blank placeholder. Recreate a
-blank symbol with `schematic_add_component` or `schematic_add_hdl_instance`
-rather than carrying an empty symbol forward.
+- `schematic_add_component` creates a primitive and returns its pin handles.
+- `schematic_add_circuit` accepts components and nets in one atomic call.
+- `schematic_list_symbols` shows valid PDK symbols, pin names, and defaults;
+  the generic Ports category includes `Input`, `Output`, and the bidirectional
+  `Pin`. Place a bidirectional port marker with
+  `schematic_add_component(type="pin")` and connect its `PIN` pin.
+- `schematic_add_symbol` with a known library name (`RES`, `NMOS`, `VDD`,
+  `GND`, `IDC`, ...) auto-loads real artwork and pins. If a symbol is unknown
+  and no pins are supplied it is rejected instead of creating a blank
+  placeholder. Recreate a blank symbol with `schematic_add_component` or
+  `schematic_add_hdl_instance` rather than carrying an empty symbol forward.
+- `schematic_validate` returns diagnostics with suggested calls, and
+  `schematic_delete(dry_run=true)` lists simulation and hierarchy dependencies
+  before deletion.
 
-Project discovery is self-service: `project_summary` returns candidate
-`project.ovpro` files and `project_open` without a `path` opens the single
-project found in the current directory or its parents. `OPENVLSI_PROJECT` overrides
-the search.
+### Project discovery and safety
 
-Project sidecar files are not an editing interface. Do not write
-`sch/*.ovsch`, `lay/*.ovlay`, or `sim/*.ovsim` by hand; use the tools instead.
-If one becomes malformed, call `project_repair` to back up the project under
-`.openvlsi/recovery/` and persist the repaired model, or `project_open` with
-`recover: true` for a read-only in-memory salvage that leaves files untouched.
-`project_reload(recover=true)` also keeps files untouched. The generated
-`AGENTS.md` guidance block is refreshed between its markers on save while text
-outside the markers is preserved.
-
-Project mutations are recorded in project history and saved automatically after
-each successful tool call, so the GUI and `openvlsi-cli` see them immediately.
-Simulation script source files are written under `scripts/`.
-
-Sidecar and metadata writes are atomic, and saves use a project lock plus a
-revision check. If another OpenVLSI process changed the project after this server
-loaded it, the stale save fails with `project.changed` instead of overwriting
-the newer files. Reload or reopen the project and retry.
-
-`simulation_script_run` executes the script through the shared Python runner and
-returns `exit_code`, `timed_out`, `stdout`, `stderr`, and generated graph data,
-so agents can inspect analysis results and adjust the schematic in the same
-session.
+- `project_summary` returns candidate `project.ovpro` files and `project_open`
+  without a `path` opens the single project found in the current directory or
+  its parents. `OPENVLSI_PROJECT` overrides the search.
+- Project sidecar files are not an editing interface. Do not write
+  `sch/*.ovsch`, `lay/*.ovlay`, or `sim/*.ovsim` by hand; use the tools instead.
+- If a sidecar becomes malformed, call `project_repair` to back up the project
+  under `.openvlsi/recovery/` and persist the repaired model, or `project_open`
+  with `recover: true` for a read-only in-memory salvage that leaves files
+  untouched. `project_reload(recover=true)` also keeps files untouched.
+- The generated `AGENTS.md` guidance block is refreshed between its markers on
+  save while text outside the markers is preserved.
+- Project mutations are recorded in project history and saved automatically
+  after each successful tool call, so the GUI and `openvlsi-cli` see them
+  immediately. Simulation script source files are written under `scripts/`.
+- Sidecar and metadata writes are atomic, and saves use a project lock plus a
+  revision check. If another OpenVLSI process changed the project after this
+  server loaded it, the stale save fails with `project.changed` instead of
+  overwriting the newer files. Reload or reopen the project and retry.
+- `simulation_script_run` executes the script through the shared Python runner
+  and returns `exit_code`, `timed_out`, `stdout`, `stderr`, and generated graph
+  data, so agents can inspect analysis results and adjust the schematic in the
+  same session.
 
 ## Resources
 

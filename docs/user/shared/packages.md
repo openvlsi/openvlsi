@@ -42,12 +42,17 @@ repository does not already provide one. It does not execute package scripts.
 The lockfile records exact versions, sources, trust declarations, capabilities,
 canonical `pdk_id`, and SHA-256 content hashes.
 
+## Package trust
+
 Package code is untrusted by default. Procedural layouts refuse to execute a
-PDK package's device generator unless the package declares `[trust] trusted =
-true`, the project trusts that package, or the caller explicitly sets
-`OPENVLSI_ALLOW_PACKAGE_CODE=1` for that invocation. The trust flag is advisory
-metadata, not a signature; use the environment override only for packages you
-have reviewed.
+PDK package's device generator unless one of these is true:
+
+- the package declares `[trust] trusted = true`;
+- the project trusts that package;
+- the caller explicitly sets `OPENVLSI_ALLOW_PACKAGE_CODE=1` for that invocation.
+
+The trust flag is advisory metadata, not a signature; use the environment
+override only for packages you have reviewed.
 
 A project can trust specific packages without changing global package metadata.
 The list is stored in `project.ovpro` as `trusted_packages`:
@@ -58,11 +63,12 @@ openvlsi-cli project-trust designs/my-project sky130
 openvlsi-cli project-trust designs/my-project ihp-sg13g2 untrusted
 ```
 
-The MCP equivalent is `project_set_package_trust`, and `project_create` accepts
-an optional `trusted_package`. A project trust entry applies only to that
-project and is matched against the installed package name or PDK id. An explicit
-`OPENVLSI_ALLOW_PACKAGE_CODE=0` still denies package code for every project; `=1`
-allows it for the current invocation.
+- The MCP equivalent is `project_set_package_trust`; `project_create` accepts an
+  optional `trusted_package`.
+- A project trust entry applies only to that project and is matched against the
+  installed package name or PDK id.
+- `OPENVLSI_ALLOW_PACKAGE_CODE=0` still denies package code for every project;
+  `=1` allows it for the current invocation.
 
 Project trust is part of the project file, so only open projects from sources
 you trust. It does not pin a package version; use the package index and lockfile

@@ -82,27 +82,31 @@ and revision check. A CLI process that loaded an older revision fails with
 
 `doctor [project] [--probe] [--text] [--strict] [--require <capability>]`
 reports external tools, capability readiness, Python, ngspice, installed PDKs,
-simulation model files, and Liberty timing libraries. `tools` lists ngspice
-(executable and shared library), the Python interpreter, the report runner,
-iverilog, vvp, yosys, klayout, openvlsi-openroad, and openroad with
-`found`/`path`/`version`/`purpose`/`capabilities`. `capabilities` maps each
-capability (`simulation_spice`, `simulation_digital`, `simulation_mixed`,
-`implementation_openroad`, `implementation_synthesis`, `layout_gds`,
-`implementation_python`) to `{ready, missing}`; `warnings`, `blocked_reasons`,
-and a readable `summary` explain what is missing. `report_runner` is null when
-the script is unavailable and `report_runner_available` is the matching
-boolean. `ok` keeps its existing meaning: the Python interpreter, report
-runner, and either the ngspice executable or shared library are available.
-`pdks_ready` means at least one installed PDK is ready; `all_pdks_ready` means
-every installed PDK is ready. Passing a project makes `doctor` fail when a PDK
-used by the project is not simulation-ready (the hint is added to `warnings`
-and `blocked_reasons`). `--probe` additionally runs a minimal transistor load
-check. `--text` prints the readable summary instead of JSON. `--strict` exits
-non-zero when any capability is blocked, and `--require <capability>` (repeatable)
-exits non-zero when that capability is blocked or unknown. With `--require`, only
-the requested capabilities govern the exit status (so a missing optional tool
-elsewhere does not fail the gate); otherwise `doctor` exits `1` when `ok` is
-false, and `--strict` additionally requires every capability to be ready.
+simulation model files, and Liberty timing libraries.
+
+- `tools` lists ngspice (executable and shared library), the Python interpreter,
+  the report runner, iverilog, vvp, yosys, klayout, openvlsi-openroad, and
+  openroad with `found`/`path`/`version`/`purpose`/`capabilities`.
+- `capabilities` maps `simulation_spice`, `simulation_digital`,
+  `simulation_mixed`, `implementation_openroad`, `implementation_synthesis`,
+  `layout_gds`, and `implementation_python` to `{ready, missing}`. `warnings`,
+  `blocked_reasons`, and a readable `summary` explain what is missing.
+- `report_runner` is null when the script is unavailable and
+  `report_runner_available` is the matching boolean. `ok` means the Python
+  interpreter, report runner, and either the ngspice executable or shared
+  library are available.
+- `pdks_ready` means at least one installed PDK is ready; `all_pdks_ready` means
+  every installed PDK is ready. Passing a project makes `doctor` fail when a PDK
+  used by the project is not simulation-ready (the hint is added to `warnings`
+  and `blocked_reasons`).
+- `--probe` adds a minimal transistor load check; `--text` prints the readable
+  summary instead of JSON.
+- `--strict` exits non-zero when any capability is blocked.
+  `--require <capability>` (repeatable) exits non-zero when that capability is
+  blocked or unknown. With `--require`, only the requested capabilities govern
+  the exit status; otherwise `doctor` exits `1` when `ok` is false, and
+  `--strict` additionally requires every capability to be ready.
+
 `pdk-info` returns the recommended `.lib` line, sections, OSDI and
 package/OpenVAF status, plus implementation readiness (`implementation_ready`,
 `implementation_engine`, `implementation_stack`, `implementation_missing`);

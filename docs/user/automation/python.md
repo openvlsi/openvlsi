@@ -8,9 +8,9 @@ notebooks, package implementations, and reproducible device generators.
 
 `openvlsipy` is optional. `xmake` builds it automatically when Python
 development files (discovered through pkg-config `python3-embed` or
-`python-<version>-embed.pc`) and a `nanobind` source package are found, and
-otherwise prints an info message and skips the target. Control it with the
-cached xmake option:
+`python-<version>-embed.pc`) and a `nanobind` source package are found. Otherwise
+it prints an info message and skips the target. Control it with the cached
+xmake option:
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -107,6 +107,8 @@ is on `PYTHONPATH`.
 
 ## Project and layout model
 
+### Core objects
+
 The bindings expose the canonical project objects:
 
 - `Project`, `LayoutCell`, `Layer`, `Shape`, `Port`, `LayoutInstance`
@@ -115,6 +117,8 @@ The bindings expose the canonical project objects:
 - `Diagnostic` and `Severity`
 - `LvsReport`, `LvsDeviceMatch`, `LvsNetMatch`, `LvsPortMatch`, `LvsMismatch`,
   `LvsObjectRef`, `LvsSummary`, `LvsCandidate`
+
+### LayoutBuilder
 
 `Project.layout_cells` and `Project.layers` are read-only snapshots. Use a
 `LayoutBuilder` for mutation so IDs, layer lookup, and validation stay
@@ -165,6 +169,8 @@ copies. `arrange` accepts `left`, `right`, `top`, `bottom`,
 `center-horizontal`, `center-vertical`, `distribute-horizontal`, or
 `distribute-vertical`.
 
+### Schematic and layout links
+
 `Project.create_layout_from_schematic(schematic, name="", stack="")` projects a
 drawn schematic into a layout and returns a `LayoutBuilder`. The builder exposes
 the cell-level link through `link_schematic(schematic_cell)` and
@@ -177,10 +183,14 @@ mutations, so they participate in undo and serialization. `LayoutDeviceBinding`
 reports the layout object, its kind (`planned_device` or `instance`), the
 resolved schematic cell and instance names, and `stale`/`duplicate` status.
 
+### Project files
+
 `Project.save()` and `Project.load()` use the split JSON project-directory
 format. The root contains `project.ovpro`, `sch/*.ovsch`, `sch/artwork/*.svg`,
 `lay/*.ovlay`, `impl/*.ovimpl`, `sim/*.ovsim`, `scripts/`, `build/`,
 `.gitignore`, and `AGENTS.md`.
+
+### Implementation runs
 
 Implementation runs are exposed through `ImplementationConfig`,
 `ImplementationPinPlacement`, `ImplementationRun`,
@@ -202,14 +212,14 @@ config.pins = [pin]
 project.create_implementation(config)
 ```
 
-Assigning `config.pins` replaces the whole list (there is no merge). Saving the
+**Pin placements.** Assigning `config.pins` replaces the whole list (there is no merge). Saving the
 run canonicalizes placements to side order `left`, `right`, `top`, `bottom`
 and keeps the assigned order within each side: within-side order is the
 placement order and is significant, while cross-side order is not. Duplicate
 pins, empty names, and invalid sides fail validation with the
 `implementation.pin` diagnostic instead of being rewritten.
 
-Macro placements round-trip through `config.macros` as
+**Macro placements.** Macro placements round-trip through `config.macros` as
 `ImplementationMacroPlacement` entries (`cell`, `x`, `y`, `orientation`). The
 coordinates are in project database units and orientation defaults to `r0`:
 
@@ -235,7 +245,7 @@ retain the fixed macro, and an unknown or non-macro cell fails floorplan with
 the cell name. Macro placements are floorplan inputs: pass `from="floorplan"`
 (or an earlier stage) when updating a run after changing them.
 
-`Project.implementation_top_level_pins(run_id, project_root="")` returns an
+**Top-level pins.** `Project.implementation_top_level_pins(run_id, project_root="")` returns an
 `ImplementationTopPins` with `ok`, `pins`, and `error`. The lookup is
 read-only and follows the same order as pin placement: mapped netlist,
 prepared `rtl/`, configured `sources`, then `source_cells`, flattening buses
@@ -251,6 +261,8 @@ else:
 ```
 
 ## Layout versus schematic
+
+### LVS
 
 `openvlsipy.run_lvs(project, schematic, layout)` compares a drawn schematic against a
 layout and returns an `LvsReport` with `matched`, `schematic`, `layout`,
@@ -278,6 +290,8 @@ known, or `run_lvs_named(...)` with cell names.
 LVS compares device presence, reference names, device types, shared parameters
 on placed device instances, terminal-aware net topology, and text SPICE or
 structural SystemVerilog source cells.
+
+### PEX
 
 `openvlsipy.run_pex(project, layout, options)` extracts first-order per-net
 parasitics from a layout and creates or updates a text SPICE schematic in the
@@ -353,32 +367,44 @@ assert not procedural.needs_regeneration
 cell = project.layout_cell_by_id(procedural.generated_cell)
 ```
 
-The script API includes datatype-aware layers, unit helpers, rectangles,
-polygons (including holes), boolean operations, paths, text, vias, rectangular
-arrays, ports, instances, package device placement through
-`layout.device(...)` with an installed PDK package, and Manhattan routing with
-`layout.route(...)`/`layout.connect(...)`. A placement returns a
-`DevicePlacement` with absolute port rectangles and `device`/`model` metadata;
-pass `nets={"G": "GATE", ...}` to bind device ports. The generated cell also stores
-planned-device metadata, so LVS can match flattened PCells by model, W/L/M, and
-terminal nets. Generated children are read-only and can be inspected, exported,
-or instanced by other layout cells. `ProceduralLayout` exposes the generated
-script/output hashes and `needs_regeneration`.
+The script API includes:
+
+- datatype-aware layers and unit helpers;
+- rectangles, polygons (including holes), boolean operations, paths, text, and
+  vias;
+- rectangular arrays, ports, and instances;
+- package device placement through `layout.device(...)` with an installed PDK
+  package;
+- Manhattan routing with `layout.route(...)` and `layout.connect(...)`.
+
+A placement returns a `DevicePlacement` with absolute port rectangles and
+`device`/`model` metadata; pass `nets={"G": "GATE", ...}` to bind device
+ports. The generated cell also stores planned-device metadata, so LVS can match
+flattened PCells by model, W/L/M, and terminal nets. Generated children are
+read-only and can be inspected, exported, or instanced by other layout cells.
+`ProceduralLayout` exposes the generated script/output hashes and
+`needs_regeneration`.
 
 ## PCell runtime
 
 `openvlsipy.pcells` is the technology-neutral package PCell runtime. It has two
-package-facing paths. The shared `PackagePcell` MOS
-template builds isolated fingers (one diff island per finger), licon/mcon
-contact arrays, body taps, and well/implant layers. Packages can override
-`contact_size`, `contact_spacing`, and `contact_margin`; SKY130 uses 0.17/0.19
-µm and GF180MCU uses 0.22/0.25 µm. Device width is the channel width per finger,
-and `nf` produces parallel fingers instead of overlapping diffusion.
+package-facing paths.
 
-**OpenVLSI-native package PCells** use `PackagePcell` subclasses stored in
-`<package>/layout/devices/pcell/pcells.py`. Each class declares its parameter metadata,
-logical layer map, and device family. The runtime builds it through the normal
-`openvlsipy` layout builder and returns JSON geometry:
+### Shared PackagePcell template
+
+The shared `PackagePcell` MOS template builds isolated fingers (one diff island
+per finger), licon/mcon contact arrays, body taps, and well/implant layers.
+Packages can override `contact_size`, `contact_spacing`, and `contact_margin`;
+SKY130 uses 0.17/0.19 µm and GF180MCU uses 0.22/0.25 µm. Device width is the
+channel width per finger, and `nf` produces parallel fingers instead of
+overlapping diffusion.
+
+### OpenVLSI-native package PCells
+
+OpenVLSI-native package PCells use `PackagePcell` subclasses stored in
+`<package>/layout/devices/pcell/pcells.py`. Each class declares its parameter
+metadata, logical layer map, and device family. The runtime builds it through
+the normal `openvlsipy` layout builder and returns JSON geometry:
 
 ```python
 from openvlsipy import pcells
@@ -393,7 +419,9 @@ geometry = pcells.generate_package_geometry(
 GF180MCU packages use this path, so their PCell replicas are defined entirely
 with the OpenVLSI layout API.
 
-**IHP PyCell runtime.** The upstream IHP PyCell implementations are vendored
+### IHP PyCell runtime
+
+The upstream IHP PyCell implementations are vendored
 inside the IHP package under `vendor/ihp`. The package owns the OpenVLSI-side bridge
 in `layout/devices/pcell/ihp_runtime.py`; it bootstraps the CNI/PyCell layer,
 transfers generated polygons directly into an `openvlsipy` layout cell, and converts
@@ -434,6 +462,8 @@ passes its vendored `vendor/ihp` tree as the IHP root. Building `openvlsipy` is
 therefore required for IHP PCell regeneration, but no IHP-specific runtime code
 is required in the OpenVLSI repository.
 
+### Generator contract
+
 The generic package generator contract is:
 
 ```text
@@ -446,6 +476,8 @@ The generic package generator contract is:
 package PCells.
 
 ## Schematic, simulation, DRC, and packages
+
+### SchematicBuilder
 
 `Project.create_schematic_cell`, `create_text_schematic_cell`, and
 `create_systemverilog_cell` return a `SchematicBuilder` with `symbol`, `pin`,
@@ -469,6 +501,8 @@ wrapped = builder.wrap([r1], "wrapped")
 print(wrapped.cell, wrapped.instance)
 ```
 
+### Simulations
+
 Simulation definitions use `SimulationItem`. Set the schematic id, analysis,
 simulator, stop/step, corners, sweeps, Monte Carlo options, measurements, and
 graphs, then call `Project.create_simulation`, `update_simulation`, or
@@ -484,6 +518,8 @@ simulation.capture_signals = "v(out)"
 project.create_simulation(simulation)
 result = project.run_simulation("tran", project_root=".")
 ```
+
+### Verification and packages
 
 Verification exposes `LocalVerificationAdapter`, `run_layout_drc`,
 `parse_lyrdb`, `parse_lyrdb_text`, and `verification_report_json`. Package
@@ -511,27 +547,22 @@ core model and transaction guarantees.
 python3 tests/openvlsipy_smoke.py
 ```
 
-The script finds the build directory from `OPENVLSI_BUILD_DIR` or the
-`build/<host>/<arch>/{release,debug}` layout, adds it and `python/` to the
-import path, and prints `SKIP: openvlsipy smoke tests: ...` when the bindings
-are not built. The test exercises the layout builder and project round-trip.
-If the IHP package is installed, it also generates the IHP nmos PCell through
-the package's `ihp_runtime.py` bridge and reports a `SKIP` line otherwise.
+- Finds the build directory from `OPENVLSI_BUILD_DIR` or
+  `build/<host>/<arch>/{release,debug}` and adds it and `python/` to the import
+  path.
+- Prints `SKIP: openvlsipy smoke tests: ...` when the bindings are not built.
+- Exercises the layout builder and project round-trip; when the IHP package is
+  installed, also generates the IHP nmos PCell through the package's
+  `ihp_runtime.py` bridge.
 
-Procedural autorouter coverage is available separately:
-
-```sh
-python3 tests/procedural_router_test.py
-```
-
-Package PCell regression coverage is available separately:
+Additional coverage:
 
 ```sh
-python3 tests/package_pcells_test.py
+python3 tests/procedural_router_test.py      # procedural autorouter
+python3 tests/package_pcells_test.py         # package libraries and PCells
 ```
 
-It validates the package libraries and regenerates every declared PCell through
-the package generator contract, reporting `SKIP` lines for missing package
-repositories. All Python test entry points accept the same build discovery;
-`xmake test` runs the no-external-tool fast suite and `xmake test-python`
-runs the full set.
+`package_pcells_test.py` regenerates every declared PCell through the package
+generator contract and reports `SKIP` lines for missing package repositories.
+All Python test entry points accept the same build discovery; `xmake test` runs
+the no-external-tool fast suite and `xmake test-python` runs the full set.
