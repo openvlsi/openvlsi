@@ -78,7 +78,7 @@ struct LayoutSelectionState {
 
 class LayoutCanvas : public QGraphicsView {
   public:
-    enum class Tool { select, move, path, rectangle, polygon, port, placeDevice, ruler, text, textPolygon };
+    enum class Tool { select, lasso, move, path, rectangle, polygon, port, placeDevice, ruler, text, textPolygon };
     // Entries of the right-click menu shown on a selected layout figure.
     enum class FigureContextAction {
         traceNet,

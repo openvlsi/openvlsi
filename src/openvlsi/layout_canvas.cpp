@@ -1274,6 +1274,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
         cyclingFigureId_ = 0;
         if (readOnly_ && tool != Tool::select)
             tool = Tool::select;
+        cancelLasso();
         cancelManualPathDrag();
         cancelPolygonDrag();
         resizingItem_ = nullptr;
@@ -1288,6 +1289,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
         if (tool != Tool::rectangle)
             cancelRectangleDrawing();
         tool_ = tool;
+        setDragMode(tool_ == Tool::lasso ? QGraphicsView::NoDrag : QGraphicsView::RubberBandDrag);
         if (tool_ == Tool::select)
             unsetCursor();
         else if (tool_ == Tool::move)
@@ -1572,6 +1574,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
     void setToolEscapeCallback(std::function<void()> callback) override { toolEscapeRequested_ = std::move(callback); }
 
     void clearScene() override {
+        cancelLasso();
         cancelManualPathDrag();
         cancelPolygonDrag();
         cancelRectangleDrawing();
@@ -1916,6 +1919,8 @@ class LayoutCanvasImpl : public LayoutCanvas {
             drawPathPortMarkers(*painter, rect);
         if (tool_ == Tool::polygon && polygonActive_)
             drawPolygonPreview(*painter, rect);
+        if (tool_ == Tool::lasso && lassoActive_)
+            drawLassoPreview(*painter, rect);
     }
 
     void drawPathPreview(QPainter &painter, const QRectF &rect) {
@@ -2126,6 +2131,34 @@ class LayoutCanvasImpl : public LayoutCanvas {
         painter.restore();
     }
 
+    void drawLassoPreview(QPainter &painter, const QRectF &rect) {
+        if (lassoPoints_.empty())
+            return;
+        QPolygonF preview;
+        preview.reserve(static_cast<int>(lassoPoints_.size()));
+        for (const auto &point : lassoPoints_)
+            preview << point;
+        painter.save();
+        painter.setClipRect(rect);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto color = openvlsi::uiColor(openvlsi::UiColor::Accent4);
+        QPen outline(color);
+        outline.setCosmetic(true);
+        outline.setWidthF(1.4);
+        outline.setStyle(Qt::DashLine);
+        QColor fill = color;
+        fill.setAlpha(45);
+        painter.setPen(outline);
+        if (preview.size() >= 3) {
+            painter.setBrush(fill);
+            painter.drawPolygon(preview);
+        } else {
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPolyline(preview);
+        }
+        painter.restore();
+    }
+
     void drawScaleIndicator(QPainter &painter) {
         if (zoom_ <= 0.0)
             return;
@@ -2281,6 +2314,16 @@ class LayoutCanvasImpl : public LayoutCanvas {
             panStartPosition_ = event->pos();
             panStartCenterScene_ = centerScene_;
             setCursor(Qt::ClosedHandCursor);
+            event->accept();
+            return;
+        }
+        if (tool_ == Tool::lasso && event->button() == Qt::LeftButton) {
+            if (readOnly_) {
+                QApplication::beep();
+                event->accept();
+                return;
+            }
+            beginLasso(mapToScene(event->pos()), event->modifiers());
             event->accept();
             return;
         }
@@ -2640,6 +2683,16 @@ class LayoutCanvasImpl : public LayoutCanvas {
             event->accept();
             return;
         }
+        if (tool_ == Tool::lasso && lassoActive_) {
+            const auto viewportPos = event->pos();
+            if (QLineF(QPointF(lassoLastViewportPoint_), QPointF(viewportPos)).length() >= 2.0) {
+                lassoPoints_.push_back(mapToScene(viewportPos));
+                lassoLastViewportPoint_ = viewportPos;
+                viewport()->update();
+            }
+            event->accept();
+            return;
+        }
         if (tool_ == Tool::ruler) {
             updateRuler(rulerSnapPoint(cursorScenePosition_));
             event->accept();
@@ -2831,6 +2884,12 @@ class LayoutCanvasImpl : public LayoutCanvas {
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override {
+        if (tool_ == Tool::lasso && event->button() == Qt::LeftButton) {
+            if (lassoActive_)
+                finishLasso(mapToScene(event->pos()));
+            event->accept();
+            return;
+        }
         if (manualPathDragHandle_ >= 0 && event->button() == Qt::LeftButton) {
             if (auto *path = findPathItem(manualPathDragId_))
                 path->endHandleDrag();
@@ -2941,6 +3000,10 @@ class LayoutCanvasImpl : public LayoutCanvas {
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override {
+        if (tool_ == Tool::lasso && event->button() == Qt::LeftButton) {
+            event->accept();
+            return;
+        }
         if (tool_ == Tool::polygon && event->button() == Qt::LeftButton) {
             setTool(Tool::select);
             if (toolEscapeRequested_)
@@ -3218,9 +3281,9 @@ class LayoutCanvasImpl : public LayoutCanvas {
             }
         }
         if (event->key() == Qt::Key_Escape &&
-            (tool_ == Tool::move || tool_ == Tool::path || tool_ == Tool::placeDevice || tool_ == Tool::rectangle ||
-             tool_ == Tool::polygon || tool_ == Tool::port || tool_ == Tool::ruler || tool_ == Tool::text ||
-             tool_ == Tool::textPolygon)) {
+            (tool_ == Tool::lasso || tool_ == Tool::move || tool_ == Tool::path || tool_ == Tool::placeDevice ||
+             tool_ == Tool::rectangle || tool_ == Tool::polygon || tool_ == Tool::port || tool_ == Tool::ruler ||
+             tool_ == Tool::text || tool_ == Tool::textPolygon)) {
             if (tool_ == Tool::rectangle) {
                 // Escape aborts the rectangle being drawn but leaves the tool
                 // active; a second Escape (nothing being drawn) returns to
@@ -3248,6 +3311,7 @@ class LayoutCanvasImpl : public LayoutCanvas {
 
     // Cancels whatever drawing is in progress without changing the tool.
     void abortActiveDrawing() {
+        cancelLasso();
         cancelRectangleDrawing();
         cancelManualPathDrag();
         if (portDrawPreview_) {
@@ -3626,6 +3690,162 @@ class LayoutCanvasImpl : public LayoutCanvas {
         return figures;
     }
 
+    bool lassoIntersectsItem(QGraphicsItem *item, const QPainterPath &lassoPath) const {
+        if (!item || !item->isVisible())
+            return false;
+        QPainterPath shape;
+        if (item->data(1).toString() == QStringLiteral("layout-instance")) {
+            const auto bounds = item->sceneBoundingRect();
+            if (bounds.isEmpty())
+                return false;
+            shape.addRect(bounds);
+        } else {
+            const auto local = item->shape();
+            shape = local.isEmpty() ? QPainterPath() : item->sceneTransform().map(local);
+            if (shape.isEmpty()) {
+                const auto bounds = item->sceneBoundingRect();
+                if (bounds.isEmpty())
+                    return false;
+                shape.addRect(bounds);
+            }
+        }
+        if (lassoPath.intersects(shape))
+            return true;
+        if (lassoPath.contains(shape.boundingRect().center()))
+            return true;
+        return shape.contains(lassoPath.boundingRect().center());
+    }
+
+    void beginLasso(const QPointF &scenePos, Qt::KeyboardModifiers modifiers) {
+        clearLayoutNetHighlight();
+        clearPathHandleSelections();
+        lassoActive_ = true;
+        lassoAdditive_ = modifiers.testFlag(Qt::ControlModifier);
+        lassoPoints_.clear();
+        lassoPoints_.push_back(scenePos);
+        lassoLastViewportPoint_ = mapFromScene(scenePos);
+        hasLastFigureClick_ = false;
+        cyclingFigureId_ = 0;
+        draggingInstance_ = nullptr;
+        movingItem_ = nullptr;
+        viewport()->update();
+    }
+
+    void finishLasso(const QPointF &scenePos) {
+        if (!lassoActive_)
+            return;
+        lassoActive_ = false;
+        if (lassoPoints_.empty() || QLineF(lassoPoints_.back(), scenePos).length() > 1.0e-9)
+            lassoPoints_.push_back(scenePos);
+        const auto points = std::move(lassoPoints_);
+        lassoPoints_.clear();
+        viewport()->update();
+        if (points.size() < 3)
+            return;
+        QPolygonF polygon;
+        polygon.reserve(static_cast<int>(points.size()));
+        for (const auto &point : points)
+            polygon << point;
+        const auto bounds = polygon.boundingRect();
+        if (bounds.width() <= 0.0 || bounds.height() <= 0.0)
+            return;
+        QPainterPath lassoPath;
+        lassoPath.addPolygon(polygon);
+        lassoPath.closeSubpath();
+        selectLassoFigures(lassoPath);
+    }
+
+    void cancelLasso() {
+        if (!lassoActive_ && lassoPoints_.empty())
+            return;
+        lassoActive_ = false;
+        lassoPoints_.clear();
+        viewport()->update();
+    }
+
+    void selectLassoFigures(const QPainterPath &lassoPath) {
+        if (!scene())
+            return;
+        std::vector<QGraphicsItem *> matchedFigures;
+        std::vector<QGraphicsItemGroup *> matchedInstances;
+        std::set<QGraphicsItem *> seenFigures;
+        for (auto *item : scene()->items(Qt::DescendingOrder)) {
+            if (!item || !item->isVisible() || item->parentItem())
+                continue;
+            if (!(item->flags() & QGraphicsItem::ItemIsSelectable) || !item->data(0).isValid())
+                continue;
+            const auto kind = item->data(3).toString();
+            if (kind == QStringLiteral("resize-handle") || kind == QStringLiteral("polygon-handle"))
+                continue;
+            if (item->data(1).toString() == QStringLiteral("layout-instance")) {
+                if (auto *group = dynamic_cast<QGraphicsItemGroup *>(item);
+                    group && lassoIntersectsItem(group, lassoPath))
+                    matchedInstances.push_back(group);
+                continue;
+            }
+            auto *figure = layoutFigureOwner(item);
+            if (!figure || seenFigures.contains(figure) || !lassoIntersectsItem(figure, lassoPath))
+                continue;
+            seenFigures.insert(figure);
+            matchedFigures.push_back(figure);
+        }
+
+        std::set<openvlsi::ObjectId> selectedInstanceIds;
+        if (lassoAdditive_) {
+            for (auto *item : scene()->items()) {
+                if (item->data(1).toString() != QStringLiteral("layout-instance") || !item->isSelected())
+                    continue;
+                if (auto *group = dynamic_cast<QGraphicsItemGroup *>(item); group && group->data(0).isValid())
+                    selectedInstanceIds.insert(static_cast<openvlsi::ObjectId>(group->data(0).toULongLong()));
+            }
+            if (selectedLayoutInstance_ != 0)
+                selectedInstanceIds.insert(selectedLayoutInstance_);
+        }
+        for (auto *group : matchedInstances)
+            selectedInstanceIds.insert(static_cast<openvlsi::ObjectId>(group->data(0).toULongLong()));
+
+        if (!lassoAdditive_)
+            scene()->clearSelection();
+        if (!lassoAdditive_)
+            selectedLayoutInstance_ = 0;
+        for (auto *figure : matchedFigures)
+            figure->setSelected(true);
+
+        if (selectedInstanceIds.empty()) {
+            if (!lassoAdditive_ && selectedLayoutInstance_ == 0)
+                applyLayoutInstanceSelection();
+            return;
+        }
+        if (selectedLayoutInstance_ == 0 || !selectedInstanceIds.contains(selectedLayoutInstance_))
+            selectedLayoutInstance_ = *selectedInstanceIds.begin();
+        bool foundInstance = false;
+        for (auto *item : scene()->items()) {
+            if (item->data(1).toString() != QStringLiteral("layout-instance"))
+                continue;
+            auto *group = dynamic_cast<QGraphicsItemGroup *>(item);
+            if (!group)
+                continue;
+            const auto id = static_cast<openvlsi::ObjectId>(group->data(0).toULongLong());
+            const bool selected = selectedInstanceIds.contains(id);
+            group->setSelected(selected);
+            for (auto *child : group->childItems()) {
+                if (child->data(0).toString() == QStringLiteral("layout-instance-highlight"))
+                    child->setVisible(selected);
+            }
+            foundInstance |= selected;
+        }
+        if (!foundInstance) {
+            selectedLayoutInstance_ = 0;
+            applyLayoutInstanceSelection();
+            return;
+        }
+        if (notifiedLayoutInstance_ != selectedLayoutInstance_) {
+            notifiedLayoutInstance_ = selectedLayoutInstance_;
+            if (instanceSelectionChanged_)
+                instanceSelectionChanged_(selectedLayoutInstance_);
+        }
+    }
+
     void selectLayoutFigure(QGraphicsItem *figure) {
         if (!figure)
             return;
@@ -3931,6 +4151,10 @@ class LayoutCanvasImpl : public LayoutCanvas {
     QString formatScaleLength(qreal length) const { return formatLayoutLength(length); }
 
     Tool tool_ = Tool::select;
+    bool lassoActive_ = false;
+    bool lassoAdditive_ = false;
+    std::vector<QPointF> lassoPoints_;
+    QPoint lassoLastViewportPoint_;
     LayoutPathConfig pathConfig_;
     openvlsi::ObjectId pathCell_ = 0;
     int pathWidth_ = 200;

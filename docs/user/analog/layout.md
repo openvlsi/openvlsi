@@ -33,6 +33,7 @@ OpenVLSI assigns the GDS number.
 
 | Tool | Shortcut | Notes |
 | --- | --- | --- |
+| Select / Lasso Select | `Space` / — | Click to select; open the Select button's dropdown to switch to Lasso and drag around objects to select many at once. |
 | Create Rectangle | `R` | Click twice, or type `width,height`. |
 | Create Polygon | `G` | Click vertices; finish with double-click, `Space`, or `Escape`. |
 | Draw Path | `W` | Click points; wheel changes layer, Shift constrains corners. |

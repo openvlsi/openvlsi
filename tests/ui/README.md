@@ -108,7 +108,8 @@ for duplicate matches.
 | `layout.state` | Active cell counts, selection, tool, zoom/center, only-ports mode |
 | `layout.select_shape` | Select a shape by id |
 | `layout.click_at` | Click a layout coordinate (`x`, `y`) |
-| `layout.tool` | Switch tool (`select`, `move`, `rectangle`, `polygon`, `path`, `port`, `text`, ...) |
+| `layout.lasso` | Run a lasso selection through layout-coordinate `points` |
+| `layout.tool` | Switch tool (`select`, `lasso`, `move`, `rectangle`, `polygon`, `path`, `port`, `text`, ...) |
 | `layout.fit` | Fit the canvas to its content |
 | `layout.ports` | Top-level ports with geometry and connectivity |
 | `layout.instances` | Placed instances |

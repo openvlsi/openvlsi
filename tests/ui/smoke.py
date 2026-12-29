@@ -212,6 +212,20 @@ def main():
             assert client.ui("layout.state")["tool"] == "rectangle"
             client.ui("layout.tool", name="select")
 
+            lasso = client.ui(
+                "layout.lasso",
+                points=[
+                    {"x": 2900, "y": -300},
+                    {"x": 4900, "y": -300},
+                    {"x": 4900, "y": 900},
+                    {"x": 2900, "y": 900},
+                ],
+            )
+            assert lasso["tool"] == "lasso", lasso
+            assert sorted(lasso["selection"]) == [4, 5], lasso
+            client.ui("layout.tool", name="select")
+            assert client.ui("layout.state")["tool"] == "select"
+
             client.ui("window.resize", width=1200, height=700)
             assert client.ui("window.size") == {"width": 1200, "height": 700}
             client.ui("window.dock", visible=False)

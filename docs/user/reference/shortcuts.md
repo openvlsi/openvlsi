@@ -37,6 +37,7 @@ in **Settings → Keyboard Shortcuts…** (`Ctrl+Shift+K`).
 | Action | Shortcut |
 | --- | --- |
 | Select / move | `Space` / `M` |
+| Lasso select | Select toolbar dropdown (no default shortcut) |
 | Rectangle / polygon / path | `R` / `G` / `W` |
 | Text / text polygon | `Shift+C` / `Shift+T` |
 | Port / ruler | `N` / `L` |

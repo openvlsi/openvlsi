@@ -95,6 +95,7 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
@@ -1620,6 +1621,8 @@ class DocumentWindow : public QMainWindow {
             switch (tool) {
             case LayoutCanvas::Tool::select:
                 return QStringLiteral("select");
+            case LayoutCanvas::Tool::lasso:
+                return QStringLiteral("lasso");
             case LayoutCanvas::Tool::move:
                 return QStringLiteral("move");
             case LayoutCanvas::Tool::path:
@@ -1948,6 +1951,7 @@ class DocumentWindow : public QMainWindow {
             if (id == 0)
                 return error(QStringLiteral("Missing shape id"));
             if (layoutCanvas_->currentTool() != LayoutCanvas::Tool::select &&
+                layoutCanvas_->currentTool() != LayoutCanvas::Tool::lasso &&
                 layoutCanvas_->currentTool() != LayoutCanvas::Tool::move)
                 layoutCanvas_->setTool(LayoutCanvas::Tool::select);
             selectLayoutShapeItem(id);
@@ -1968,6 +1972,36 @@ class DocumentWindow : public QMainWindow {
 #endif
         }
 
+        if (command == QStringLiteral("layout.lasso")) {
+#ifdef OPENVLSI_HAVE_UI_TEST_SERVER
+            if (!layoutCanvas_)
+                return error(QStringLiteral("Layout canvas is not available"));
+            const auto points = params.value(QStringLiteral("points")).toArray();
+            if (points.size() < 3)
+                return error(QStringLiteral("Lasso requires at least three points"));
+            layoutCanvas_->setTool(LayoutCanvas::Tool::lasso);
+            refreshLayoutToolChecks();
+            auto *viewport = layoutCanvas_->viewport();
+            const auto mapPoint = [this](const QJsonObject &point) {
+                return layoutCanvas_->mapFromScene(
+                    QPointF(point.value(QStringLiteral("x")).toDouble(), -point.value(QStringLiteral("y")).toDouble()));
+            };
+            const auto first = mapPoint(points.at(0).toObject());
+            QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, first);
+            for (int index = 1; index < points.size(); ++index) {
+                const auto position = mapPoint(points.at(index).toObject());
+                QMouseEvent move(QEvent::MouseMove, QPointF(position), QPointF(viewport->mapToGlobal(position)),
+                                 Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(viewport, &move);
+            }
+            QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier,
+                                mapPoint(points.at(points.size() - 1).toObject()));
+            return layoutState();
+#else
+            return error(QStringLiteral("UI test server is not built"));
+#endif
+        }
+
         if (command == QStringLiteral("layout.tool")) {
             if (!layoutCanvas_)
                 return error(QStringLiteral("Layout canvas is not available"));
@@ -1975,6 +2009,8 @@ class DocumentWindow : public QMainWindow {
             LayoutCanvas::Tool tool = LayoutCanvas::Tool::select;
             if (name == QStringLiteral("select"))
                 tool = LayoutCanvas::Tool::select;
+            else if (name == QStringLiteral("lasso"))
+                tool = LayoutCanvas::Tool::lasso;
             else if (name == QStringLiteral("move"))
                 tool = LayoutCanvas::Tool::move;
             else if (name == QStringLiteral("path"))
@@ -5820,6 +5856,7 @@ class DocumentWindow : public QMainWindow {
             layoutCanvas_->clearLayoutNetHighlight();
         if (!layoutCanvas_ || shapeId == 0 ||
             (layoutCanvas_->currentTool() != LayoutCanvas::Tool::select &&
+             layoutCanvas_->currentTool() != LayoutCanvas::Tool::lasso &&
              layoutCanvas_->currentTool() != LayoutCanvas::Tool::move))
             return;
         for (auto *item : layoutCanvas_->scene()->items()) {
@@ -5935,6 +5972,7 @@ class DocumentWindow : public QMainWindow {
             layoutCanvas_->clearLayoutNetHighlight();
         if (!layoutCanvas_ || shapeIds.empty() ||
             (layoutCanvas_->currentTool() != LayoutCanvas::Tool::select &&
+             layoutCanvas_->currentTool() != LayoutCanvas::Tool::lasso &&
              layoutCanvas_->currentTool() != LayoutCanvas::Tool::move))
             return;
         layoutCanvas_->scene()->clearSelection();
@@ -7412,6 +7450,8 @@ class DocumentWindow : public QMainWindow {
             layoutPlaceDeviceTool_->setEnabled(!readOnly);
         if (layoutMoveTool_)
             layoutMoveTool_->setEnabled(!readOnly);
+        if (layoutLassoTool_)
+            layoutLassoTool_->setEnabled(!readOnly);
         if (layoutRectangleTool_)
             layoutRectangleTool_->setEnabled(!readOnly);
         const auto availableLayers = layoutLayers(project, activeLayoutId_);
@@ -7979,6 +8019,7 @@ class DocumentWindow : public QMainWindow {
             action->setChecked(checked);
         };
         set(layoutSelectTool_, tool == LayoutCanvas::Tool::select);
+        set(layoutLassoTool_, tool == LayoutCanvas::Tool::lasso);
         set(layoutMoveTool_, tool == LayoutCanvas::Tool::move);
         set(layoutPlaceDeviceTool_, tool == LayoutCanvas::Tool::placeDevice);
         set(layoutRectangleTool_, tool == LayoutCanvas::Tool::rectangle);
@@ -7988,6 +8029,14 @@ class DocumentWindow : public QMainWindow {
         set(layoutTextTool_, tool == LayoutCanvas::Tool::text);
         set(layoutPortTool_, tool == LayoutCanvas::Tool::port);
         set(layoutRulerTool_, tool == LayoutCanvas::Tool::ruler);
+        if (layoutSelectButton_ && (tool == LayoutCanvas::Tool::select || tool == LayoutCanvas::Tool::lasso)) {
+            auto *action = tool == LayoutCanvas::Tool::lasso ? layoutLassoTool_ : layoutSelectTool_;
+            if (action) {
+                layoutSelectButton_->setDefaultAction(action);
+                layoutSelectButton_->setToolTip(action->toolTip());
+                layoutSelectButton_->setStatusTip(action->statusTip());
+            }
+        }
     }
 
     // Context menu for empty canvas space: Paste first, then the editing tools.
@@ -8026,6 +8075,7 @@ class DocumentWindow : public QMainWindow {
             });
         };
         addToolEntry(layoutSelectTool_);
+        addToolEntry(layoutLassoTool_);
         addToolEntry(layoutMoveTool_);
         addToolEntry(layoutPlaceDeviceTool_);
         addToolEntry(layoutRectangleTool_);
@@ -8664,6 +8714,7 @@ class DocumentWindow : public QMainWindow {
         };
         if (project_ && layoutCanvas_ &&
             (layoutCanvas_->currentTool() == LayoutCanvas::Tool::select ||
+             layoutCanvas_->currentTool() == LayoutCanvas::Tool::lasso ||
              layoutCanvas_->currentTool() == LayoutCanvas::Tool::move)) {
             const auto instanceId = layoutCanvas_->selectedLayoutInstance();
             if (instanceId != 0) {
@@ -17310,7 +17361,43 @@ class DocumentWindow : public QMainWindow {
         if (layoutEditor) {
             selectTool->setCheckable(true);
             selectTool->setChecked(true);
+            selectTool->setToolTip(QStringLiteral("Select (Space) · dropdown for lasso"));
+            selectTool->setStatusTip(selectTool->toolTip());
             layoutSelectTool_ = selectTool;
+
+            auto *lassoAction = new QAction(QStringLiteral("Lasso Select"), toolbar);
+            setLucideIcon(lassoAction, QStringLiteral("lasso"));
+            lassoAction->setCheckable(true);
+            lassoAction->setToolTip(QStringLiteral("Lasso select · drag around layout objects"));
+            lassoAction->setStatusTip(lassoAction->toolTip());
+            commands_.append(lassoAction);
+            layoutLassoTool_ = lassoAction;
+            auto *selectMenu = new QMenu(QStringLiteral("Selection Tools"), toolbar);
+            selectMenu->addAction(selectTool);
+            selectMenu->addAction(lassoAction);
+            layoutSelectButton_ = qobject_cast<QToolButton *>(toolbar->widgetForAction(selectTool));
+            if (layoutSelectButton_) {
+                layoutSelectButton_->setMenu(selectMenu);
+                layoutSelectButton_->setPopupMode(QToolButton::MenuButtonPopup);
+                const auto followDefaultAction = [this](QAction *action) {
+                    if (!layoutSelectButton_ || !action)
+                        return;
+                    layoutSelectButton_->setDefaultAction(action);
+                    layoutSelectButton_->setToolTip(action->toolTip());
+                    layoutSelectButton_->setStatusTip(action->statusTip());
+                };
+                connect(selectTool, &QAction::toggled, layoutSelectButton_,
+                        [followDefaultAction, selectTool](bool checked) {
+                            if (checked)
+                                followDefaultAction(selectTool);
+                        });
+                connect(lassoAction, &QAction::toggled, layoutSelectButton_,
+                        [followDefaultAction, lassoAction](bool checked) {
+                            if (checked)
+                                followDefaultAction(lassoAction);
+                        });
+                followDefaultAction(selectTool);
+            }
 
             auto *moveTool = addTool(QStringLiteral("hand"), QStringLiteral("Move"));
             moveTool->setCheckable(true);
@@ -17462,8 +17549,8 @@ class DocumentWindow : public QMainWindow {
 
             auto *toolGroup = new QActionGroup(toolbar);
             toolGroup->setExclusive(true);
-            for (auto *action : {selectTool, moveTool, placeSymbolTool, rectangleTool, polygonTool, pathTool, rulerTool,
-                                 textTool, textPolygonTool, portTool})
+            for (auto *action : {selectTool, lassoAction, moveTool, placeSymbolTool, rectangleTool, polygonTool,
+                                 pathTool, rulerTool, textTool, textPolygonTool, portTool})
                 toolGroup->addAction(action);
 
             connect(selectTool, &QAction::triggered, this, [this] {
@@ -17471,6 +17558,15 @@ class DocumentWindow : public QMainWindow {
                     layoutCanvas_->setTool(LayoutCanvas::Tool::select);
                 clearLayoutDeviceSelection();
                 refreshLayoutProperties(true);
+            });
+            connect(lassoAction, &QAction::triggered, this, [this] {
+                if (layoutCanvas_) {
+                    layoutCanvas_->setTool(LayoutCanvas::Tool::lasso);
+                    layoutCanvas_->setFocus();
+                }
+                clearLayoutDeviceSelection();
+                refreshLayoutProperties(true);
+                statusBar()->showMessage(QStringLiteral("Lasso: drag around layout objects to select"));
             });
             connect(placeSymbolTool, &QAction::triggered, this, [this] {
                 if (layoutLeftTabs_ && layoutDevicesPanel_)
@@ -18063,6 +18159,8 @@ class DocumentWindow : public QMainWindow {
     QAction *schematicPlaceSymbolTool_ = nullptr;
     QAction *schematicPlaceCommentTool_ = nullptr;
     QAction *layoutSelectTool_ = nullptr;
+    QAction *layoutLassoTool_ = nullptr;
+    QToolButton *layoutSelectButton_ = nullptr;
     QAction *layoutMoveTool_ = nullptr;
     QAction *layoutPlaceDeviceTool_ = nullptr;
     QAction *layoutRectangleTool_ = nullptr;
