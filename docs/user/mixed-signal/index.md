@@ -5,13 +5,13 @@ The schematic remains analog; the blocks are evaluated with Icarus Verilog and
 bridged into ngspice, so one simulation returns both analog nodes and digital
 ports.
 
-```{figure} /_static/tutorials/simulation-panel.png
-:alt: Mixed-signal simulation workspace
+```{figure} /_static/tutorials/mixed-signal-simulation.png
+:alt: Mixed-signal simulation graph with analog and digital traces
 :width: 100%
 :align: center
 
-Mixed-signal runs use the same simulation workspace. Digital traces are named
-`<instance>.<port>`.
+Mixed-signal runs use the same A/MS Simulation workspace and graph area.
+Digital traces are named `<instance>.<port>`.
 ```
 
 ## What you can do

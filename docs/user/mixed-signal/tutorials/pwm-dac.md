@@ -4,13 +4,13 @@ This tutorial builds a PWM DAC: a SystemVerilog counter generates a pulse-width
 modulated square wave, and an RC low-pass filter recovers its average value. The
 digital block and the analog filter are simulated together.
 
-```{figure} /_static/tutorials/first-schematic.png
-:alt: Analog schematic with a wired RC filter
+```{figure} /_static/tutorials/mixed-signal-schematic.png
+:alt: PWM DAC mixed-signal schematic
 :width: 100%
 :align: center
 
-The analog side is a normal drawn schematic. The digital block is one more
-symbol with pins.
+The PWM DAC schematic: the `pwm` SystemVerilog block drives the RC low-pass
+filter. The digital block is one more symbol with pins.
 ```
 
 ## 1. Create the project

@@ -5,13 +5,14 @@ outputs drive PWL sources in the analog deck, analog input nodes are sampled
 through a logic threshold, and both sides advance until the sampled input bits
 stabilize.
 
-```{figure} /_static/tutorials/simulation-panel.png
-:alt: Mixed-signal simulation in the A/MS Simulation tab
+```{figure} /_static/tutorials/mixed-signal-simulation.png
+:alt: Mixed-signal simulation graph with analog and digital traces
 :width: 100%
 :align: center
 
-Set the schematic and analysis in the A/MS Simulation tab. OpenVLSI selects the
-`mixed` simulator automatically when the schematic contains HDL blocks.
+Mixed-signal runs use the A/MS Simulation workspace and graph area. Set the
+schematic and analysis in the tab; OpenVLSI selects the `mixed` simulator
+automatically when the schematic contains HDL blocks.
 ```
 
 ## Run a mixed simulation

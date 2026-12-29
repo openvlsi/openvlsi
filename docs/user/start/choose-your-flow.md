@@ -5,7 +5,7 @@ matches the work; the shared tools and reference pages apply to all of them.
 
 <div class="openvlsi-gallery">
 <a href="../analog/index.html"><img src="../../_static/tutorials/first-schematic.png" alt="Analog schematic"/><span>Analog &amp; custom layout</span></a>
-<a href="../mixed-signal/index.html"><img src="../../_static/tutorials/simulation-panel.png" alt="Mixed-signal simulation"/><span>Mixed-signal</span></a>
+<a href="../mixed-signal/index.html"><img src="../../_static/tutorials/mixed-signal-simulation.png" alt="Mixed-signal simulation"/><span>Mixed-signal</span></a>
 <a href="../digital/index.html"><img src="../../_static/tutorials/physical-design.png" alt="Digital physical design"/><span>Digital RTL-to-GDS</span></a>
 </div>
 

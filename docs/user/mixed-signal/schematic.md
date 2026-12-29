@@ -4,13 +4,14 @@ A mixed-signal schematic is an ordinary drawn schematic that also instantiates
 SystemVerilog blocks. The block stays digital; its pins are wired like any other
 symbol. OpenVLSI generates the bridge netlist when you simulate.
 
-```{figure} /_static/tutorials/simulation-panel.png
-:alt: Mixed-signal simulation workspace
+```{figure} /_static/tutorials/mixed-signal-schematic.png
+:alt: Mixed-signal schematic with a SystemVerilog block wired to analog components
 :width: 100%
 :align: center
 
-Mixed-signal designs use the same A/MS Simulation workspace. Digital traces are
-named `<instance>.<port>`.
+A SystemVerilog block (`U1`) wired to analog components. Its module ports appear
+as symbol pins, and selecting the block shows its generated symbol in
+Properties.
 ```
 
 ## Prerequisites
