@@ -41,7 +41,7 @@ def prepare_project(cli: Path, root: Path) -> tuple[Path, int]:
         "Resistor",
         "R1",
         50,
-        50,
+        75,
         "resistance=1k",
     )
     run_cli(
@@ -52,7 +52,7 @@ def prepare_project(cli: Path, root: Path) -> tuple[Path, int]:
         "Capacitor",
         "C1",
         135,
-        50,
+        75,
         "capacitance=50u",
     )
     run_cli(
@@ -63,7 +63,7 @@ def prepare_project(cli: Path, root: Path) -> tuple[Path, int]:
         "Ground",
         "G1",
         0,
-        -50,
+        -75,
     )
     run_cli(
         cli,
@@ -73,7 +73,7 @@ def prepare_project(cli: Path, root: Path) -> tuple[Path, int]:
         "Ground",
         "G2",
         185,
-        -50,
+        -75,
     )
     run_cli(cli, "schematic-add-net", project_dir, "Schematic01", "N31", "V1.+", "R1.1")
     run_cli(cli, "schematic-add-net", project_dir, "Schematic01", "N32", "R1.2", "C1.1")
