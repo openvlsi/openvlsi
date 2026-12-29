@@ -144,7 +144,7 @@ default options:
 
 ```sh
 xmake f -m release -y
-xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+xmake build
 ```
 
 This enables the Qt 6 desktop app and Python bindings automatically when their
@@ -157,7 +157,7 @@ For a lighter build without Qt GUI, Python bindings, or OpenROAD/Bazel:
 
 ```sh
 xmake f -m debug -y --openroad=n --gui=n --python=n
-xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
+xmake build
 ```
 
 ### Optional targets

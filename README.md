@@ -50,7 +50,7 @@ Build the desktop app and command-line tools:
 
 ```sh
 xmake f -m release -y
-xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+xmake build
 ```
 
 This enables the Qt GUI and Python bindings automatically when their dependencies
