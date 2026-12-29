@@ -68,9 +68,8 @@ xmake format
 
 ## Documentation
 
-User and developer guides live in [`docs/`](docs/); start at
-[`docs/index.md`](docs/index.md) or visit <https://docs.openvlsi.org/>. Build
-the docs locally with `xmake docs`.
+Documentation is available at <https://docs.openvlsi.org/>. Build it locally with
+`xmake docs`.
 
 ## Status and license
 

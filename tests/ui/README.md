@@ -180,6 +180,12 @@ schematic, layout, simulation, HDL, synthesis, testbench, and physical-design
 views into the documented states, captures the canvases at 2x scale and the
 workspaces at 1x, and writes the images under `docs/_static/tutorials/`.
 
+The README screenshot is regenerated from the same server:
+
+```sh
+python3 tests/ui/readme_screenshot.py
+```
+
 ## Documentation videos
 
 Short usage clips are generated from the same headless setup:
