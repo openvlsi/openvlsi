@@ -17,15 +17,16 @@ in the center, and Artifacts, Metrics, and Properties on the right.
 
 1. Open the **Synthesis** tab.
 2. Choose the top HDL file in the Explorer.
-3. Press **Elaborate design**. OpenVLSI creates an implementation run and
+3. Press **1/3 Elaborate design**. OpenVLSI creates an implementation run and
    elaborates the design; the elaboration graph appears.
 4. Adjust run options in **Properties** if needed.
-5. Press **Synthesize**. Yosys produces a generic gate-level netlist,
+5. Press **2/3 Synthesize**. Yosys produces a generic gate-level netlist,
    `synth/1_synth.v`, and a synthesis graph.
 
-Use **Show graph** to reopen the gate graph and **Export .v** to technology-map
+Use **Show graph** to reopen the gate graph and **3/3 Export .v** to technology-map
 the generic netlist against the platform Liberty libraries. Mapping writes
-`synth/2_tech_map.v` and is also run automatically before floorplan when needed.
+`synth/2_tech_map.v` and marks the run as **3/3 exported** in the Runs list.
+Mapping is also run automatically before floorplan when needed.
 
 ## What the panels show
 

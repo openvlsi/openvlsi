@@ -187,15 +187,19 @@ class ImplementationPage : public QWidget {
     void setExportVerilogCallback(std::function<void(openvlsi::ObjectId)> callback) {
         exportVerilogCallback_ = std::move(callback);
     }
-    void setRemoveRunCallback(std::function<void(openvlsi::ObjectId)> callback) { removeRunCallback_ = std::move(callback); }
-    void setApplyConfigCallback(std::function<void(openvlsi::ObjectId, const openvlsi::ImplementationConfig &)> callback) {
-        applyConfigCallback_ = std::move(callback);
-    }
-    void setRunSelectionCallback(std::function<void(openvlsi::ObjectId, std::optional<openvlsi::ImplementationStage>)> callback) {
-        runSelectionCallback_ = std::move(callback);
+    void setRemoveRunCallback(std::function<void(openvlsi::ObjectId)> callback) {
+        removeRunCallback_ = std::move(callback);
     }
     void
-    setDrcReportCallback(std::function<void(const openvlsi::VerificationReport &, const QString &stageLabel)> callback) {
+    setApplyConfigCallback(std::function<void(openvlsi::ObjectId, const openvlsi::ImplementationConfig &)> callback) {
+        applyConfigCallback_ = std::move(callback);
+    }
+    void setRunSelectionCallback(
+        std::function<void(openvlsi::ObjectId, std::optional<openvlsi::ImplementationStage>)> callback) {
+        runSelectionCallback_ = std::move(callback);
+    }
+    void setDrcReportCallback(
+        std::function<void(const openvlsi::VerificationReport &, const QString &stageLabel)> callback) {
         drcReportCallback_ = std::move(callback);
     }
     void setTimingMetricsCallback(std::function<void(const std::vector<std::pair<QString, QString>> &)> callback) {
@@ -214,6 +218,7 @@ class ImplementationPage : public QWidget {
     void buildUi();
     void refreshRunTree();
     void updateStageRunButtons();
+    void updateRunCancelDeleteButton();
     void refreshRunCombo();
     void refreshExplorer();
     void applyHdlFilter(const QString &text);
@@ -222,6 +227,7 @@ class ImplementationPage : public QWidget {
     void ensureHdlScratchEditor();
     void promoteHdlScratchEditor(openvlsi::ObjectId id);
     void closeHdlScratchEditor();
+    void updateHdlWorkspaceState();
     void flushHdlEdit();
     TextDocumentEditor *hdlEditorFor(openvlsi::ObjectId id) const;
     void refreshRunsTable();
@@ -231,7 +237,8 @@ class ImplementationPage : public QWidget {
     openvlsi::ObjectId actionRunId() const;
     // First physical stage in floorplan..target that has not succeeded yet, or
     // target when every stage up to it already succeeded.
-    static openvlsi::ImplementationStage runStartStage(const openvlsi::ImplementationRun &run, openvlsi::ImplementationStage target);
+    static openvlsi::ImplementationStage runStartStage(const openvlsi::ImplementationRun &run,
+                                                       openvlsi::ImplementationStage target);
     // True when the run's RTL sources no longer match the snapshot prepared for
     // its latest stage run, so a previous synthesis result is stale.
     bool sourcesChangedSincePrepare(const openvlsi::ImplementationRun &run) const;
@@ -239,6 +246,7 @@ class ImplementationPage : public QWidget {
     QString runStageLabel(const openvlsi::ImplementationRun &run) const;
     std::optional<std::string> promptPdk(const QString &title, const std::string &current);
     void refreshSynthesisExplorer();
+    void trackSynthesisRunCompletion();
     void openArtifact(const QString &path);
     void closeArtifactTab(QWidget *widget);
     void ensureMiddlePlaceholder();
@@ -261,6 +269,7 @@ class ImplementationPage : public QWidget {
     void refreshOutline();
     void refreshIpLibraries();
     void refreshPreview();
+    void showPreviewMessage(const QString &message);
     void refreshDisplayControls();
     void refreshInspector();
     void refreshDrc();
@@ -269,9 +278,9 @@ class ImplementationPage : public QWidget {
     bool synthesisMode() const { return stage_ == openvlsi::ImplementationStage::synthesis; }
     bool floorplanMode() const { return stage_ == openvlsi::ImplementationStage::floorplan; }
     bool physicalStageMode() const {
-        return stage_ == openvlsi::ImplementationStage::floorplan || stage_ == openvlsi::ImplementationStage::placement ||
-               stage_ == openvlsi::ImplementationStage::cts || stage_ == openvlsi::ImplementationStage::routing ||
-               stage_ == openvlsi::ImplementationStage::final;
+        return stage_ == openvlsi::ImplementationStage::floorplan ||
+               stage_ == openvlsi::ImplementationStage::placement || stage_ == openvlsi::ImplementationStage::cts ||
+               stage_ == openvlsi::ImplementationStage::routing || stage_ == openvlsi::ImplementationStage::final;
     }
 
     openvlsi::ImplementationStage stage_;
@@ -294,7 +303,6 @@ class ImplementationPage : public QWidget {
     QLineEdit *runSearch_ = nullptr;
     QTableWidget *runsTable_ = nullptr;
     QPushButton *synthesizeButton_ = nullptr;
-    QPushButton *showGraphButton_ = nullptr;
     QPushButton *exportVerilogButton_ = nullptr;
     TextDocumentEditor *hdlEditor_ = nullptr;
     TextDocumentEditor *hdlScratchEditor_ = nullptr;
@@ -307,10 +315,15 @@ class ImplementationPage : public QWidget {
     bool hdlScratchCreating_ = false;
     bool hdlScratchDismissed_ = false;
     openvlsi::ObjectId lastRunTreeActiveRunId_ = 0;
+    QString synthesisTrackingProject_;
+    std::map<openvlsi::ObjectId, std::pair<openvlsi::ImplementationStageStatus, openvlsi::ImplementationStageStatus>>
+        trackedSynthesisStatuses_;
     bool loadingHdlEditor_ = false;
     bool hdlTabsInitialized_ = false;
     QString hdlProjectKey_;
     QTabWidget *middleTabs_ = nullptr;
+    QStackedWidget *hdlEditorStack_ = nullptr;
+    QWidget *hdlEmptyPage_ = nullptr;
     QTabWidget *rightTabs_ = nullptr;
     QStackedWidget *rightInspectorStack_ = nullptr;
     QTreeWidget *outlineTree_ = nullptr;
@@ -352,10 +365,14 @@ class ImplementationPage : public QWidget {
     bool pinListAvailable_ = false;
     QPushButton *applyStageButton_ = nullptr;
     QPushButton *cancelStageButton_ = nullptr;
+    bool cancelButtonDeletesRun_ = false;
+    openvlsi::ObjectId cancelDeleteRunId_ = 0;
     QPushButton *runAllButton_ = nullptr;
     QComboBox *runCombo_ = nullptr;
     QLabel *stageHintLabel_ = nullptr;
     QComboBox *heatMapCombo_ = nullptr;
+    QStackedWidget *previewStack_ = nullptr;
+    QLabel *previewPlaceholder_ = nullptr;
     ImplementationPreviewCanvas *previewCanvas_ = nullptr;
     std::map<std::string, QWidget *> artifactTabs_;
     QWidget *middlePlaceholder_ = nullptr;

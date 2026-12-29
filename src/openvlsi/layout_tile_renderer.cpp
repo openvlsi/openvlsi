@@ -221,8 +221,8 @@ struct LayoutTileRenderer::Impl {
         QPainter painter(&image);
         painter.setRenderHint(QPainter::Antialiasing);
         QTransform transform;
-        transform.translate(-tileScene.left(), -tileScene.top());
         transform.scale(canonicalScale, canonicalScale);
+        transform.translate(-tileScene.left(), -tileScene.top());
         painter.setTransform(transform);
         painter.setClipRect(tileScene);
         openvlsi::LayoutRenderer::paintClipped(painter, *model, styles, deviceStyles, QPointF(0.0, 0.0), tileScene,
@@ -369,7 +369,8 @@ void LayoutTileRenderer::paint(QPainter &painter, const QTransform &sceneToDevic
     if (impl_->sceneBounds.isValid()) {
         const auto columns =
             std::max<qint64>(1, static_cast<qint64>(std::ceil(impl_->sceneBounds.width() / tileSceneSize)));
-        const auto rows = std::max<qint64>(1, static_cast<qint64>(std::ceil(impl_->sceneBounds.height() / tileSceneSize)));
+        const auto rows =
+            std::max<qint64>(1, static_cast<qint64>(std::ceil(impl_->sceneBounds.height() / tileSceneSize)));
         impl_->maxTiles = static_cast<int>(std::clamp<qint64>(columns * rows * 2, 4, kMaxCachedTiles));
     } else {
         impl_->maxTiles = kMaxCachedTiles;

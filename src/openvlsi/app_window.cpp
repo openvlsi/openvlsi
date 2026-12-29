@@ -128,8 +128,8 @@
 #include <QTreeWidgetItem>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <QWidget>
 #include <QWheelEvent>
+#include <QWidget>
 #include <QtSvgWidgets/QGraphicsSvgItem>
 
 #include <algorithm>
@@ -1796,7 +1796,7 @@ class DocumentWindow : public QMainWindow {
             if (!activityPanel_)
                 return error(QStringLiteral("Activity panel is not available"));
             activityPanel_->appendDemoAgentTranscript();
-            return QJsonObject{{"shown", true}};
+            return QJsonObject{{ "shown", true }};
         }
 #endif
 
@@ -1855,8 +1855,9 @@ class DocumentWindow : public QMainWindow {
             if (!project_ || activeProceduralLayoutId_ == 0)
                 return error(QStringLiteral("No active procedural layout"));
             if (!regenerateProceduralLayout(activeProceduralLayoutId_, false))
-                return error(lastProceduralError_.isEmpty() ? QStringLiteral("Unable to regenerate the procedural layout")
-                                                            : lastProceduralError_);
+                return error(lastProceduralError_.isEmpty()
+                                 ? QStringLiteral("Unable to regenerate the procedural layout")
+                                 : lastProceduralError_);
             return QJsonObject{{"ok", true}, {"procedural", static_cast<qint64>(activeProceduralLayoutId_)}};
         }
 
@@ -4167,7 +4168,8 @@ class DocumentWindow : public QMainWindow {
         if (id == 0) {
             if (schematicHierarchy_)
                 schematicHierarchy_->setActiveItem(0);
-            showSchematicIconEditorTab();
+            if (iconEditorOpen_)
+                showSchematicIconEditorTab();
             return;
         }
         if (schematicHierarchy_)
@@ -13146,22 +13148,24 @@ class DocumentWindow : public QMainWindow {
         refreshProject();
     }
 
-    void undoCurrentSection() {
+    void undoSectionHistory(bool schematic) {
         syncSectionHistories();
-        const bool schematic = !documents_ || documents_->currentWidget() == schematicPage_;
         auto &position = schematic ? schematicHistoryPosition_ : layoutHistoryPosition_;
         if (position > 0)
             restoreSectionHistory(schematic, position - 1);
     }
 
-    void redoCurrentSection() {
+    void redoSectionHistory(bool schematic) {
         syncSectionHistories();
-        const bool schematic = !documents_ || documents_->currentWidget() == schematicPage_;
         const auto &entries = schematic ? schematicHistory_ : layoutHistory_;
         auto &position = schematic ? schematicHistoryPosition_ : layoutHistoryPosition_;
         if (position + 1 < entries.size())
             restoreSectionHistory(schematic, position + 1);
     }
+
+    void undoCurrentSection() { undoSectionHistory(!documents_ || documents_->currentWidget() == schematicPage_); }
+
+    void redoCurrentSection() { redoSectionHistory(!documents_ || documents_->currentWidget() == schematicPage_); }
 
     void updateHistoryPanels() {
         if (!schematicHistoryPanel_ || !layoutHistoryPanel_)
@@ -13179,8 +13183,10 @@ class DocumentWindow : public QMainWindow {
             layout.append(layoutHistory_[index].label);
             layoutPositions.push_back(index);
         }
-        schematicHistoryPanel_->setHistory(schematic, schematicPositions);
-        layoutHistoryPanel_->setHistory(layout, layoutPositions);
+        schematicHistoryPanel_->setHistory(schematic, schematicPositions, schematicHistoryPosition_ > 0,
+                                           schematicHistoryPosition_ + 1 < schematicHistory_.size());
+        layoutHistoryPanel_->setHistory(layout, layoutPositions, layoutHistoryPosition_ > 0,
+                                        layoutHistoryPosition_ + 1 < layoutHistory_.size());
     }
 
     void jumpToSchematicHistory(std::size_t position) { restoreSectionHistory(true, position); }
@@ -13433,68 +13439,64 @@ class DocumentWindow : public QMainWindow {
         if (schematicCellTabs_) {
             const auto selected = activeSchematicId_;
             // Capture the request before rebuilding: adding the first tab makes
-            // Qt emit currentChanged, which activates that tab and clears the
-            // icon-editor flag.
+            // Qt select tab 0, and without blocking signals its currentChanged
+            // fires before the tab data is set. That transient id 0 is mistaken
+            // for the icon editor and switches the top-level document tab to
+            // A/MS Schematic (e.g. after an implementation run reloads the
+            // project from disk).
             const bool preferIconEditor = iconEditorOpen_ && showingIconEditor_;
-            schematicCellTabs_->clear();
-            for (const auto &[id, cell] : project.schematicCells) {
-                if (!openSchematicTabs_.contains(id) || cell.systemVerilogSchematic)
-                    continue;
-                const int tab = schematicCellTabs_->count();
-                schematicCellTabs_->addTab(
-                    new QWidget, fileTabLabel(QString::fromStdString(cell.name), schematicFileExtension(cell),
-                                              schematicFileDirty(id), conflictedSchematicFiles_.contains(id)));
-                schematicCellTabs_->tabBar()->setTabData(tab, QVariant::fromValue<qulonglong>(id));
-                const auto pdk = cell.pdk.empty() || cell.pdk == openvlsi::genericPdkId
-                                     ? QStringLiteral("Generic PDK")
-                                     : QString::fromStdString(cell.pdk);
-                const auto tooltip =
-                    cell.systemVerilogSchematic
-                        ? QStringLiteral("SystemVerilog · PDK: %1").arg(pdk)
-                        : (cell.textSchematic ? QStringLiteral("Text SPICE schematic · PDK: %1").arg(pdk)
-                                              : QStringLiteral("PDK: %1").arg(pdk));
-                schematicCellTabs_->setTabToolTip(tab, tooltip);
+            int selectedIndex = -1;
+            {
+                const QSignalBlocker blocker(schematicCellTabs_);
+                schematicCellTabs_->clear();
+                for (const auto &[id, cell] : project.schematicCells) {
+                    if (!openSchematicTabs_.contains(id) || cell.systemVerilogSchematic)
+                        continue;
+                    const int tab = schematicCellTabs_->count();
+                    schematicCellTabs_->addTab(
+                        new QWidget, fileTabLabel(QString::fromStdString(cell.name), schematicFileExtension(cell),
+                                                  schematicFileDirty(id), conflictedSchematicFiles_.contains(id)));
+                    schematicCellTabs_->tabBar()->setTabData(tab, QVariant::fromValue<qulonglong>(id));
+                    const auto pdk = cell.pdk.empty() || cell.pdk == openvlsi::genericPdkId
+                                         ? QStringLiteral("Generic PDK")
+                                         : QString::fromStdString(cell.pdk);
+                    const auto tooltip =
+                        cell.systemVerilogSchematic
+                            ? QStringLiteral("SystemVerilog · PDK: %1").arg(pdk)
+                            : (cell.textSchematic ? QStringLiteral("Text SPICE schematic · PDK: %1").arg(pdk)
+                                                  : QStringLiteral("PDK: %1").arg(pdk));
+                    schematicCellTabs_->setTabToolTip(tab, tooltip);
+                }
+                int iconTab = -1;
+                if (iconEditorOpen_) {
+                    iconTab = schematicCellTabs_->count();
+                    schematicCellTabs_->addTab(
+                        new QWidget, QStringLiteral("Icon — %1").arg(QString::fromStdString(iconEditorSymbolName_)));
+                    schematicCellTabs_->tabBar()->setTabData(iconTab, QVariant::fromValue<qulonglong>(0));
+                    schematicCellTabs_->setTabIcon(iconTab, openvlsi::lucideIcon(QStringLiteral("image"), 16));
+                    schematicCellTabs_->setTabToolTip(iconTab, QStringLiteral("Edit the icon of this schematic block"));
+                }
+                if (preferIconEditor && iconTab >= 0)
+                    selectedIndex = iconTab;
+                for (int index = 0; selectedIndex < 0 && index < schematicCellTabs_->count(); ++index) {
+                    if (schematicCellTabs_->tabBar()->tabData(index).toULongLong() != selected)
+                        continue;
+                    selectedIndex = index;
+                }
+                // Newly discovered external files are opened automatically. When
+                // there was no active tab, activate the tab Qt selected so text
+                // schematics switch to the source editor instead of leaving the
+                // canvas visible.
+                if (selectedIndex < 0 && selected == 0 && schematicCellTabs_->count() > 0) {
+                    selectedIndex = schematicCellTabs_->currentIndex();
+                    if (selectedIndex < 0)
+                        selectedIndex = 0;
+                }
+                if (selectedIndex >= 0)
+                    schematicCellTabs_->setCurrentIndex(selectedIndex);
             }
-            int iconTab = -1;
-            if (iconEditorOpen_) {
-                iconTab = schematicCellTabs_->count();
-                schematicCellTabs_->addTab(
-                    new QWidget, QStringLiteral("Icon — %1").arg(QString::fromStdString(iconEditorSymbolName_)));
-                schematicCellTabs_->tabBar()->setTabData(iconTab, QVariant::fromValue<qulonglong>(0));
-                schematicCellTabs_->setTabIcon(iconTab, openvlsi::lucideIcon(QStringLiteral("image"), 16));
-                schematicCellTabs_->setTabToolTip(iconTab, QStringLiteral("Edit the icon of this schematic block"));
-            }
-            bool selectedTab = false;
-            if (preferIconEditor && iconTab >= 0) {
-                if (schematicCellTabs_->currentIndex() == iconTab)
-                    activateSchematicTab(iconTab);
-                else
-                    schematicCellTabs_->setCurrentIndex(iconTab);
-                selectedTab = true;
-            }
-            for (int index = 0; !selectedTab && index < schematicCellTabs_->count(); ++index) {
-                if (schematicCellTabs_->tabBar()->tabData(index).toULongLong() != selected)
-                    continue;
-                if (schematicCellTabs_->currentIndex() == index)
-                    activateSchematicTab(index);
-                else
-                    schematicCellTabs_->setCurrentIndex(index);
-                selectedTab = true;
-                break;
-            }
-            // Newly discovered external files are opened automatically. When
-            // there was no active tab, activate the tab Qt selected so text
-            // schematics switch to the source editor instead of leaving the
-            // canvas visible.
-            if (!selectedTab && selected == 0 && schematicCellTabs_->count() > 0) {
-                int fallback = schematicCellTabs_->currentIndex();
-                if (fallback < 0)
-                    fallback = 0;
-                if (schematicCellTabs_->currentIndex() == fallback)
-                    activateSchematicTab(fallback);
-                else
-                    schematicCellTabs_->setCurrentIndex(fallback);
-            }
+            if (selectedIndex >= 0)
+                activateSchematicTab(selectedIndex);
         }
         if (layoutCellTabs_) {
             if (activeProceduralLayoutId_ != 0 && !project.proceduralLayouts.contains(activeProceduralLayoutId_))
@@ -15104,9 +15106,9 @@ class DocumentWindow : public QMainWindow {
                 bool schematicsExist = false;
                 if (project_) {
                     for (const auto &[id, cell] : project_->project().schematicCells) {
-                        schematicsExist = true;
                         if (cell.systemVerilogSchematic)
                             continue;
+                        schematicsExist = true;
                         candidates.emplace_back(id, fileTabLabel(QString::fromStdString(cell.name),
                                                                  schematicFileExtension(cell), schematicFileDirty(id),
                                                                  conflictedSchematicFiles_.contains(id)));
@@ -15298,6 +15300,8 @@ class DocumentWindow : public QMainWindow {
         schematicHistoryPanel_ = new HistoryPanel;
         schematicHistoryPanel_->setOnHistorySelected(
             [this](std::size_t position) { jumpToSchematicHistory(position); });
+        schematicHistoryPanel_->setOnUndo([this] { undoSectionHistory(true); });
+        schematicHistoryPanel_->setOnRedo([this] { redoSectionHistory(true); });
         schematicProperties->addTab(schematicHistoryPanel_, QStringLiteral("History"));
         schematicWorkspaceLayout->addWidget(schematicProperties, 0);
         schematicLayout->addWidget(schematicContent, 1);
@@ -15561,6 +15565,8 @@ class DocumentWindow : public QMainWindow {
         layoutRightTabs->addTab(layersPanel_, QStringLiteral("Layers"));
         layoutHistoryPanel_ = new HistoryPanel;
         layoutHistoryPanel_->setOnHistorySelected([this](std::size_t position) { jumpToLayoutHistory(position); });
+        layoutHistoryPanel_->setOnUndo([this] { undoSectionHistory(false); });
+        layoutHistoryPanel_->setOnRedo([this] { redoSectionHistory(false); });
         layoutRightTabs->addTab(layoutHistoryPanel_, QStringLiteral("History"));
         layoutWorkspaceLayout->addWidget(layoutRightTabs, 0);
         layoutLayout->addWidget(layoutContent, 1);
@@ -15653,21 +15659,28 @@ class DocumentWindow : public QMainWindow {
 
         // ── Left panel: SimulationPanel (hierarchy-like tree) ────────────
         simulationPanel_ = new SimulationPanel;
-        simulationPanel_->setMinimumWidth(180);
-        simulationPanel_->setMaximumWidth(280);
-        simulationSplit->addWidget(simulationPanel_);
+        auto *simulationLeftTabs = new QTabWidget;
+        simulationLeftTabs->addTab(simulationPanel_, QStringLiteral("Hierarchy"));
+        simulationLeftTabs->setMinimumWidth(180);
+        simulationLeftTabs->setMaximumWidth(280);
+        simulationSplit->addWidget(simulationLeftTabs);
 
-        // ── Right: simulation editor (properties, graphs, netlist tabs) ──
+        // ── Right: simulation editor (properties/graphs) with a side
+        // panel tab group for the netlist ─────────────────────────────────
         auto *simEditor = new QWidget;
-        auto *simEditorLayout = new QVBoxLayout(simEditor);
-        simEditorLayout->setContentsMargins(4, 4, 4, 4);
+        auto *simEditorLayout = new QHBoxLayout(simEditor);
+        simEditorLayout->setContentsMargins(6, 6, 6, 6);
         simulationTabs_ = new QTabWidget;
+        simulationRightTabs_ = new QTabWidget;
+        simulationRightTabs_->setMinimumWidth(240);
 
         // Properties form – links to the selected SimulationItem fields
         auto *propertiesPage = new QWidget;
         auto *propertiesLayout = new QVBoxLayout(propertiesPage);
-        auto *propertiesColumns = new QHBoxLayout;
+        propertiesLayout->setContentsMargins(6, 6, 6, 6);
+        propertiesLayout->setSpacing(4);
         auto *propertiesColumn = new QVBoxLayout;
+        propertiesColumn->setContentsMargins(0, 0, 0, 0);
         auto *simulationForm = new QFormLayout;
         schematicSelector_ = new QComboBox;
         simulatorSelector_ = new QComboBox;
@@ -15728,37 +15741,23 @@ class DocumentWindow : public QMainWindow {
         runButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         runButton->setEnabled(false);
         simulationRunButton_ = runButton;
-        simulationBuildNetlistButton_ = new QPushButton(QStringLiteral("Build Netlist"));
-        setLucideIcon(simulationBuildNetlistButton_, QStringLiteral("refresh-cw"), 16);
-        simulationBuildNetlistButton_->setToolTip(QStringLiteral("Generate the netlist for this simulation"));
-        simulationBuildNetlistButton_->setAccessibleName(QStringLiteral("Build simulation netlist"));
-        simulationBuildNetlistButton_->setEnabled(false);
-        simulationBuildNetlistButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         auto *experimentButton = new QPushButton(QStringLiteral("Experiment Setup…"));
         setLucideIcon(experimentButton, QStringLiteral("flask-conical"), 16);
         experimentButton->setToolTip(QStringLiteral("Configure analysis parameters, corners, sweeps, "
                                                     "Monte Carlo, and measurements"));
         connect(experimentButton, &QPushButton::clicked, this, [this] { openSimulationExperimentDialog(); });
         auto *runRow = new QHBoxLayout;
-        runRow->addWidget(simulationBuildNetlistButton_, 1);
         runRow->addWidget(runButton, 1);
         runRow->addWidget(experimentButton, 1);
         propertiesColumn->addLayout(runRow);
-
-        simulationNetlist_ = new QPlainTextEdit;
-        simulationNetlist_->setReadOnly(true);
-        simulationNetlist_->setLineWrapMode(QPlainTextEdit::NoWrap);
-        simulationNetlist_->setPlaceholderText(QStringLiteral("Build the netlist to see it here."));
-        propertiesColumns->addLayout(propertiesColumn, 1);
-        propertiesColumns->addWidget(simulationNetlist_, 1);
-        propertiesLayout->addLayout(propertiesColumns, 1);
+        propertiesLayout->addLayout(propertiesColumn, 1);
         simulationTabs_->addTab(propertiesPage, QStringLiteral("Properties"));
 
         // Graph tabs area
         auto *graphsPage = new QWidget;
         simulationGraphsPage_ = graphsPage;
         auto *graphsLayout = new QHBoxLayout(graphsPage);
-        graphsLayout->setContentsMargins(0, 0, 0, 0);
+        graphsLayout->setContentsMargins(6, 6, 6, 6);
         graphsLayout->setSpacing(4);
         auto *graphControls = new QWidget;
         graphControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -15822,10 +15821,28 @@ class DocumentWindow : public QMainWindow {
         graphsLayout->addWidget(graphTabs_, 1);
         simulationTabs_->addTab(graphsPage, QStringLiteral("Graphs"));
 
+        auto *netlistPage = new QWidget;
+        auto *netlistLayout = new QVBoxLayout(netlistPage);
+        netlistLayout->setContentsMargins(6, 6, 6, 6);
+        netlistLayout->setSpacing(4);
+        simulationNetlist_ = new QPlainTextEdit;
+        simulationNetlist_->setReadOnly(true);
+        simulationNetlist_->setLineWrapMode(QPlainTextEdit::NoWrap);
+        simulationNetlist_->setPlaceholderText(QStringLiteral("Build the netlist to see it here."));
+        netlistLayout->addWidget(simulationNetlist_, 1);
+        simulationBuildNetlistButton_ = new QPushButton(QStringLiteral("Build Netlist"));
+        setLucideIcon(simulationBuildNetlistButton_, QStringLiteral("refresh-cw"), 16);
+        simulationBuildNetlistButton_->setToolTip(QStringLiteral("Generate the netlist for this simulation"));
+        simulationBuildNetlistButton_->setAccessibleName(QStringLiteral("Build simulation netlist"));
+        simulationBuildNetlistButton_->setEnabled(false);
+        simulationBuildNetlistButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        netlistLayout->addWidget(simulationBuildNetlistButton_);
+        simulationRightTabs_->addTab(netlistPage, QStringLiteral("Netlist"));
+
         auto *testbenchPage = new QWidget;
         simulationTestbenchPage_ = testbenchPage;
         auto *testbenchLayout = new QVBoxLayout(testbenchPage);
-        testbenchLayout->setContentsMargins(4, 4, 4, 4);
+        testbenchLayout->setContentsMargins(6, 6, 6, 6);
         testbenchLayout->setSpacing(4);
         auto *testbenchSplit = new QSplitter(Qt::Horizontal);
         testbenchSplit->setChildrenCollapsible(false);
@@ -15833,7 +15850,7 @@ class DocumentWindow : public QMainWindow {
         auto *testbenchExplorer = new QWidget;
         testbenchExplorer->setMinimumWidth(180);
         auto *explorerLayout = new QVBoxLayout(testbenchExplorer);
-        explorerLayout->setContentsMargins(4, 4, 4, 4);
+        explorerLayout->setContentsMargins(6, 6, 6, 6);
         explorerLayout->setSpacing(4);
         auto *explorerSearchRow = new QHBoxLayout;
         digitalTestbenchSearch_ = new QLineEdit;
@@ -15934,7 +15951,7 @@ class DocumentWindow : public QMainWindow {
         digitalTestbenchRightTabs_->setMinimumWidth(240);
         auto *outlinePage = new QWidget;
         auto *outlineLayout = new QVBoxLayout(outlinePage);
-        outlineLayout->setContentsMargins(4, 4, 4, 4);
+        outlineLayout->setContentsMargins(6, 6, 6, 6);
         outlineLayout->setSpacing(4);
         digitalTestbenchOutline_ = new QTreeWidget;
         digitalTestbenchOutline_->setHeaderLabels({QStringLiteral("Outline"), QStringLiteral("Line")});
@@ -15945,7 +15962,7 @@ class DocumentWindow : public QMainWindow {
         digitalTestbenchRightTabs_->addTab(outlinePage, QStringLiteral("Outline"));
         auto *infoPage = new QWidget;
         auto *infoLayout = new QVBoxLayout(infoPage);
-        infoLayout->setContentsMargins(4, 4, 4, 4);
+        infoLayout->setContentsMargins(6, 6, 6, 6);
         infoLayout->setSpacing(4);
         digitalTestbenchInfo_ = new QTreeWidget;
         digitalTestbenchInfo_->setHeaderLabels({QStringLiteral("Property"), QStringLiteral("Value")});
@@ -15999,6 +16016,7 @@ class DocumentWindow : public QMainWindow {
                 documents_->setCurrentWidget(simulationTestbenchPage_);
         });
         simEditorLayout->addWidget(simulationTabs_, 1);
+        simEditorLayout->addWidget(simulationRightTabs_, 0);
 
         simulationEditorPage_ = simEditor;
         simulationRightStack_ = new QStackedWidget;
@@ -16135,10 +16153,10 @@ class DocumentWindow : public QMainWindow {
 
         connect(runButton, &QPushButton::clicked, this, &DocumentWindow::runSimulation);
         const auto simulationTab = documents->addTab(simulationPage_, QStringLiteral("A/MS Simulation"));
-        documents->setTabIcon(simulationTab, openvlsi::tabIcon(QStringLiteral("simulation"), 16));
+        documents->setTabIcon(simulationTab, openvlsi::tabIcon(QStringLiteral("ams-simulation"), 16));
         const auto digitalTestbenchTab =
             documents->addTab(simulationTestbenchPage_, QStringLiteral("Digital Testbenches"));
-        documents->setTabIcon(digitalTestbenchTab, openvlsi::tabIcon(QStringLiteral("hdl-schematic"), 16));
+        documents->setTabIcon(digitalTestbenchTab, openvlsi::tabIcon(QStringLiteral("digital-testbenches"), 16));
 
         implementationController_ = new ImplementationUiController(this);
         implementationController_->addLogListener([this](openvlsi::ImplementationStage stage, const QString &text) {
@@ -16289,11 +16307,12 @@ class DocumentWindow : public QMainWindow {
                 if (activityPanel_)
                     activityPanel_->setTimingMetrics(metrics);
             });
+            page->setRemoveRunCallback([this](openvlsi::ObjectId id) { removeHdlRun(id); });
             implementationPages_.push_back(page);
         }
         const auto physicalTab =
             documents->insertTab(implementationIndex++, physicalDesignPage_, QStringLiteral("Physical Design"));
-        documents->setTabIcon(physicalTab, openvlsi::tabIcon(QStringLiteral("floorplan"), 16));
+        documents->setTabIcon(physicalTab, openvlsi::tabIcon(QStringLiteral("physical-design"), 16));
 
         auto *reportsView = new QWidget;
         reportsView_ = reportsView;
@@ -16315,13 +16334,14 @@ class DocumentWindow : public QMainWindow {
 
         auto *filePage = new QWidget;
         auto *fileLayout = new QVBoxLayout(filePage);
-        fileLayout->setContentsMargins(0, 0, 0, 0);
+        fileLayout->setContentsMargins(6, 6, 6, 6);
+        fileLayout->setSpacing(4);
         fileLayout->addWidget(reportCodeEditor_, 1);
         scriptTabs_->addTab(filePage, QStringLiteral("File"));
 
         scriptGraphsPage_ = new QWidget;
         auto *scriptGraphsLayout = new QHBoxLayout(scriptGraphsPage_);
-        scriptGraphsLayout->setContentsMargins(0, 0, 0, 0);
+        scriptGraphsLayout->setContentsMargins(6, 6, 6, 6);
         scriptGraphsLayout->setSpacing(4);
         auto *scriptGraphControls = new QWidget;
         scriptGraphControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -17838,6 +17858,7 @@ class DocumentWindow : public QMainWindow {
     openvlsi::ObjectId selectedProjectDeviceCell_ = 0;
     openvlsi::LayoutPreviewModel selectedProjectDevicePreview_;
     QTabWidget *simulationTabs_ = nullptr;
+    QTabWidget *simulationRightTabs_ = nullptr;
     QPlainTextEdit *simulationNetlist_ = nullptr;
     QWidget *simulationTestbenchPage_ = nullptr;
     QLineEdit *digitalTestbenchSearch_ = nullptr;

@@ -101,7 +101,7 @@ openvlsi-cli implementation-create . counter_impl \
 openvlsi-cli implementation-prepare . counter_impl
 ```
 
-In the GUI, open **Synthesis**, select the HDL file, and press **Elaborate
+In the GUI, open **Synthesis**, select the HDL file, and press **1/3 Elaborate
 design**. Adjust utilization and timing-driven placement in **Properties**.
 
 ## 4. Synthesize and map

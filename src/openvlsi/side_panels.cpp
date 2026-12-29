@@ -194,6 +194,8 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
     : QWidget(parent), flattenedLayouts_(std::make_shared<std::set<openvlsi::ObjectId>>()),
       showLayoutHierarchy_(showLayoutHierarchy) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     if (showActions) {
         auto *searchRow = new QHBoxLayout;
         search_ = new QLineEdit;
@@ -288,25 +290,21 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
                     onActivateLayout_(cellId);
                 return;
             }
-            const bool layoutObject =
-                kind == static_cast<int>(HierarchyItemKind::plannedDevice) ||
-                kind == static_cast<int>(HierarchyItemKind::rectangle) ||
-                kind == static_cast<int>(HierarchyItemKind::polygon) ||
-                kind == static_cast<int>(HierarchyItemKind::path) ||
-                kind == static_cast<int>(HierarchyItemKind::routedPath) ||
-                kind == static_cast<int>(HierarchyItemKind::text) ||
-                kind == static_cast<int>(HierarchyItemKind::textPolygon) ||
-                kind == static_cast<int>(HierarchyItemKind::port);
+            const bool layoutObject = kind == static_cast<int>(HierarchyItemKind::plannedDevice) ||
+                                      kind == static_cast<int>(HierarchyItemKind::rectangle) ||
+                                      kind == static_cast<int>(HierarchyItemKind::polygon) ||
+                                      kind == static_cast<int>(HierarchyItemKind::path) ||
+                                      kind == static_cast<int>(HierarchyItemKind::routedPath) ||
+                                      kind == static_cast<int>(HierarchyItemKind::text) ||
+                                      kind == static_cast<int>(HierarchyItemKind::textPolygon) ||
+                                      kind == static_cast<int>(HierarchyItemKind::port);
             if (layoutObject && onLayoutObjectSelected_) {
-                const auto objectId =
-                    static_cast<openvlsi::ObjectId>(current->data(0, Qt::UserRole).toULongLong());
+                const auto objectId = static_cast<openvlsi::ObjectId>(current->data(0, Qt::UserRole).toULongLong());
                 openvlsi::ObjectId ownerCellId = 0;
                 if (kind == static_cast<int>(HierarchyItemKind::port)) {
-                    ownerCellId = static_cast<openvlsi::ObjectId>(
-                        current->data(0, kOwnerCellRole).toULongLong());
+                    ownerCellId = static_cast<openvlsi::ObjectId>(current->data(0, kOwnerCellRole).toULongLong());
                 } else if (const auto *parent = current->parent()) {
-                    ownerCellId =
-                        static_cast<openvlsi::ObjectId>(parent->data(0, Qt::UserRole).toULongLong());
+                    ownerCellId = static_cast<openvlsi::ObjectId>(parent->data(0, Qt::UserRole).toULongLong());
                 }
                 if (ownerCellId != 0 && objectId != 0)
                     onLayoutObjectSelected_(ownerCellId, objectId);
@@ -318,7 +316,8 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
         const auto *parent = current->parent();
         const auto ownerCellId = parent ? parent->data(0, Qt::UserRole).toULongLong() : 0;
         if (ownerCellId != 0)
-            onInstanceSelected_(static_cast<openvlsi::ObjectId>(ownerCellId), static_cast<openvlsi::ObjectId>(instanceId));
+            onInstanceSelected_(static_cast<openvlsi::ObjectId>(ownerCellId),
+                                static_cast<openvlsi::ObjectId>(instanceId));
     });
     connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item, int) {
         if (!item || !item->data(0, Qt::UserRole).isValid())
@@ -358,7 +357,9 @@ ProjectPanel::ProjectPanel(bool showLibraries, bool showLayers, bool showLayoutH
 
 void ProjectPanel::setOnAddClicked(std::function<void()> callback) { onAdd_ = std::move(callback); }
 
-void ProjectPanel::setOnRemoveClicked(std::function<void(openvlsi::ObjectId)> callback) { onRemove_ = std::move(callback); }
+void ProjectPanel::setOnRemoveClicked(std::function<void(openvlsi::ObjectId)> callback) {
+    onRemove_ = std::move(callback);
+}
 
 void ProjectPanel::setOnMakeLayoutFromSchematic(std::function<void(openvlsi::ObjectId)> callback) {
     onMakeLayoutFromSchematic_ = std::move(callback);
@@ -618,7 +619,8 @@ void ProjectPanel::rebuildTree() {
         });
     }
     std::function<void(QTreeWidgetItem *, openvlsi::ObjectId, std::vector<openvlsi::ObjectId> &)> addContents;
-    addContents = [&](QTreeWidgetItem *layoutItem, openvlsi::ObjectId layoutId, std::vector<openvlsi::ObjectId> &ancestors) {
+    addContents = [&](QTreeWidgetItem *layoutItem, openvlsi::ObjectId layoutId,
+                      std::vector<openvlsi::ObjectId> &ancestors) {
         const auto layoutIt = project.layoutCells.find(layoutId);
         if (layoutIt != project.layoutCells.end() && layoutIt->second.readOnly)
             return;
@@ -924,8 +926,10 @@ void ProjectPanel::applyFilter(const QString &text) {
 
 SimulationPanel::SimulationPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     auto *toolbarRow = new QHBoxLayout;
-    toolbarRow->setContentsMargins(4, 0, 4, 4);
+    toolbarRow->setContentsMargins(0, 0, 0, 0);
     search_ = new QLineEdit;
     search_->setPlaceholderText(QStringLiteral("Search simulations and simulation scripts…"));
     search_->setClearButtonEnabled(true);
@@ -1229,9 +1233,10 @@ void SimulationPanel::showContextMenu(const QPoint &pos) {
     if (!simItem)
         return;
     const auto simId = static_cast<openvlsi::ObjectId>(simItem->data(0, Qt::UserRole).toULongLong());
-    const openvlsi::ObjectId graphId = clicked->data(0, Qt::UserRole + 1).isValid()
-                                      ? static_cast<openvlsi::ObjectId>(clicked->data(0, Qt::UserRole + 1).toULongLong())
-                                      : 0;
+    const openvlsi::ObjectId graphId =
+        clicked->data(0, Qt::UserRole + 1).isValid()
+            ? static_cast<openvlsi::ObjectId>(clicked->data(0, Qt::UserRole + 1).toULongLong())
+            : 0;
     QMenu menu(this);
     auto *addGraphAction = menu.addAction(QStringLiteral("Add graph…"));
     QAction *deleteGraphAction = nullptr;
@@ -1246,6 +1251,8 @@ void SimulationPanel::showContextMenu(const QPoint &pos) {
 
 LayersPanel::LayersPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     auto *controls = new QHBoxLayout;
     controls->setContentsMargins(0, 0, 0, 0);
     search_ = new QLineEdit;
@@ -1502,7 +1509,8 @@ void LayersPanel::setProject(const openvlsi::Project &project, openvlsi::ObjectI
     tree_->clear();
     const auto styles = layerStylesFor(project);
     const auto styleFor = [&](openvlsi::ObjectId id) {
-        return styles.contains(id) ? styles.at(id) : LayerStyle{openvlsi::uiColor(openvlsi::UiColor::Border1), Qt::SolidPattern};
+        return styles.contains(id) ? styles.at(id)
+                                   : LayerStyle{openvlsi::uiColor(openvlsi::UiColor::Border1), Qt::SolidPattern};
     };
 
     // Purpose variants (pin, nofill, noqrc, mask, …) are separate stream
@@ -1580,6 +1588,8 @@ void LayersPanel::setProject(const openvlsi::Project &project, openvlsi::ObjectI
 
 SymbolsPanel::SymbolsPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     search_ = new QLineEdit;
     search_->setPlaceholderText(QStringLiteral("Search devices…"));
     search_->setClearButtonEnabled(true);
@@ -1645,7 +1655,8 @@ void SymbolsPanel::setSymbols(std::vector<SymbolDefinition> symbols) {
     icons_.clear();
     icons_.reserve(symbols_.size());
     for (const auto &symbol : symbols_)
-        icons_.push_back(symbol.svg.isEmpty() ? QIcon() : openvlsi::symbolArtworkIcon(symbol.svg.toUtf8(), kDeviceIconSize));
+        icons_.push_back(symbol.svg.isEmpty() ? QIcon()
+                                              : openvlsi::symbolArtworkIcon(symbol.svg.toUtf8(), kDeviceIconSize));
     rebuildCategories();
     rebuildList(selectedName);
 }
@@ -1730,19 +1741,19 @@ void SymbolsPanel::rebuildList(const QString &keepSelected) {
 
 SchematicNetlistPanel::SchematicNetlistPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
-    auto *buttonRow = new QHBoxLayout;
-    buildButton_ = new QPushButton(QStringLiteral("Build Netlist"));
-    setLucideIcon(buildButton_, QStringLiteral("refresh-cw"), 16);
-    buildButton_->setToolTip(QStringLiteral("Generate the netlist for the active schematic"));
-    buildButton_->setAccessibleName(QStringLiteral("Build netlist"));
-    buttonRow->addWidget(buildButton_);
-    buttonRow->addStretch();
-    layout->addLayout(buttonRow);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     netlist_ = new QPlainTextEdit;
     netlist_->setReadOnly(true);
     netlist_->setLineWrapMode(QPlainTextEdit::NoWrap);
     netlist_->setPlaceholderText(QStringLiteral("Build the netlist to see it here."));
     layout->addWidget(netlist_, 1);
+    buildButton_ = new QPushButton(QStringLiteral("Build Netlist"));
+    setLucideIcon(buildButton_, QStringLiteral("refresh-cw"), 16);
+    buildButton_->setToolTip(QStringLiteral("Generate the netlist for the active schematic"));
+    buildButton_->setAccessibleName(QStringLiteral("Build netlist"));
+    buildButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    layout->addWidget(buildButton_);
     connect(buildButton_, &QPushButton::clicked, this, [this] { buildNetlist(); });
     updateBuildButton();
 }
@@ -1803,15 +1814,42 @@ void SchematicNetlistPanel::updateBuildButton() {
 
 HistoryPanel::HistoryPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     list_ = new QListWidget;
     list_->setAccessibleName(QStringLiteral("Operation history"));
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
     list_->setFocusPolicy(Qt::StrongFocus);
-    layout->addWidget(list_);
+    layout->addWidget(list_, 1);
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(4);
+    undoButton_ = new QPushButton(QStringLiteral("Undo"));
+    setLucideIcon(undoButton_, QStringLiteral("rotate-ccw"), 14);
+    undoButton_->setToolTip(QStringLiteral("Undo the last change"));
+    undoButton_->setAccessibleName(QStringLiteral("Undo"));
+    undoButton_->setEnabled(false);
+    undoButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    actions->addWidget(undoButton_, 1);
+    redoButton_ = new QPushButton(QStringLiteral("Redo"));
+    setLucideIcon(redoButton_, QStringLiteral("rotate-cw"), 14);
+    redoButton_->setToolTip(QStringLiteral("Redo the next change"));
+    redoButton_->setAccessibleName(QStringLiteral("Redo"));
+    redoButton_->setEnabled(false);
+    redoButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    actions->addWidget(redoButton_, 1);
+    layout->addLayout(actions);
     connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         const auto row = list_->row(item);
         if (onHistorySelected_ && row >= 0 && row < static_cast<int>(positions_.size()))
             onHistorySelected_(positions_[row]);
+    });
+    connect(undoButton_, &QPushButton::clicked, this, [this] {
+        if (onUndo_)
+            onUndo_();
+    });
+    connect(redoButton_, &QPushButton::clicked, this, [this] {
+        if (onRedo_)
+            onRedo_();
     });
 }
 
@@ -1819,11 +1857,20 @@ void HistoryPanel::setOnHistorySelected(std::function<void(std::size_t)> callbac
     onHistorySelected_ = std::move(callback);
 }
 
-void HistoryPanel::setHistory(const QStringList &entries, const std::vector<std::size_t> &positions) {
+void HistoryPanel::setOnUndo(std::function<void()> callback) { onUndo_ = std::move(callback); }
+
+void HistoryPanel::setOnRedo(std::function<void()> callback) { onRedo_ = std::move(callback); }
+
+void HistoryPanel::setHistory(const QStringList &entries, const std::vector<std::size_t> &positions, bool canUndo,
+                              bool canRedo) {
     list_->clear();
     positions_.clear();
     for (int index = entries.size() - 1; index >= 0; --index) {
         list_->addItem(entries[index]);
         positions_.push_back(positions[static_cast<std::size_t>(index)]);
     }
+    if (undoButton_)
+        undoButton_->setEnabled(canUndo);
+    if (redoButton_)
+        redoButton_->setEnabled(canRedo);
 }

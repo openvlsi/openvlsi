@@ -14,12 +14,12 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QStringList>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -112,6 +112,7 @@ SimulationExperimentDialog::SimulationExperimentDialog(const openvlsi::Project &
     // Analysis parameters.
     auto *analysisPage = new QWidget;
     auto *analysisLayout = new QFormLayout(analysisPage);
+    analysisLayout->setContentsMargins(6, 6, 6, 6);
     startTime_ = makeDoubleSpin(0.0, 1e12, 15, item_.start);
     temperature_ = makeDoubleSpin(-273.15, 1000.0, 3, item_.temperature);
     modelSection_ = new QLineEdit(QString::fromStdString(item_.modelSection));
@@ -166,6 +167,8 @@ SimulationExperimentDialog::SimulationExperimentDialog(const openvlsi::Project &
     // Corners.
     auto *cornersPage = new QWidget;
     auto *cornersLayout = new QVBoxLayout(cornersPage);
+    cornersLayout->setContentsMargins(6, 6, 6, 6);
+    cornersLayout->setSpacing(4);
     corners_ = makeTable({QStringLiteral("Name"), QStringLiteral("Model section"), QStringLiteral("Temperature"),
                           QStringLiteral("Supplies"), QStringLiteral("Parameters")});
     auto *cornerButtons = new QHBoxLayout;
@@ -188,6 +191,8 @@ SimulationExperimentDialog::SimulationExperimentDialog(const openvlsi::Project &
     // Sweeps.
     auto *sweepsPage = new QWidget;
     auto *sweepsLayout = new QVBoxLayout(sweepsPage);
+    sweepsLayout->setContentsMargins(6, 6, 6, 6);
+    sweepsLayout->setSpacing(4);
     sweeps_ = makeTable({QStringLiteral("Parameter"), QStringLiteral("Values (comma/space separated)")});
     auto *sweepButtons = new QHBoxLayout;
     auto *addSweep = new QPushButton(QStringLiteral("Add"));
@@ -206,6 +211,7 @@ SimulationExperimentDialog::SimulationExperimentDialog(const openvlsi::Project &
     // Monte Carlo.
     auto *mcPage = new QWidget;
     auto *mcLayout = new QFormLayout(mcPage);
+    mcLayout->setContentsMargins(6, 6, 6, 6);
     monteCarloEnabled_ = new QCheckBox(QStringLiteral("Enable Monte Carlo"));
     monteCarloEnabled_->setChecked(item_.monteCarlo.enabled);
     monteCarloSamples_ = new QSpinBox;
@@ -256,6 +262,8 @@ SimulationExperimentDialog::SimulationExperimentDialog(const openvlsi::Project &
     // Declarative measurements.
     auto *measurePage = new QWidget;
     auto *measureLayout = new QVBoxLayout(measurePage);
+    measureLayout->setContentsMargins(6, 6, 6, 6);
+    measureLayout->setSpacing(4);
     measurements_ =
         makeTable({QStringLiteral("Name"), QStringLiteral("Metric"), QStringLiteral("Signal"), QStringLiteral("Input"),
                    QStringLiteral("Voltage"), QStringLiteral("Threshold"), QStringLiteral("Tolerance")});
@@ -276,6 +284,8 @@ SimulationExperimentDialog::SimulationExperimentDialog(const openvlsi::Project &
     // Results.
     auto *resultsPage = new QWidget;
     auto *resultsLayout = new QVBoxLayout(resultsPage);
+    resultsLayout->setContentsMargins(6, 6, 6, 6);
+    resultsLayout->setSpacing(4);
     results_ = makeTable(
         {QStringLiteral("Variant"), QStringLiteral("State"), QStringLiteral("Measurements"), QStringLiteral("Stored")});
     resultsLayout->addWidget(results_);

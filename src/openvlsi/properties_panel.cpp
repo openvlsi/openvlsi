@@ -34,6 +34,8 @@ constexpr int kPathPointFieldRole = Qt::UserRole + 2;
 
 PropertiesPanel::PropertiesPanel(bool showDisplay, QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     auto *headerRow = new QHBoxLayout;
     headerRow->setContentsMargins(0, 0, 0, 0);
     title_ = heading(QStringLiteral("Properties"));
@@ -188,13 +190,26 @@ void PropertiesPanel::setEmptyState(bool empty) {
     if (layoutLink_)
         layoutLink_->setVisible(false);
     if (emptyHint_)
-        emptyHint_->setVisible(empty);
+        emptyHint_->setVisible(false);
     if (contentSplitter_)
-        contentSplitter_->setVisible(!empty);
+        contentSplitter_->setVisible(true);
+    if (empty)
+        setTitle(QStringLiteral("No item selected"));
     if (title_)
-        title_->setVisible(!empty);
+        title_->setVisible(true);
     if (editButton_)
         editButton_->setVisible(!empty && editButtonVisible_);
+    if (empty) {
+        if (gridOptions_)
+            gridOptions_->setVisible(false);
+        setParametersVisible(true);
+        if (symbolPreview_)
+            symbolPreview_->load(QByteArray());
+        if (layoutDevicePreview_)
+            layoutDevicePreview_->setModel(openvlsi::LayoutPreviewModel{});
+        if (previewStack_ && symbolPreview_)
+            previewStack_->setCurrentWidget(symbolPreview_);
+    }
 }
 
 void PropertiesPanel::setOnParameterChanged(ParameterChanged callback) { onParameterChanged_ = std::move(callback); }
@@ -252,9 +267,7 @@ void PropertiesPanel::setOnOpenSchematicDevice(OpenSchematicDevice callback) {
     onOpenSchematicDevice_ = std::move(callback);
 }
 
-void PropertiesPanel::setOnOpenLayoutDevice(OpenLayoutDevice callback) {
-    onOpenLayoutDevice_ = std::move(callback);
-}
+void PropertiesPanel::setOnOpenLayoutDevice(OpenLayoutDevice callback) { onOpenLayoutDevice_ = std::move(callback); }
 
 void PropertiesPanel::setLayoutLink(openvlsi::ObjectId layoutCell, openvlsi::ObjectId layoutObject,
                                     openvlsi::LvsObjectKind kind, const QString &label) {
@@ -275,7 +288,8 @@ void PropertiesPanel::setLayoutLink(openvlsi::ObjectId layoutCell, openvlsi::Obj
 void PropertiesPanel::refreshAppearance() {
     previewFrame_->setStyleSheet(
         QStringLiteral("#propertiesSymbolPreview { background: %1; border: 1px solid %2; border-radius: 4px; }")
-            .arg(openvlsi::uiColor(openvlsi::UiColor::Background2).name(), openvlsi::uiColor(openvlsi::UiColor::Border1).name()));
+            .arg(openvlsi::uiColor(openvlsi::UiColor::Background2).name(),
+                 openvlsi::uiColor(openvlsi::UiColor::Border1).name()));
 }
 
 void PropertiesPanel::clearSelection() {
@@ -291,7 +305,6 @@ void PropertiesPanel::clearSelection() {
     layoutShapeId_ = 0;
     if (gridOptions_)
         gridOptions_->setVisible(false);
-    setParametersVisible(false);
     setTitle(QStringLiteral("Properties"));
     setEmptyState(true);
     previewFrame_->setVisible(true);
@@ -413,8 +426,7 @@ void PropertiesPanel::setLayoutDevice(const openvlsi::LayoutDeviceCell *cell) {
 }
 
 void PropertiesPanel::setLayoutPlannedDevice(const openvlsi::PlannedDevice &device, openvlsi::ObjectId schematicCell,
-                                             openvlsi::ObjectId schematicInstance,
-                                             const QString &schematicCellName,
+                                             openvlsi::ObjectId schematicInstance, const QString &schematicCellName,
                                              const QString &schematicInstanceName, const QString &symbolName,
                                              const QString &elementName) {
     setEmptyState(false);
@@ -437,8 +449,7 @@ void PropertiesPanel::setLayoutPlannedDevice(const openvlsi::PlannedDevice &devi
 
     openvlsi::LayoutPreviewModel model;
     openvlsi::LayoutPreviewPlannedDevice planned;
-    planned.rectangle = QRectF(0.0, 0.0, std::max<qreal>(1.0, device.width),
-                               std::max<qreal>(1.0, device.height));
+    planned.rectangle = QRectF(0.0, 0.0, std::max<qreal>(1.0, device.width), std::max<qreal>(1.0, device.height));
     planned.name = QString::fromStdString(device.name);
     planned.id = static_cast<int>(device.id);
     planned.master = QString::fromStdString(device.device);
@@ -457,8 +468,7 @@ void PropertiesPanel::setLayoutPlannedDevice(const openvlsi::PlannedDevice &devi
             const auto label = schematicCellName.isEmpty()
                                    ? schematicInstanceName
                                    : QStringLiteral("%1 / %2").arg(schematicCellName, schematicInstanceName);
-            schematicLink_->setText(
-                QStringLiteral("Schematic: <a href=\"open\">%1</a>").arg(label.toHtmlEscaped()));
+            schematicLink_->setText(QStringLiteral("Schematic: <a href=\"open\">%1</a>").arg(label.toHtmlEscaped()));
             schematicLink_->setToolTip(QStringLiteral("Open the linked schematic device"));
         }
         schematicLink_->setVisible(true);
@@ -684,8 +694,8 @@ void PropertiesPanel::setLayoutPathPoints(const openvlsi::Shape &shape, const st
     updateParameterButtons();
 }
 
-void PropertiesPanel::setLayoutPort(const openvlsi::Port &port, const std::string &layerName, const std::string &netName,
-                                    const std::vector<LayoutPortLayer> &layers) {
+void PropertiesPanel::setLayoutPort(const openvlsi::Port &port, const std::string &layerName,
+                                    const std::string &netName, const std::vector<LayoutPortLayer> &layers) {
     setEmptyState(false);
     instanceId_ = 0;
     cellId_ = 0;

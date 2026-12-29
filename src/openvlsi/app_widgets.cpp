@@ -52,8 +52,8 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QStyleOptionButton>
 #include <QStandardPaths>
+#include <QStyleOptionButton>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -185,6 +185,8 @@ class QtMessageSink final : public spdlog::sinks::base_sink<std::mutex> {
 
 DiagnosticsPanel::DiagnosticsPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     layout->addWidget(heading(QStringLiteral("Diagnostics")));
     auto *diagnostics = new QListWidget;
     diagnostics->setAccessibleName(QStringLiteral("Diagnostics list"));
@@ -355,6 +357,8 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
 
     auto *agent = new QWidget;
     auto *agentLayout = new QHBoxLayout(agent);
+    agentLayout->setContentsMargins(6, 6, 6, 6);
+    agentLayout->setSpacing(4);
     agentTranscriptStack_ = new QStackedWidget;
     agentTranscriptStack_->setAutoFillBackground(true);
     agentTranscriptStack_->setBackgroundRole(QPalette::Base);
@@ -378,7 +382,7 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     agentRow->addWidget(agentLabel);
     agentSelector_ = new QComboBox;
     agentSelector_->setAccessibleName(QStringLiteral("ACP agent"));
-    agentSelector_->setToolTip(QStringLiteral("Select an agent to connect. Select Unassigned to disconnect."));
+    agentSelector_->setToolTip(QStringLiteral("Select an agent to connect. Select No agent to disconnect."));
     agentRow->addWidget(agentSelector_, 1);
     panelLayout->addLayout(agentRow);
 
@@ -503,7 +507,7 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
         agentSelector_->setEnabled(false);
         setAgentStatus(QStringLiteral("Install an ACP-capable agent on PATH (for example opencode)."));
     } else {
-        agentSelector_->addItem(QStringLiteral("Unassigned"), QString{});
+        agentSelector_->addItem(QStringLiteral("No agent"), QString{});
         for (const auto &entry : agentBackend_->agents) {
             const auto label = entry.display_name.empty() ? QString::fromStdString(entry.name)
                                                           : QString::fromStdString(entry.display_name);
@@ -535,15 +539,17 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
 
     auto *messagesPage = new QWidget;
     auto *messagesLayout = new QVBoxLayout(messagesPage);
+    messagesLayout->setContentsMargins(6, 6, 6, 6);
+    messagesLayout->setSpacing(4);
     auto *messagesHeader = new QHBoxLayout;
     messagesHeader->setSpacing(6);
-    auto *messagesHint = new QLabel(QStringLiteral("spdlog sinks by category"));
+    auto *messagesHint = new QLabel(QStringLiteral("Log categories"));
     messagesHint->setWordWrap(false);
     messagesHint->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
     messagesHeader->addWidget(messagesHint);
     messageCategoryFilter_ = new QComboBox;
     messageCategoryFilter_->setAccessibleName(QStringLiteral("Message category filter"));
-    messageCategoryFilter_->setToolTip(QStringLiteral("Filter messages by spdlog category"));
+    messageCategoryFilter_->setToolTip(QStringLiteral("Filter messages by category"));
     messageCategoryFilter_->addItem(QStringLiteral("All categories"), QString{});
     for (const auto &[name, label] :
          std::array<std::pair<const char *, const char *>, 5>{{{openvlsi::logging::application, "Application"},
@@ -626,10 +632,11 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
 
     auto *drcPage = new QWidget;
     auto *drcLayout = new QVBoxLayout(drcPage);
+    drcLayout->setContentsMargins(6, 6, 6, 6);
+    drcLayout->setSpacing(4);
     drcSummary_ = new QLabel(QStringLiteral("No DRC report yet. Use Tools > Run DRC to run gdscheck."));
     drcSummary_->setWordWrap(true);
     drcSummary_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    drcLayout->addWidget(drcSummary_);
     drcTable_ = new QTableWidget(0, 5);
     drcTable_->setAccessibleName(QStringLiteral("DRC report"));
     drcTable_->setHorizontalHeaderLabels({QStringLiteral("Severity"), QStringLiteral("Rule"), QStringLiteral("Message"),
@@ -659,6 +666,8 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
 
     auto *lvsPage = new QWidget;
     auto *lvsLayout = new QVBoxLayout(lvsPage);
+    lvsLayout->setContentsMargins(6, 6, 6, 6);
+    lvsLayout->setSpacing(4);
     auto *lvsHeader = new QHBoxLayout;
     lvsHeader->setSpacing(6);
     lvsSummary_ = new QLabel(QStringLiteral("No LVS report yet. Run LVS from the layout tools."));
@@ -863,6 +872,8 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
 
     auto *timingPage = new QWidget;
     auto *timingLayout = new QVBoxLayout(timingPage);
+    timingLayout->setContentsMargins(6, 6, 6, 6);
+    timingLayout->setSpacing(4);
     auto *timingHeader = new QHBoxLayout;
     timingHeader->setSpacing(6);
     auto *timingHint = new QLabel(QStringLiteral("Timing metrics from the active implementation run."));
@@ -893,7 +904,7 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
 
     auto *reportsPage = new QWidget;
     auto *reportsLayout = new QVBoxLayout(reportsPage);
-    reportsLayout->setContentsMargins(4, 4, 4, 4);
+    reportsLayout->setContentsMargins(6, 6, 6, 6);
     reportsLayout->setSpacing(4);
     auto *reportsHeader = new QHBoxLayout;
     reportsHeader->setSpacing(6);
@@ -906,7 +917,7 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     reportSelector_->addItem(QStringLiteral("LVS"));
     reportSelector_->addItem(QStringLiteral("Timing"));
     reportsHeader->addWidget(reportSelector_);
-    reportsHeader->addStretch(1);
+    reportsHeader->addWidget(drcSummary_, 1);
     reportsLayout->addLayout(reportsHeader);
     reportStack_ = new QStackedWidget;
     drcPageIndex_ = reportStack_->addWidget(drcPage);
@@ -917,6 +928,8 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     connect(reportSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (reportStack_)
             reportStack_->setCurrentIndex(index);
+        if (drcSummary_)
+            drcSummary_->setVisible(index == drcPageIndex_);
     });
 
     auto *jobsPage = new QWidget;
@@ -2409,7 +2422,8 @@ std::string ActivityPanel::handleAgentElicitation(const std::string &params) {
                 if (!description.isEmpty()) {
                     auto *hint = new QLabel(description);
                     hint->setWordWrap(true);
-                    hint->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+                    hint->setStyleSheet(
+                        QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
                     boxLayout->addWidget(hint);
                 }
                 boxLayout->addWidget(field);
@@ -2696,10 +2710,11 @@ void ActivityPanel::setDrcReport(const openvlsi::VerificationReport &report, con
     if (auto logger = spdlog::get(openvlsi::logging::drc)) {
         logger->log(errors > 0 ? spdlog::level::warn : spdlog::level::info, "{}", summary.toStdString());
         for (const auto &violation : report.drc) {
-            const auto level = violation.severity == openvlsi::VerificationSeverity::error
-                                   ? spdlog::level::err
-                                   : (violation.severity == openvlsi::VerificationSeverity::warning ? spdlog::level::warn
-                                                                                               : spdlog::level::info);
+            const auto level =
+                violation.severity == openvlsi::VerificationSeverity::error
+                    ? spdlog::level::err
+                    : (violation.severity == openvlsi::VerificationSeverity::warning ? spdlog::level::warn
+                                                                                     : spdlog::level::info);
             logger->log(level, "[{}] {}: {}", violation.rule, violation.cell, violation.message);
         }
     }
@@ -2969,10 +2984,11 @@ void ActivityPanel::setLvsReport(const openvlsi::LvsReport &report) {
     if (auto logger = spdlog::get(openvlsi::logging::lvs)) {
         logger->log(errors > 0 ? spdlog::level::warn : spdlog::level::info, "{}", summary.toStdString());
         for (const auto &mismatch : report.mismatches) {
-            const auto level = mismatch.severity == openvlsi::VerificationSeverity::error
-                                   ? spdlog::level::err
-                                   : (mismatch.severity == openvlsi::VerificationSeverity::warning ? spdlog::level::warn
-                                                                                              : spdlog::level::info);
+            const auto level =
+                mismatch.severity == openvlsi::VerificationSeverity::error
+                    ? spdlog::level::err
+                    : (mismatch.severity == openvlsi::VerificationSeverity::warning ? spdlog::level::warn
+                                                                                    : spdlog::level::info);
             logger->log(level, "[{}] {}: {}", mismatch.category, mismatch.schematicObject.value_or(0),
                         mismatch.message);
         }
@@ -3823,7 +3839,8 @@ EmptySchematicPanel::EmptySchematicPanel(QWidget *parent) : QWidget(parent) {
 
     kindDescription_ = new QLabel;
     kindDescription_->setWordWrap(true);
-    kindDescription_->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+    kindDescription_->setStyleSheet(
+        QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
     createLayout->addWidget(kindDescription_);
 
     auto *detailsCard = new QGroupBox(QStringLiteral("Details"));
@@ -4012,7 +4029,8 @@ EmptyLayoutPanel::EmptyLayoutPanel(QWidget *parent) : QWidget(parent) {
 
     kindDescription_ = new QLabel;
     kindDescription_->setWordWrap(true);
-    kindDescription_->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+    kindDescription_->setStyleSheet(
+        QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
     createLayout->addWidget(kindDescription_);
 
     auto *detailsCard = new QGroupBox(QStringLiteral("Details"));
@@ -4208,7 +4226,8 @@ CreateLayoutDialog::CreateLayoutDialog(const std::filesystem::path &installDirec
 
     pdkDescription_ = new QLabel;
     pdkDescription_->setWordWrap(true);
-    pdkDescription_->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+    pdkDescription_->setStyleSheet(
+        QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
     layout->addWidget(pdkDescription_);
     layout->addStretch();
 

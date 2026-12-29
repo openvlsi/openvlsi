@@ -1,13 +1,13 @@
 #include "implementation_ui.hpp"
 
+#include "icons.hpp"
+#include "layout_canvas.hpp"
+#include "layout_render.hpp"
 #include "openvlsilib/hdl.hpp"
 #include "openvlsilib/interchange.hpp"
 #include "openvlsilib/packages.hpp"
 #include "openvlsilib/pdk.hpp"
 #include "openvlsilib/verification.hpp"
-#include "icons.hpp"
-#include "layout_canvas.hpp"
-#include "layout_render.hpp"
 #include "text_document_editor.hpp"
 #include "ui_colors.hpp"
 #include "ui_helpers.hpp"
@@ -576,7 +576,7 @@ bool isKnownPreviewLayer(const openvlsi::Project *project, const std::string &na
 }
 
 std::vector<openvlsi::LayoutPreviewGuide> parseRouteGuides(const std::filesystem::path &path, double unitsPerMicron,
-                                                      const openvlsi::Project *project) {
+                                                           const openvlsi::Project *project) {
     std::vector<openvlsi::LayoutPreviewGuide> guides;
     std::ifstream input(path);
     if (!input.is_open())
@@ -647,7 +647,7 @@ std::vector<openvlsi::LayoutPreviewGuide> parseRouteGuides(const std::filesystem
 }
 
 std::shared_ptr<openvlsi::LayoutPreviewModel> parseOdbPreview(const QByteArray &json, const openvlsi::Project *project,
-                                                         QString &error) {
+                                                              QString &error) {
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(json, &parseError);
     if (document.isNull() || !document.isObject()) {
@@ -1643,14 +1643,15 @@ class ImplementationPreviewCanvas : public QGraphicsView {
         if (!model && project_ && cell_ != 0) {
             const auto found = project_->layoutCells.find(cell_);
             if (found != project_->layoutCells.end())
-                fallbackModel_ =
-                    openvlsi::buildLayoutCellPreviewModel(*project_, found->second, true, true, true, {}, {}, true, true);
+                fallbackModel_ = openvlsi::buildLayoutCellPreviewModel(*project_, found->second, true, true, true, {},
+                                                                       {}, true, true);
             if (fallbackModel_ && !fallbackModel_->empty())
                 model = &*fallbackModel_;
         }
         activeModel_ = model;
         if (model && !model->empty()) {
-            const auto styles = styleProject_ ? layerStylesFor(*styleProject_) : openvlsi::LayoutRenderer::LayerStyleMap{};
+            const auto styles =
+                styleProject_ ? layerStylesFor(*styleProject_) : openvlsi::LayoutRenderer::LayerStyleMap{};
             std::map<QString, LayerEntry> uniqueLayers;
             const auto collectLayer = [&](const openvlsi::LayoutPreviewLayer &layer) {
                 const auto key = openvlsi::layoutPreviewLayerKey(layer);
@@ -1733,7 +1734,10 @@ class ImplementationPreviewCanvas : public QGraphicsView {
         }
         auto *text = scene()->addText(message_.isEmpty() ? QStringLiteral("No preview available.") : message_);
         auto font = text->font();
-        font.setPointSize(font.pointSize() + 1);
+        if (message_ == QStringLiteral("Select an implementation run in the Runs panel."))
+            font.setPointSizeF(std::max(7.0, font.pointSizeF() - 1.0));
+        else
+            font.setPointSize(font.pointSize() + 1);
         text->setFont(font);
         text->setDefaultTextColor(palette().color(QPalette::Text));
         scene()->setSceneRect(scene()->itemsBoundingRect().adjusted(-40, -40, 40, 40));
@@ -2070,8 +2074,8 @@ openvlsi::ImplementationTopPins ImplementationUiController::activeRunTopLevelPin
     const auto *run = activeRun();
     if (!run || !project_)
         return {};
-    return openvlsi::implementationTopLevelPins(*project_, *run,
-                                                std::filesystem::path(projectRoot().toStdString()), &topPinsCache_);
+    return openvlsi::implementationTopLevelPins(*project_, *run, std::filesystem::path(projectRoot().toStdString()),
+                                                &topPinsCache_);
 }
 
 void ImplementationUiController::setActiveRunId(openvlsi::ObjectId id) {
@@ -2166,7 +2170,8 @@ ImplementationUiController::StagePreview ImplementationUiController::stagePrevie
                 process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
                 result.model = parseOdbPreview(process.readAllStandardOutput(), project_, odbError);
                 if (result.model) {
-                    if (stage == openvlsi::ImplementationStage::routing || stage == openvlsi::ImplementationStage::final)
+                    if (stage == openvlsi::ImplementationStage::routing ||
+                        stage == openvlsi::ImplementationStage::final)
                         result.model->markers = parseDrcMarkers(runRoot / "reports" / "route_drc.rpt");
                     result.message.clear();
                     return cache(std::move(result));
@@ -2233,8 +2238,8 @@ ImplementationUiController::StagePreview ImplementationUiController::stagePrevie
         const auto extras = parseDefPreviewExtras(path);
         const auto cell = result.project->layoutCells.find(result.cell);
         if (cell != result.project->layoutCells.end()) {
-            auto model = std::make_shared<openvlsi::LayoutPreviewModel>(
-                openvlsi::buildLayoutCellPreviewModel(*result.project, cell->second, true, true, true, {}, {}, true, true));
+            auto model = std::make_shared<openvlsi::LayoutPreviewModel>(openvlsi::buildLayoutCellPreviewModel(
+                *result.project, cell->second, true, true, true, {}, {}, true, true));
             model->rows = extras.rows;
             if (const auto guides = runRoot / "reports" / "route.guide";
                 std::filesystem::is_regular_file(guides, status) && !status) {
@@ -2251,7 +2256,8 @@ ImplementationUiController::StagePreview ImplementationUiController::stagePrevie
     }
 }
 
-void ImplementationUiController::requestStagePreview(openvlsi::ImplementationStage stage, StagePreviewCallback callback) {
+void ImplementationUiController::requestStagePreview(openvlsi::ImplementationStage stage,
+                                                     StagePreviewCallback callback) {
     if (!callback)
         return;
     const auto *run = activeRun();
@@ -2317,43 +2323,45 @@ void ImplementationUiController::requestStagePreview(openvlsi::ImplementationSta
                          process->deleteLater();
                          callback(result);
                      });
-    QObject::connect(
-        process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), parent_,
-        [this, process, stage, key, runRoot, odbPath, drcPath, callback, defExists](int exitCode,
-                                                                                    QProcess::ExitStatus) {
-            if (process->property("openvlsiHandled").toBool())
-                return;
-            process->setProperty("openvlsiHandled", true);
-            auto result = StagePreview{};
-            QString parseError;
-            if (process->exitStatus() == QProcess::NormalExit && exitCode == 0) {
-                result.model = parseOdbPreview(process->readAllStandardOutput(), project_, parseError);
-                if (result.model) {
-                    if (stage == openvlsi::ImplementationStage::routing || stage == openvlsi::ImplementationStage::final)
-                        result.model->markers = parseDrcMarkers(drcPath);
-                    previewCache_[static_cast<int>(stage)] = {key, result.project, result.cell, result.model,
-                                                              result.message};
-                    previewProcess_ = nullptr;
-                    process->deleteLater();
-                    callback(result);
-                    return;
-                }
-            }
-            parseError = QString::fromStdString(process->readAllStandardError().toStdString()).trimmed();
-            if (parseError.isEmpty())
-                parseError = QStringLiteral("Unable to load the ODB preview.");
-            result.message = parseError;
-            previewCache_[static_cast<int>(stage)] = {key, result.project, result.cell, result.model, result.message};
-            previewProcess_ = nullptr;
-            process->deleteLater();
-            callback(result);
-            (void)defExists;
-        });
+    QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), parent_,
+                     [this, process, stage, key, runRoot, odbPath, drcPath, callback, defExists](int exitCode,
+                                                                                                 QProcess::ExitStatus) {
+                         if (process->property("openvlsiHandled").toBool())
+                             return;
+                         process->setProperty("openvlsiHandled", true);
+                         auto result = StagePreview{};
+                         QString parseError;
+                         if (process->exitStatus() == QProcess::NormalExit && exitCode == 0) {
+                             result.model = parseOdbPreview(process->readAllStandardOutput(), project_, parseError);
+                             if (result.model) {
+                                 if (stage == openvlsi::ImplementationStage::routing ||
+                                     stage == openvlsi::ImplementationStage::final)
+                                     result.model->markers = parseDrcMarkers(drcPath);
+                                 previewCache_[static_cast<int>(stage)] = {key, result.project, result.cell,
+                                                                           result.model, result.message};
+                                 previewProcess_ = nullptr;
+                                 process->deleteLater();
+                                 callback(result);
+                                 return;
+                             }
+                         }
+                         parseError = QString::fromStdString(process->readAllStandardError().toStdString()).trimmed();
+                         if (parseError.isEmpty())
+                             parseError = QStringLiteral("Unable to load the ODB preview.");
+                         result.message = parseError;
+                         previewCache_[static_cast<int>(stage)] = {key, result.project, result.cell, result.model,
+                                                                   result.message};
+                         previewProcess_ = nullptr;
+                         process->deleteLater();
+                         callback(result);
+                         (void)defExists;
+                     });
     process->start(helper, {QStringLiteral("odb-preview"), QString::fromStdString(odbPath.string()),
                             QStringLiteral("--heatmap-bins"), QStringLiteral("32")});
 }
 
-QString ImplementationUiController::exportHeatMap(openvlsi::ImplementationStage stage, const QString &kind, QString &error) {
+QString ImplementationUiController::exportHeatMap(openvlsi::ImplementationStage stage, const QString &kind,
+                                                  QString &error) {
     const auto *run = activeRun();
     if (!run) {
         error = QStringLiteral("Select an implementation run in the Runs panel.");
@@ -2793,8 +2801,8 @@ void ImplementationUiController::run(openvlsi::ImplementationStage from, openvls
     }
     const auto cli = cliExecutable();
     if (cli.isEmpty()) {
-        appendProcessText(
-            QStringLiteral("[created] openvlsi-cli was not found. Set OPENVLSI_CLI or install the OpenVLSI command-line tools.\n"));
+        appendProcessText(QStringLiteral(
+            "[created] openvlsi-cli was not found. Set OPENVLSI_CLI or install the OpenVLSI command-line tools.\n"));
         return;
     }
     const QStringList arguments = {QStringLiteral("implementation-run"),
@@ -2830,8 +2838,8 @@ void ImplementationUiController::exportMapped(openvlsi::ObjectId runId, const QS
     }
     const auto cli = cliExecutable();
     if (cli.isEmpty()) {
-        appendProcessText(
-            QStringLiteral("[synthesis] openvlsi-cli was not found. Set OPENVLSI_CLI or install the OpenVLSI command-line tools.\n"));
+        appendProcessText(QStringLiteral(
+            "[synthesis] openvlsi-cli was not found. Set OPENVLSI_CLI or install the OpenVLSI command-line tools.\n"));
         return;
     }
     QStringList arguments = {QStringLiteral("implementation-map"), projectPath_,
@@ -2883,9 +2891,9 @@ void ImplementationUiController::cancel() {
         appendProcessText(QStringLiteral("[%1] Cancellation requested.\n")
                               .arg(QString::fromUtf8(openvlsi::implementationStageName(runningStage_))));
     else
-        appendProcessText(
-            QStringLiteral("[%1] %2\n")
-                .arg(QString::fromUtf8(openvlsi::implementationStageName(runningStage_)), QString::fromStdString(error)));
+        appendProcessText(QStringLiteral("[%1] %2\n")
+                              .arg(QString::fromUtf8(openvlsi::implementationStageName(runningStage_)),
+                                   QString::fromStdString(error)));
 }
 
 void ImplementationUiController::appendProcessText(const QString &text) {
@@ -2900,7 +2908,8 @@ void ImplementationUiController::appendProcessText(const QString &text) {
             const auto close = line.indexOf(QLatin1Char(']'));
             if (close > 1) {
                 const auto prefix = line.mid(1, close - 1).toStdString();
-                if (const auto parsed = openvlsi::parseImplementationStage(prefix); parsed && *parsed != runningStage_) {
+                if (const auto parsed = openvlsi::parseImplementationStage(prefix);
+                    parsed && *parsed != runningStage_) {
                     runningStage_ = *parsed;
                     stageChanged = true;
                 }
@@ -2959,7 +2968,7 @@ void ImplementationPage::buildUi() {
     if (hdlMode() || synthesisMode()) {
         auto *explorerPage = new QWidget;
         auto *explorerLayout = new QVBoxLayout(explorerPage);
-        explorerLayout->setContentsMargins(4, 4, 4, 4);
+        explorerLayout->setContentsMargins(6, 6, 6, 6);
         explorerLayout->setSpacing(4);
         auto *searchRow = new QHBoxLayout;
         hdlSearch_ = new QLineEdit;
@@ -2981,22 +2990,27 @@ void ImplementationPage::buildUi() {
             deleteHdlButton_->setAccessibleName(QStringLiteral("Delete selected HDL file"));
             deleteHdlButton_->setEnabled(false);
             searchRow->addWidget(deleteHdlButton_);
-        } else if (synthesisMode()) {
-            elaborateButton_ = new QPushButton(QStringLiteral("Elaborate design"));
-            elaborateButton_->setToolTip(QStringLiteral("Create an HDL run and elaborate the selected design"));
-            searchRow->addWidget(elaborateButton_);
         }
         explorerLayout->addLayout(searchRow);
         hdlFileList_ = new QListWidget;
         hdlFileList_->setAlternatingRowColors(true);
         if (synthesisMode()) {
             auto *splitter = new QSplitter(Qt::Vertical);
-            splitter->addWidget(hdlFileList_);
+            auto *filesPage = new QWidget;
+            auto *filesLayout = new QVBoxLayout(filesPage);
+            filesLayout->setContentsMargins(0, 0, 0, 0);
+            filesLayout->setSpacing(4);
+            filesLayout->addWidget(hdlFileList_, 1);
+            elaborateButton_ = new QPushButton(QStringLiteral("1/3 Elaborate design"));
+            elaborateButton_->setToolTip(QStringLiteral("Create an HDL run and elaborate the selected design"));
+            elaborateButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            filesLayout->addWidget(elaborateButton_);
+            splitter->addWidget(filesPage);
             runsTabs_ = new QTabWidget;
             runsTabs_->setMinimumHeight(170);
             auto *runsPage = new QWidget;
             auto *runsLayout = new QVBoxLayout(runsPage);
-            runsLayout->setContentsMargins(4, 4, 4, 4);
+            runsLayout->setContentsMargins(6, 6, 6, 6);
             runsLayout->setSpacing(4);
             runSearch_ = new QLineEdit;
             runSearch_->setPlaceholderText(QStringLiteral("Search runs…"));
@@ -3012,14 +3026,12 @@ void ImplementationPage::buildUi() {
             runsTable_->setSelectionMode(QAbstractItemView::SingleSelection);
             runsTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
             runsLayout->addWidget(runsTable_, 1);
-            synthesizeButton_ = new QPushButton(QStringLiteral("Synthesize"));
-            showGraphButton_ = new QPushButton(QStringLiteral("Show graph"));
-            exportVerilogButton_ = new QPushButton(QStringLiteral("Export .v"));
-            auto *runActions = new QGridLayout;
+            synthesizeButton_ = new QPushButton(QStringLiteral("2/3 Synthesize"));
+            exportVerilogButton_ = new QPushButton(QStringLiteral("3/3 Export .v"));
+            auto *runActions = new QHBoxLayout;
             runActions->setSpacing(4);
-            runActions->addWidget(synthesizeButton_, 0, 0, 1, 2);
-            runActions->addWidget(showGraphButton_, 1, 0);
-            runActions->addWidget(exportVerilogButton_, 1, 1);
+            runActions->addWidget(synthesizeButton_, 1);
+            runActions->addWidget(exportVerilogButton_, 1);
             runsLayout->addLayout(runActions);
             runsTabs_->addTab(runsPage, QStringLiteral("Runs"));
             splitter->addWidget(runsTabs_);
@@ -3042,7 +3054,7 @@ void ImplementationPage::buildUi() {
         if (physicalStageMode()) {
             runsPage = new QWidget;
             auto *runsLayout = new QVBoxLayout(runsPage);
-            runsLayout->setContentsMargins(4, 4, 4, 4);
+            runsLayout->setContentsMargins(6, 6, 6, 6);
             runsLayout->setSpacing(4);
             if (embedded_) {
                 auto *runRow = new QHBoxLayout;
@@ -3125,7 +3137,7 @@ void ImplementationPage::buildUi() {
 
             auto *displayPage = new QWidget;
             auto *displayLayout = new QVBoxLayout(displayPage);
-            displayLayout->setContentsMargins(4, 4, 4, 4);
+            displayLayout->setContentsMargins(6, 6, 6, 6);
             displayLayout->setSpacing(4);
             auto *displayHint = new QLabel(QStringLiteral("Toggle layer visibility"));
             displayHint->setContentsMargins(1, 0, 1, 0);
@@ -3159,6 +3171,31 @@ void ImplementationPage::buildUi() {
     middleTabs_ = new QTabWidget;
     middleTabs_->setDocumentMode(true);
     if (hdlMode()) {
+        hdlEmptyPage_ = new QWidget;
+        auto *hdlEmptyLayout = new QVBoxLayout(hdlEmptyPage_);
+        hdlEmptyLayout->setContentsMargins(24, 24, 24, 24);
+        hdlEmptyLayout->setSpacing(12);
+        hdlEmptyLayout->addWidget(heading(QStringLiteral("Create an HDL file")));
+        auto *hdlEmptyDescription =
+            new QLabel(QStringLiteral("Create a SystemVerilog file to start writing digital logic."));
+        hdlEmptyDescription->setWordWrap(true);
+        hdlEmptyDescription->setStyleSheet(
+            QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+        hdlEmptyLayout->addWidget(hdlEmptyDescription);
+        auto *hdlCreateRow = new QHBoxLayout;
+        auto *createHdlButton = new QPushButton(QStringLiteral("Create HDL File"));
+        createHdlButton->setFixedHeight(64);
+        createHdlButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setLucideIcon(createHdlButton, QStringLiteral("notebook-text"), 18);
+        createHdlButton->setToolTip(QStringLiteral("Create a new SystemVerilog file"));
+        QObject::connect(createHdlButton, &QPushButton::clicked, this, [this] {
+            if (createHdlBlockCallback_)
+                createHdlBlockCallback_();
+        });
+        hdlCreateRow->addWidget(createHdlButton, 1);
+        hdlEmptyLayout->addLayout(hdlCreateRow, 0);
+        hdlEmptyLayout->addStretch(1);
+
         middleTabs_->setTabsClosable(true);
         QObject::connect(middleTabs_, &QTabWidget::currentChanged, this, [this](int index) {
             if (!middleTabs_ || index < 0)
@@ -3359,8 +3396,21 @@ void ImplementationPage::buildUi() {
             }
             previewCanvas_->setHeatMapOptions(updated);
         });
+        previewPlaceholder_ = new QLabel(QStringLiteral("Select an implementation run in the Runs panel."));
+        previewPlaceholder_->setObjectName(QStringLiteral("previewPlaceholder"));
+        previewPlaceholder_->setAlignment(Qt::AlignCenter);
+        previewPlaceholder_->setWordWrap(true);
+        previewPlaceholder_->setAutoFillBackground(true);
+        previewPlaceholder_->setBackgroundRole(QPalette::Base);
+        previewPlaceholder_->setStyleSheet(
+            QStringLiteral("color: %1; background-color: %2;")
+                .arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name(), palette().color(QPalette::Base).name()));
+        previewStack_ = new QStackedWidget;
+        previewStack_->addWidget(previewPlaceholder_);
         previewCanvas_ = new ImplementationPreviewCanvas;
-        previewLayout->addWidget(previewCanvas_, 1);
+        previewStack_->addWidget(previewCanvas_);
+        previewStack_->setCurrentWidget(previewPlaceholder_);
+        previewLayout->addWidget(previewStack_, 1);
         previewCoordinateLabel_ = new QLabel;
         previewCoordinateLabel_->setContentsMargins(6, 0, 6, 2);
         previewCoordinateLabel_->setStyleSheet(
@@ -3488,14 +3538,22 @@ void ImplementationPage::buildUi() {
         const auto previewIndex = middleTabs_->addTab(previewPage, QStringLiteral("Preview"));
         middleTabs_->tabBar()->setTabButton(previewIndex, QTabBar::RightSide, nullptr);
     }
-    workspaceLayout->addWidget(middleTabs_, 1);
+    if (hdlMode()) {
+        hdlEditorStack_ = new QStackedWidget;
+        hdlEditorStack_->addWidget(hdlEmptyPage_);
+        hdlEditorStack_->addWidget(middleTabs_);
+        hdlEditorStack_->setCurrentWidget(hdlEmptyPage_);
+        workspaceLayout->addWidget(hdlEditorStack_, 1);
+    } else {
+        workspaceLayout->addWidget(middleTabs_, 1);
+    }
 
     rightTabs_ = new QTabWidget;
     rightTabs_->setMinimumWidth(240);
     if (hdlMode()) {
         auto *outlinePage = new QWidget;
         auto *outlineLayout = new QVBoxLayout(outlinePage);
-        outlineLayout->setContentsMargins(4, 4, 4, 4);
+        outlineLayout->setContentsMargins(6, 6, 6, 6);
         outlineLayout->setSpacing(4);
         outlineTree_ = new QTreeWidget;
         outlineTree_->setHeaderLabels({QStringLiteral("Outline"), QStringLiteral("Line")});
@@ -3505,7 +3563,7 @@ void ImplementationPage::buildUi() {
         rightTabs_->addTab(outlinePage, QStringLiteral("Outline"));
         auto *ipPage = new QWidget;
         auto *ipLayout = new QVBoxLayout(ipPage);
-        ipLayout->setContentsMargins(4, 4, 4, 4);
+        ipLayout->setContentsMargins(6, 6, 6, 6);
         ipLayout->setSpacing(4);
         ipLibrariesTree_ = new QTreeWidget;
         ipLibrariesTree_->setHeaderLabels({QStringLiteral("IP / Library"), QStringLiteral("Details")});
@@ -3548,7 +3606,7 @@ void ImplementationPage::buildUi() {
     } else if (synthesisMode()) {
         auto *artifactsPage = new QWidget;
         auto *artifactsLayout = new QVBoxLayout(artifactsPage);
-        artifactsLayout->setContentsMargins(4, 4, 4, 4);
+        artifactsLayout->setContentsMargins(6, 6, 6, 6);
         artifactsLayout->setSpacing(4);
         artifactsList_ = new QListWidget;
         artifactsList_->setAlternatingRowColors(true);
@@ -3573,7 +3631,7 @@ void ImplementationPage::buildUi() {
             auto *formPage = new QWidget;
             auto *outer = new QVBoxLayout(formPage);
             outer->setContentsMargins(6, 6, 6, 6);
-            outer->setSpacing(6);
+            outer->setSpacing(4);
             auto *form = new QFormLayout;
             QWidget *pinSection = nullptr;
             if (floorplanMode()) {
@@ -3710,8 +3768,7 @@ void ImplementationPage::buildUi() {
                 QObject::connect(pinUpButton_, &QPushButton::clicked, this, [this] { moveSelectedPin(-1); });
                 QObject::connect(pinDownButton_, &QPushButton::clicked, this, [this] { moveSelectedPin(1); });
                 QObject::connect(pinResetButton_, &QPushButton::clicked, this, [this] { resetPinPositions(); });
-                QObject::connect(pinTable_, &QTableWidget::itemSelectionChanged, this,
-                                 [this] { updatePinControls(); });
+                QObject::connect(pinTable_, &QTableWidget::itemSelectionChanged, this, [this] { updatePinControls(); });
             } else if (stage_ == openvlsi::ImplementationStage::cts) {
                 ctsEnabledCheck_ = new QCheckBox(QStringLiteral("Run clock-tree synthesis"));
                 form->addRow(QString(), ctsEnabledCheck_);
@@ -3749,6 +3806,9 @@ void ImplementationPage::buildUi() {
             formScroll->setWidgetResizable(true);
             formScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             formScroll->setWidget(formPage);
+            formScroll->setAutoFillBackground(false);
+            formScroll->viewport()->setAutoFillBackground(false);
+            formPage->setAutoFillBackground(false);
             rightInspectorStack_ = new QStackedWidget;
             rightInspectorStack_->addWidget(formScroll);
             rightInspectorStack_->addWidget(inspectorTree_);
@@ -3865,11 +3925,6 @@ void ImplementationPage::buildUi() {
                 return;
             synthesizeRunCallback_(id, *pdk);
         });
-        QObject::connect(showGraphButton_, &QPushButton::clicked, this, [this] {
-            const auto id = actionRunId();
-            if (id != 0)
-                showRunGraph(id);
-        });
         QObject::connect(exportVerilogButton_, &QPushButton::clicked, this, [this] {
             const auto id = actionRunId();
             if (id != 0 && exportVerilogCallback_)
@@ -3886,9 +3941,10 @@ void ImplementationPage::buildUi() {
                     return;
                 const auto runId = static_cast<openvlsi::ObjectId>(value.toULongLong());
                 const auto stageValue = item->data(0, Qt::UserRole + 1);
-                const auto stage = stageValue.isValid() ? std::optional<openvlsi::ImplementationStage>(
-                                                              static_cast<openvlsi::ImplementationStage>(stageValue.toInt()))
-                                                        : std::nullopt;
+                const auto stage = stageValue.isValid()
+                                       ? std::optional<openvlsi::ImplementationStage>(
+                                             static_cast<openvlsi::ImplementationStage>(stageValue.toInt()))
+                                       : std::nullopt;
                 if (runSelectionCallback_)
                     runSelectionCallback_(runId, stage);
                 // Rebuilding the runs trees while Qt is emitting
@@ -3942,7 +3998,14 @@ void ImplementationPage::buildUi() {
             });
         }
         if (cancelStageButton_) {
-            QObject::connect(cancelStageButton_, &QPushButton::clicked, this, [this] { controller_->cancel(); });
+            QObject::connect(cancelStageButton_, &QPushButton::clicked, this, [this] {
+                if (cancelButtonDeletesRun_) {
+                    if (cancelDeleteRunId_ != 0 && removeRunCallback_)
+                        removeRunCallback_(cancelDeleteRunId_);
+                    return;
+                }
+                controller_->cancel();
+            });
         }
         if (applyStageButton_) {
             QObject::connect(applyStageButton_, &QPushButton::clicked, this, [this] { applyStageForm(); });
@@ -3951,7 +4014,7 @@ void ImplementationPage::buildUi() {
 }
 
 openvlsi::ImplementationStage ImplementationPage::runStartStage(const openvlsi::ImplementationRun &run,
-                                                           openvlsi::ImplementationStage target) {
+                                                                openvlsi::ImplementationStage target) {
     for (const auto stage : openvlsi::implementationStages()) {
         if (static_cast<int>(stage) < static_cast<int>(openvlsi::ImplementationStage::floorplan) ||
             static_cast<int>(stage) > static_cast<int>(target))
@@ -4153,6 +4216,50 @@ void ImplementationPage::updateStageRunButtons() {
             runTree_->setItemWidget(stageItem, 2, runButton);
         }
     }
+    updateRunCancelDeleteButton();
+}
+
+void ImplementationPage::updateRunCancelDeleteButton() {
+    if (!cancelStageButton_)
+        return;
+    const auto *project = controller_->project();
+    const auto *current = runTree_ ? runTree_->currentItem() : nullptr;
+    const bool currentIsStage = current && current->data(0, Qt::UserRole + 1).isValid();
+    openvlsi::ObjectId selectedRunId = 0;
+    bool selectedRunRunning = false;
+    if (current && !currentIsStage && project) {
+        selectedRunId = static_cast<openvlsi::ObjectId>(current->data(0, Qt::UserRole).toULongLong());
+        const auto run = project->implementationRuns.find(selectedRunId);
+        if (run == project->implementationRuns.end()) {
+            selectedRunId = 0;
+        } else {
+            selectedRunRunning = run->second.status == openvlsi::ImplementationStatus::running ||
+                                 (controller_->busy() && controller_->activeRunId() == selectedRunId);
+        }
+    }
+    const bool deleteMode =
+        embedded_ && selectedRunId != 0 && !selectedRunRunning && !controller_->busy() && removeRunCallback_;
+    (void)currentIsStage;
+    cancelDeleteRunId_ = deleteMode ? selectedRunId : 0;
+    if (cancelButtonDeletesRun_ != deleteMode) {
+        cancelButtonDeletesRun_ = deleteMode;
+        if (deleteMode) {
+            if (embedded_)
+                setLucideIcon(cancelStageButton_, QStringLiteral("trash"), 16);
+            else
+                cancelStageButton_->setText(QStringLiteral("Delete"));
+            cancelStageButton_->setToolTip(QStringLiteral("Delete the selected implementation run"));
+            cancelStageButton_->setAccessibleName(QStringLiteral("Delete implementation run"));
+        } else {
+            if (embedded_)
+                setLucideIcon(cancelStageButton_, QStringLiteral("x"), 16);
+            else
+                cancelStageButton_->setText(QStringLiteral("Cancel"));
+            cancelStageButton_->setToolTip(QStringLiteral("Cancel the active process"));
+            cancelStageButton_->setAccessibleName(QStringLiteral("Cancel the active process"));
+        }
+    }
+    cancelStageButton_->setEnabled(deleteMode || controller_->busy());
 }
 
 void ImplementationPage::selectRunStage(openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> stage) {
@@ -4359,8 +4466,7 @@ void ImplementationPage::populatePinTable() {
         pinTable_->setCellWidget(row, 1, sideCombo);
     }
     if (!pinRows_.empty()) {
-        const int row =
-            std::clamp(previousRow >= 0 ? previousRow : 0, 0, static_cast<int>(pinRows_.size()) - 1);
+        const int row = std::clamp(previousRow >= 0 ? previousRow : 0, 0, static_cast<int>(pinRows_.size()) - 1);
         pinTable_->setCurrentCell(row, 0);
         pinTable_->selectRow(row);
     }
@@ -4417,7 +4523,7 @@ void ImplementationPage::updateStageActions() {
         return found == run->stages.end() ? openvlsi::ImplementationStageStatus::pending : found->second.status;
     };
     bool ready = false;
-    QString hint = QStringLiteral("Select an implementation run in the Runs panel.");
+    QString hint;
     if (run) {
         if (stage_ == openvlsi::ImplementationStage::floorplan) {
             bool mapped = false;
@@ -4446,7 +4552,8 @@ void ImplementationPage::updateStageActions() {
             if (!run->config.ctsEnabled) {
                 hint = QStringLiteral("CTS is disabled in the stage settings.");
             } else {
-                ready = status(openvlsi::ImplementationStage::placement) == openvlsi::ImplementationStageStatus::succeeded;
+                ready =
+                    status(openvlsi::ImplementationStage::placement) == openvlsi::ImplementationStageStatus::succeeded;
                 hint = ready ? QStringLiteral("Use the play button on a stage row to run the flow up to that stage.")
                              : QStringLiteral("Run placement first.");
             }
@@ -4473,19 +4580,19 @@ void ImplementationPage::updateStageActions() {
         runAllButton_->setEnabled(!busy && flowReady);
         runAllButton_->setToolTip(QStringLiteral("Run floorplan through final."));
     }
-    if (cancelStageButton_)
-        cancelStageButton_->setEnabled(busy);
+    updateRunCancelDeleteButton();
     if (applyStageButton_)
         applyStageButton_->setEnabled(run && !busy);
     if (stageHintLabel_) {
-        stageHintLabel_->setVisible(true);
         if (busy) {
+            stageHintLabel_->setVisible(true);
             stageHintLabel_->setText(QStringLiteral("Running %1…").arg(stageTitle(controller_->runningStage())));
             stageHintLabel_->setStyleSheet(QStringLiteral("color: #2563eb;"));
         } else if (!run) {
-            stageHintLabel_->setText(hint);
-            stageHintLabel_->setStyleSheet({});
+            stageHintLabel_->clear();
+            stageHintLabel_->setVisible(false);
         } else {
+            stageHintLabel_->setVisible(true);
             const auto state = run->stages.find(stage_);
             const auto statusValue =
                 state == run->stages.end() ? openvlsi::ImplementationStageStatus::pending : state->second.status;
@@ -4641,6 +4748,70 @@ void ImplementationPage::refreshSynthesisExplorer() {
     applyHdlFilter(hdlSearch_ ? hdlSearch_->text() : QString());
 }
 
+void ImplementationPage::trackSynthesisRunCompletion() {
+    if (!synthesisMode())
+        return;
+    const auto *project = controller_->project();
+    const auto projectKey =
+        project ? controller_->projectPath() + QLatin1Char(':') + QString::fromStdString(project->identity) : QString();
+    const auto stageStatus = [](const openvlsi::ImplementationRun &run, openvlsi::ImplementationStage stage) {
+        const auto found = run.stages.find(stage);
+        return found == run.stages.end() ? openvlsi::ImplementationStageStatus::pending : found->second.status;
+    };
+    if (!project) {
+        synthesisTrackingProject_.clear();
+        trackedSynthesisStatuses_.clear();
+        return;
+    }
+    if (projectKey != synthesisTrackingProject_ || trackedSynthesisStatuses_.empty()) {
+        // First sighting of this project: remember existing run states without
+        // reopening historical graphs. Only transitions during this session
+        // trigger the automatic graph display.
+        synthesisTrackingProject_ = projectKey;
+        trackedSynthesisStatuses_.clear();
+        for (const auto &[id, run] : project->implementationRuns) {
+            trackedSynthesisStatuses_[id] = {
+                stageStatus(run, openvlsi::ImplementationStage::elaboration),
+                stageStatus(run, openvlsi::ImplementationStage::synthesis),
+            };
+        }
+        if (!trackedSynthesisStatuses_.empty())
+            return;
+    }
+
+    std::map<openvlsi::ObjectId, std::pair<openvlsi::ImplementationStageStatus, openvlsi::ImplementationStageStatus>>
+        nextStatuses;
+    openvlsi::ObjectId elaborationRun = 0;
+    openvlsi::ObjectId synthesisRun = 0;
+    for (const auto &[id, run] : project->implementationRuns) {
+        const auto current = std::pair{stageStatus(run, openvlsi::ImplementationStage::elaboration),
+                                       stageStatus(run, openvlsi::ImplementationStage::synthesis)};
+        const auto previous = trackedSynthesisStatuses_.find(id);
+        if (previous != trackedSynthesisStatuses_.end()) {
+            if (previous->second.first == openvlsi::ImplementationStageStatus::running &&
+                current.first == openvlsi::ImplementationStageStatus::succeeded)
+                elaborationRun = id;
+            if (previous->second.second == openvlsi::ImplementationStageStatus::running &&
+                current.second == openvlsi::ImplementationStageStatus::succeeded)
+                synthesisRun = id;
+        }
+        nextStatuses[id] = current;
+    }
+    trackedSynthesisStatuses_ = std::move(nextStatuses);
+
+    const auto openFinishedGraph = [&](openvlsi::ObjectId runId, const char *kind) {
+        if (runId == 0)
+            return;
+        const auto run = project->implementationRuns.find(runId);
+        if (run == project->implementationRuns.end())
+            return;
+        if (const auto path = runGraph(run->second, controller_->projectRoot(), kind, true))
+            openArtifact(QString::fromStdString(path->string()));
+    };
+    openFinishedGraph(elaborationRun, "elaboration");
+    openFinishedGraph(synthesisRun, "synthesis");
+}
+
 void ImplementationPage::openArtifact(const QString &artifactPath) {
     if ((!synthesisMode() && !physicalStageMode()) || !middleTabs_)
         return;
@@ -4741,11 +4912,14 @@ void ImplementationPage::ensureMiddlePlaceholder() {
     if (!synthesisMode() || !middleTabs_ || middleTabs_->count() > 0)
         return;
     auto *page = new QWidget(middleTabs_);
+    page->setAutoFillBackground(true);
+    page->setBackgroundRole(QPalette::Base);
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(24, 24, 24, 24);
     auto *label = new QLabel(QStringLiteral("Double-click an artifact to open its graph or netlist."), page);
     label->setAlignment(Qt::AlignCenter);
     label->setWordWrap(true);
+    label->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
     layout->addStretch(1);
     layout->addWidget(label);
     layout->addStretch(1);
@@ -4763,13 +4937,26 @@ QString ImplementationPage::runStageLabel(const openvlsi::ImplementationRun &run
     if (run.status == openvlsi::ImplementationStatus::failed)
         return QStringLiteral("failed");
     if (status(openvlsi::ImplementationStage::synthesis) == openvlsi::ImplementationStageStatus::running)
-        return QStringLiteral("synthesizing");
-    if (status(openvlsi::ImplementationStage::synthesis) == openvlsi::ImplementationStageStatus::succeeded)
-        return QStringLiteral("synthesized");
+        return QStringLiteral("2/3 synthesizing");
+    if (status(openvlsi::ImplementationStage::synthesis) == openvlsi::ImplementationStageStatus::succeeded) {
+        const bool exporting = controller_ && controller_->busy() && controller_->activeRunId() == run.id &&
+                               controller_->runningStage() == openvlsi::ImplementationStage::synthesis;
+        if (exporting)
+            return QStringLiteral("3/3 exporting");
+        const auto projectRoot = controller_ ? controller_->projectRoot() : QString();
+        if (!projectRoot.isEmpty() && !run.directory.empty()) {
+            std::error_code fileStatus;
+            const auto mapped = std::filesystem::path(projectRoot.toStdString()) / run.directory /
+                                openvlsi::implementationMappedNetlistRelativePath();
+            if (std::filesystem::is_regular_file(mapped, fileStatus) && !fileStatus)
+                return QStringLiteral("3/3 exported");
+        }
+        return QStringLiteral("2/3 synthesized");
+    }
     if (status(openvlsi::ImplementationStage::elaboration) == openvlsi::ImplementationStageStatus::running)
-        return QStringLiteral("elaborating");
+        return QStringLiteral("1/3 elaborating");
     if (status(openvlsi::ImplementationStage::elaboration) == openvlsi::ImplementationStageStatus::succeeded)
-        return QStringLiteral("elaborated");
+        return QStringLiteral("1/3 elaborated");
     if (run.status == openvlsi::ImplementationStatus::cancelled)
         return QStringLiteral("cancelled");
     return QStringLiteral("created");
@@ -4906,7 +5093,7 @@ openvlsi::ObjectId ImplementationPage::actionRunId() const {
 }
 
 void ImplementationPage::updateRunActions() {
-    if (!synthesizeButton_ || !showGraphButton_ || !exportVerilogButton_)
+    if (!synthesizeButton_ || !exportVerilogButton_)
         return;
     const auto id = actionRunId();
     const auto *project = controller_->project();
@@ -4914,7 +5101,6 @@ void ImplementationPage::updateRunActions() {
         project && id != 0 && project->implementationRuns.contains(id) ? &project->implementationRuns.at(id) : nullptr;
     if (!run) {
         synthesizeButton_->setEnabled(false);
-        showGraphButton_->setEnabled(false);
         exportVerilogButton_->setEnabled(false);
         return;
     }
@@ -4935,7 +5121,6 @@ void ImplementationPage::updateRunActions() {
         synthesisCurrent ? QStringLiteral("Synthesis is up to date. Edit the SystemVerilog source to synthesize again.")
         : !elaborated    ? QStringLiteral("Elaborate the design first.")
                          : QStringLiteral("Synthesize the elaborated design."));
-    showGraphButton_->setEnabled((elaborated || synthesized) && !busy);
     exportVerilogButton_->setEnabled(synthesized && !busy);
 }
 
@@ -5010,15 +5195,9 @@ void ImplementationPage::refreshExplorer() {
     std::sort(entries.begin(), entries.end(),
               [](const Entry &left, const Entry &right) { return left.name < right.name; });
 
-    // With no HDL files the workspace still gets a text editor, so new RTL can
-    // be typed straight away. Its backing block is created on the first
-    // non-blank edit; an untouched editor never touches the project.
-    if (entries.empty()) {
-        if (!hdlScratchEditor_ && !hdlScratchDismissed_)
-            ensureHdlScratchEditor();
-    } else {
-        // A real HDL file is available again, so a dismissed scratch editor
-        // should come back if the project later runs out of files.
+    // With no HDL files the center panel shows the create-file empty state
+    // instead of opening an untitled scratch editor.
+    if (!entries.empty()) {
         hdlScratchDismissed_ = false;
         if (hdlScratchEditor_ && hdlScratchEditor_->text().trimmed().isEmpty())
             closeHdlScratchEditor();
@@ -5106,6 +5285,7 @@ void ImplementationPage::refreshExplorer() {
         if (activeHdlCellId_ != 0)
             openHdlFile(activeHdlCellId_);
     }
+    updateHdlWorkspaceState();
 }
 
 void ImplementationPage::applyHdlFilter(const QString &text) {
@@ -5168,6 +5348,7 @@ void ImplementationPage::openHdlFile(openvlsi::ObjectId id) {
             break;
         }
     }
+    updateHdlWorkspaceState();
 }
 
 void ImplementationPage::closeHdlFile(openvlsi::ObjectId id) {
@@ -5190,7 +5371,8 @@ void ImplementationPage::closeHdlFile(openvlsi::ObjectId id) {
         if (middleTabs_->count() > 0) {
             const auto current = middleTabs_->currentIndex();
             if (current >= 0) {
-                activeHdlCellId_ = static_cast<openvlsi::ObjectId>(middleTabs_->tabBar()->tabData(current).toULongLong());
+                activeHdlCellId_ =
+                    static_cast<openvlsi::ObjectId>(middleTabs_->tabBar()->tabData(current).toULongLong());
                 hdlEditor_ = hdlEditorFor(activeHdlCellId_);
             }
         }
@@ -5208,6 +5390,7 @@ void ImplementationPage::closeHdlFile(openvlsi::ObjectId id) {
         }
     }
     refreshProperties();
+    updateHdlWorkspaceState();
 }
 
 void ImplementationPage::ensureHdlScratchEditor() {
@@ -5285,6 +5468,14 @@ void ImplementationPage::closeHdlScratchEditor() {
     if (hdlEditor_ == editor)
         hdlEditor_ = nullptr;
     delete editor;
+    updateHdlWorkspaceState();
+}
+
+void ImplementationPage::updateHdlWorkspaceState() {
+    if (!hdlEditorStack_ || !hdlEmptyPage_ || !middleTabs_)
+        return;
+    const bool hasOpenFiles = middleTabs_->count() > 0;
+    hdlEditorStack_->setCurrentWidget(hasOpenFiles ? static_cast<QWidget *>(middleTabs_) : hdlEmptyPage_);
 }
 
 bool ImplementationPage::prepareHdlFileSave(openvlsi::ObjectId &cellId) {
@@ -5300,8 +5491,8 @@ bool ImplementationPage::prepareHdlFileSave(openvlsi::ObjectId &cellId) {
         bool accepted = false;
         const auto name = QInputDialog::getText(
             this, QStringLiteral("Save HDL Block"),
-            QStringLiteral("This block was created as a temporary file. Choose a name to save it:"),
-            QLineEdit::Normal, QString::fromStdString(cell->second.name), &accepted);
+            QStringLiteral("This block was created as a temporary file. Choose a name to save it:"), QLineEdit::Normal,
+            QString::fromStdString(cell->second.name), &accepted);
         const auto trimmed = name.trimmed();
         if (!accepted || trimmed.isEmpty() || !renameHdlBlockCallback_)
             return false;
@@ -5403,7 +5594,7 @@ void ImplementationPage::refreshOutline() {
         for (const auto &port : parsed.module.ports) {
             QString direction = port.direction == openvlsi::HdlPortDirection::input    ? QStringLiteral("input")
                                 : port.direction == openvlsi::HdlPortDirection::output ? QStringLiteral("output")
-                                                                                  : QStringLiteral("inout");
+                                                                                       : QStringLiteral("inout");
             QString text = direction;
             if (port.real)
                 text += QStringLiteral(" real");
@@ -5463,8 +5654,8 @@ void ImplementationPage::refreshIpLibraries() {
         item->setFont(0, font);
         return item;
     };
-    const auto addValue = [](QTreeWidgetItem *parent, const QString &name, const QString &details, openvlsi::ObjectId id = 0,
-                             const QString &tooltip = {}) {
+    const auto addValue = [](QTreeWidgetItem *parent, const QString &name, const QString &details,
+                             openvlsi::ObjectId id = 0, const QString &tooltip = {}) {
         auto *item = new QTreeWidgetItem(parent);
         item->setText(0, name);
         item->setText(1, details);
@@ -5538,6 +5729,7 @@ void ImplementationPage::refresh() {
         refreshSynthesisExplorer();
         refreshRunsTable();
         refreshArtifacts();
+        trackSynthesisRunCompletion();
         return;
     }
     refreshRunTree();
@@ -5546,9 +5738,7 @@ void ImplementationPage::refresh() {
     const auto *run = controller_->activeRun();
     if (!run) {
         metricsTable_->setRowCount(0);
-        if (previewCanvas_)
-            previewCanvas_->setPreview({}, 0, QStringLiteral("Select an implementation run in the Runs panel."), {},
-                                       controller_->project());
+        showPreviewMessage(QStringLiteral("Select an implementation run in the Runs panel."));
         refreshInspector();
         refreshTiming();
         return;
@@ -5888,6 +6078,20 @@ void ImplementationPage::refreshTiming() {
         timingMetricsCallback_(metrics);
 }
 
+void ImplementationPage::showPreviewMessage(const QString &message) {
+    const auto text = message.isEmpty() ? QStringLiteral("No preview available.") : message;
+    if (previewPlaceholder_)
+        previewPlaceholder_->setText(text);
+    if (previewStack_ && previewPlaceholder_)
+        previewStack_->setCurrentWidget(previewPlaceholder_);
+    if (previewStatusLabel_)
+        previewStatusLabel_->setVisible(false);
+    if (previewCoordinateLabel_)
+        previewCoordinateLabel_->clear();
+    if (previewCanvas_)
+        previewCanvas_->setPreview({}, 0, {}, {}, controller_->project());
+}
+
 void ImplementationPage::refreshPreview() {
     if (!previewCanvas_)
         return;
@@ -5910,7 +6114,7 @@ void ImplementationPage::refreshPreview() {
                     message = QStringLiteral("%1 settings changed or the stage has not run yet.\n"
                                              "Run the stage to generate the DEF preview.")
                                   .arg(title);
-                previewCanvas_->setPreview({}, 0, message, {}, controller_->project());
+                showPreviewMessage(message);
                 refreshDisplayControls();
                 refreshInspector();
                 refreshDrc();
@@ -5921,47 +6125,57 @@ void ImplementationPage::refreshPreview() {
     }
     if (previewStatusLabel_) {
         previewStatusLabel_->setText(QStringLiteral("Loading preview…"));
-        previewStatusLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+        previewStatusLabel_->setStyleSheet(
+            QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
         previewStatusLabel_->setVisible(true);
     }
     QPointer<ImplementationPage> self(this);
     const auto runId = controller_->activeRunId();
-    controller_->requestStagePreview(
-        stage_, [self, runId, stage = stage_](const ImplementationUiController::StagePreview &preview) {
-            if (!self || self->controller_->activeRunId() != runId)
-                return;
+    controller_->requestStagePreview(stage_, [self, runId,
+                                              stage = stage_](const ImplementationUiController::StagePreview &preview) {
+        if (!self || self->controller_->activeRunId() != runId)
+            return;
+        const bool hasGeometry = (preview.model && !preview.model->empty()) || (preview.project && preview.cell != 0);
+        if (hasGeometry) {
+            if (self->previewStack_)
+                self->previewStack_->setCurrentWidget(self->previewCanvas_);
             self->previewCanvas_->setPreview(preview.project, preview.cell, preview.message, preview.model,
                                              preview.project ? preview.project.get() : self->controller_->project());
-            if (self->previewStatusLabel_) {
-                if (preview.model && preview.model->truncated) {
-                    self->previewStatusLabel_->setText(
-                        QStringLiteral("Preview truncated by the OpenDB reader; some routed geometry is not shown."));
-                    self->previewStatusLabel_->setStyleSheet(QStringLiteral("color: #a16207;"));
-                    self->previewStatusLabel_->setVisible(true);
-                } else {
-                    self->previewStatusLabel_->setVisible(false);
-                }
+        } else {
+            self->showPreviewMessage(preview.message);
+        }
+        if (self->previewStatusLabel_) {
+            if (preview.model && preview.model->truncated) {
+                self->previewStatusLabel_->setText(
+                    QStringLiteral("Preview truncated by the OpenDB reader; some routed geometry is not shown."));
+                self->previewStatusLabel_->setStyleSheet(QStringLiteral("color: #a16207;"));
+                self->previewStatusLabel_->setVisible(true);
+            } else {
+                self->previewStatusLabel_->setVisible(false);
             }
-            self->refreshDisplayControls();
-            self->refreshInspector();
-            self->refreshDrc();
-            self->refreshTiming();
-            (void)stage;
-        });
+        }
+        self->refreshDisplayControls();
+        self->refreshInspector();
+        self->refreshDrc();
+        self->refreshTiming();
+        (void)stage;
+    });
 }
 
 PhysicalDesignPage::PhysicalDesignPage(ImplementationUiController *controller, QWidget *parent) : QWidget(parent) {
-    stages_ = {openvlsi::ImplementationStage::floorplan, openvlsi::ImplementationStage::placement, openvlsi::ImplementationStage::cts,
-               openvlsi::ImplementationStage::routing, openvlsi::ImplementationStage::final};
+    stages_ = {openvlsi::ImplementationStage::floorplan, openvlsi::ImplementationStage::placement,
+               openvlsi::ImplementationStage::cts, openvlsi::ImplementationStage::routing,
+               openvlsi::ImplementationStage::final};
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     stageStack_ = new QStackedWidget;
     for (const auto stage : stages_) {
         auto *page = new ImplementationPage(stage, controller, stageStack_, true);
-        page->setRunSelectionCallback([this](openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> activated) {
-            selectRunStage(runId, activated);
-        });
+        page->setRunSelectionCallback(
+            [this](openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> activated) {
+                selectRunStage(runId, activated);
+            });
         pages_.push_back(page);
         stageStack_->addWidget(page);
     }

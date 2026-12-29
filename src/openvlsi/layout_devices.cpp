@@ -163,7 +163,7 @@ void addPdkLayers(openvlsi::Project &project, const openvlsi::PackagePdk &pdk, c
             continue;
         }
         const auto id = openvlsi::addLayer(project, layer.name, layer.number, 0, technology, layer.datatype, stackId,
-                                      layer.minimumWidth);
+                                           layer.minimumWidth);
         if (layerHiddenByDefault(layer.name, layer.datatype))
             project.layers.at(id).visible = false;
     }
@@ -277,7 +277,8 @@ std::map<std::string, std::string> parameterValues(const std::vector<openvlsi::L
     return values;
 }
 
-void syncLayoutDeviceParameters(openvlsi::Project &project, openvlsi::LayoutCell &cell, const openvlsi::LayoutDeviceCell &device) {
+void syncLayoutDeviceParameters(openvlsi::Project &project, openvlsi::LayoutCell &cell,
+                                const openvlsi::LayoutDeviceCell &device) {
     std::map<std::string, openvlsi::Parameter> existing;
     for (const auto &parameter : cell.parameters)
         existing[parameter.name] = parameter;
@@ -294,7 +295,8 @@ void syncLayoutDeviceParameters(openvlsi::Project &project, openvlsi::LayoutCell
     cell.parameters = std::move(updated);
 }
 
-const openvlsi::LayoutDeviceCell *findLayoutDevice(const openvlsi::LayoutDeviceLibrary &library, const std::string &cellName) {
+const openvlsi::LayoutDeviceCell *findLayoutDevice(const openvlsi::LayoutDeviceLibrary &library,
+                                                   const std::string &cellName) {
     const auto name = stripLayoutDevicePrefix(library, cellName);
     const auto it = std::find_if(library.cells.begin(), library.cells.end(),
                                  [&](const auto &candidate) { return candidate.name == name; });
@@ -302,7 +304,7 @@ const openvlsi::LayoutDeviceCell *findLayoutDevice(const openvlsi::LayoutDeviceL
 }
 
 const openvlsi::LayoutDeviceCell *findLayoutDeviceForCell(const openvlsi::LayoutDeviceLibrary &library,
-                                                     const openvlsi::LayoutCell &cell) {
+                                                          const openvlsi::LayoutCell &cell) {
     if (cell.device.starts_with("digital:"))
         return nullptr;
     if (!cell.device.empty()) {
@@ -315,7 +317,7 @@ const openvlsi::LayoutDeviceCell *findLayoutDeviceForCell(const openvlsi::Layout
 }
 
 const openvlsi::LayoutDeviceCell *findLayoutDeviceForCellName(const openvlsi::LayoutDeviceLibrary &library,
-                                                         const std::string &cellName) {
+                                                              const std::string &cellName) {
     const auto name = stripLayoutDevicePrefix(library, cellName);
     const auto exact = std::find_if(library.cells.begin(), library.cells.end(),
                                     [&](const auto &candidate) { return candidate.name == name; });
@@ -359,9 +361,10 @@ bool layerHiddenByDefault(const std::string &name, int datatype) {
     return markers.contains(base);
 }
 
-openvlsi::ObjectId layoutDeviceLayerId(openvlsi::Project &project, std::map<std::pair<int, int>, std::string> &layerNames,
-                                  std::map<std::pair<int, int>, openvlsi::ObjectId> &layerIds, int number, int datatype,
-                                  const std::string &pdk, const std::string &stack) {
+openvlsi::ObjectId layoutDeviceLayerId(openvlsi::Project &project,
+                                       std::map<std::pair<int, int>, std::string> &layerNames,
+                                       std::map<std::pair<int, int>, openvlsi::ObjectId> &layerIds, int number,
+                                       int datatype, const std::string &pdk, const std::string &stack) {
     const auto key = std::make_pair(number, datatype);
     if (const auto existing = layerIds.find(key); existing != layerIds.end())
         return existing->second;
@@ -399,7 +402,8 @@ openvlsi::ObjectId layoutDeviceLayerId(openvlsi::Project &project, std::map<std:
 }
 } // namespace
 
-void applyLayoutDeviceShapes(openvlsi::Project &project, openvlsi::LayoutCell &cell, const openvlsi::LayoutDeviceLibrary &library,
+void applyLayoutDeviceShapes(openvlsi::Project &project, openvlsi::LayoutCell &cell,
+                             const openvlsi::LayoutDeviceLibrary &library,
                              const std::vector<openvlsi::LayoutDeviceShape> &sourceShapes,
                              const std::vector<openvlsi::LayoutDevicePort> &sourcePorts) {
     std::map<std::string, openvlsi::Port> existingPorts;
@@ -436,8 +440,9 @@ void applyLayoutDeviceShapes(openvlsi::Project &project, openvlsi::LayoutCell &c
         for (const auto &point : sourceShape.polygon)
             polygon.push_back({point.x, point.y});
         const auto shapeId = project.nextId();
-        cell.shapes.emplace(shapeId, openvlsi::Shape{shapeId, layerId, std::nullopt,
-                                                openvlsi::Rect{minX, minY, maxX - minX, maxY - minY}, std::move(polygon)});
+        cell.shapes.emplace(shapeId,
+                            openvlsi::Shape{shapeId, layerId, std::nullopt,
+                                            openvlsi::Rect{minX, minY, maxX - minX, maxY - minY}, std::move(polygon)});
     }
     for (const auto &sourcePort : sourcePorts) {
         const auto existing = existingPorts.find(sourcePort.name);
@@ -463,7 +468,8 @@ void applyLayoutDeviceShapes(openvlsi::Project &project, openvlsi::LayoutCell &c
     }
 }
 
-void applyLayoutDevicePorts(openvlsi::Project &project, openvlsi::LayoutCell &cell, const openvlsi::LayoutDeviceLibrary &library,
+void applyLayoutDevicePorts(openvlsi::Project &project, openvlsi::LayoutCell &cell,
+                            const openvlsi::LayoutDeviceLibrary &library,
                             const std::vector<openvlsi::LayoutDevicePort> &sourcePorts) {
     if (sourcePorts.empty())
         return;
@@ -500,9 +506,9 @@ void applyLayoutDevicePorts(openvlsi::Project &project, openvlsi::LayoutCell &ce
     }
 }
 
-std::optional<openvlsi::LayoutDeviceGeometry> generateLayoutDeviceGeometry(const openvlsi::LayoutDeviceCell &device,
-                                                                      const std::map<std::string, std::string> &values,
-                                                                      QString *error, const std::string &pdk) {
+std::optional<openvlsi::LayoutDeviceGeometry>
+generateLayoutDeviceGeometry(const openvlsi::LayoutDeviceCell &device, const std::map<std::string, std::string> &values,
+                             QString *error, const std::string &pdk) {
     if (error)
         error->clear();
     if (!device.generator) {
@@ -648,7 +654,7 @@ void LayoutDevicePreview::paintEvent(QPaintEvent *) {
     options.portAlpha = 30;
     options.outlineWidth = 0.6;
     openvlsi::LayoutRenderer::paintFitted(painter, model_, styles_, deviceStyles_, rect().adjusted(10, 10, -10, -10),
-                                     options);
+                                          options);
 }
 
 namespace {
@@ -946,6 +952,8 @@ std::map<std::string, std::string> LayoutDevicePlacementDialog::parameterValues(
 
 LayoutDevicesPanel::LayoutDevicesPanel(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
     search_ = new QLineEdit;
     search_->setPlaceholderText(QStringLiteral("Search devices…"));
     search_->setClearButtonEnabled(true);
@@ -1069,7 +1077,8 @@ void LayoutDevicesPanel::setProjectDevices(const openvlsi::Project &project, con
     rebuildList(QString::fromStdString(previous));
 }
 
-std::optional<openvlsi::ObjectId> LayoutDevicesPanel::projectCellForDevice(const openvlsi::LayoutDeviceCell *device) const {
+std::optional<openvlsi::ObjectId>
+LayoutDevicesPanel::projectCellForDevice(const openvlsi::LayoutDeviceCell *device) const {
     if (!device)
         return std::nullopt;
     for (std::size_t index = 0; index < projectDevices_.size(); ++index) {
@@ -1112,7 +1121,8 @@ bool LayoutDevicesPanel::setParameterValue(const std::string &deviceName, const 
     return false;
 }
 
-bool LayoutDevicesPanel::setDeviceGeometry(const std::string &deviceName, const openvlsi::LayoutDeviceGeometry &geometry) {
+bool LayoutDevicesPanel::setDeviceGeometry(const std::string &deviceName,
+                                           const openvlsi::LayoutDeviceGeometry &geometry) {
     for (auto &cell : library_.cells) {
         if (cell.name != deviceName)
             continue;

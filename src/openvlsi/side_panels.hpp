@@ -38,7 +38,8 @@ class ProjectPanel : public QWidget {
     // selection callback. Used to mirror canvas selections into the hierarchy.
     void selectInstance(openvlsi::ObjectId instanceId);
     using PortCallback = std::function<void(openvlsi::ObjectId cellId, openvlsi::ObjectId portId)>;
-    using PortVisibilityCallback = std::function<void(openvlsi::ObjectId cellId, openvlsi::ObjectId portId, bool visible)>;
+    using PortVisibilityCallback =
+        std::function<void(openvlsi::ObjectId cellId, openvlsi::ObjectId portId, bool visible)>;
     void setOnActivatePort(PortCallback callback);
     void setOnPortVisibilityChanged(PortVisibilityCallback callback);
     void setOnRegenerateProceduralLayout(std::function<void(openvlsi::ObjectId)> callback);
@@ -46,7 +47,8 @@ class ProjectPanel : public QWidget {
     void setOnLinkLayoutToSchematic(std::function<void(openvlsi::ObjectId)> callback);
     void setOnUnlinkLayoutFromSchematic(std::function<void(openvlsi::ObjectId)> callback);
     using RenameCallback = std::function<void(openvlsi::ObjectId id, const std::string &name)>;
-    using RenameChildCallback = std::function<void(openvlsi::ObjectId parentId, openvlsi::ObjectId id, const std::string &name)>;
+    using RenameChildCallback =
+        std::function<void(openvlsi::ObjectId parentId, openvlsi::ObjectId id, const std::string &name)>;
     void setOnRenameLayout(RenameCallback callback);
     void setOnRenameProceduralLayout(RenameCallback callback);
     void setOnRenameInstance(RenameChildCallback callback);
@@ -227,10 +229,17 @@ class HistoryPanel : public QWidget {
   public:
     explicit HistoryPanel(QWidget *parent = nullptr);
     void setOnHistorySelected(std::function<void(std::size_t)> callback);
-    void setHistory(const QStringList &entries, const std::vector<std::size_t> &positions);
+    void setOnUndo(std::function<void()> callback);
+    void setOnRedo(std::function<void()> callback);
+    void setHistory(const QStringList &entries, const std::vector<std::size_t> &positions, bool canUndo = false,
+                    bool canRedo = false);
 
   private:
     QListWidget *list_ = nullptr;
+    QPushButton *undoButton_ = nullptr;
+    QPushButton *redoButton_ = nullptr;
     std::vector<std::size_t> positions_;
     std::function<void(std::size_t)> onHistorySelected_;
+    std::function<void()> onUndo_;
+    std::function<void()> onRedo_;
 };

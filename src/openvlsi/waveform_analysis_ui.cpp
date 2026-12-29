@@ -70,6 +70,8 @@ WaveformAnalysisDialog::WaveformAnalysisDialog(openvlsi::SimulationGraph graph, 
     // View transform and FFT.
     auto *viewPage = new QWidget;
     auto *viewLayout = new QVBoxLayout(viewPage);
+    viewLayout->setContentsMargins(6, 6, 6, 6);
+    viewLayout->setSpacing(4);
     auto *viewForm = new QFormLayout;
     view_ = new QComboBox;
     view_->addItem(QStringLiteral("Linear"), QStringLiteral("linear"));
@@ -111,6 +113,8 @@ WaveformAnalysisDialog::WaveformAnalysisDialog(openvlsi::SimulationGraph graph, 
     // Derived traces.
     auto *derivedPage = new QWidget;
     auto *derivedLayout = new QVBoxLayout(derivedPage);
+    derivedLayout->setContentsMargins(6, 6, 6, 6);
+    derivedLayout->setSpacing(4);
     derived_ = makeTable({QStringLiteral("Name"), QStringLiteral("Expression")});
     auto *derivedButtons = new QHBoxLayout;
     auto *addDerived = new QPushButton(QStringLiteral("Add"));
@@ -135,6 +139,8 @@ WaveformAnalysisDialog::WaveformAnalysisDialog(openvlsi::SimulationGraph graph, 
     // Overlays.
     auto *overlayPage = new QWidget;
     auto *overlayLayout = new QVBoxLayout(overlayPage);
+    overlayLayout->setContentsMargins(6, 6, 6, 6);
+    overlayLayout->setSpacing(4);
     overlays_ = makeTable({QStringLiteral("Show"), QStringLiteral("Label"), QStringLiteral("Simulation"),
                            QStringLiteral("Variant"), QStringLiteral("Created"), QStringLiteral("Run")});
     overlayLayout->addWidget(overlays_);
@@ -150,6 +156,8 @@ WaveformAnalysisDialog::WaveformAnalysisDialog(openvlsi::SimulationGraph graph, 
     // Markers.
     auto *markerPage = new QWidget;
     auto *markerLayout = new QVBoxLayout(markerPage);
+    markerLayout->setContentsMargins(6, 6, 6, 6);
+    markerLayout->setSpacing(4);
     markers_ = makeTable({QStringLiteral("Label"), QStringLiteral("Signal"), QStringLiteral("X"), QStringLiteral("Y")});
     auto *markerButtons = new QHBoxLayout;
     auto *addMarker = new QPushButton(QStringLiteral("Add"));
