@@ -14,15 +14,17 @@ synthesis, floorplan, placement, CTS, routing, and final checkpoints.
 ```
 
 You need Yosys, OpenROAD (bundled in release builds), and a standard-cell PDK
-package such as SKY130:
+package such as SKY130. Install SKY130 under **Project → Manage Packages** if it
+is not already present, then check the toolchain:
 
 ```sh
-openvlsi-pkg resolve ~/.openvlsi/packages 0.1.0 sky130
-openvlsi-cli pdk-build sky130
+openvlsi-cli pdk-info sky130 --probe
 openvlsi-cli implementation-toolchain
 ```
 
-`implementation-toolchain` must list `yosys` and `openroad`.
+`implementation-toolchain` must list `yosys` and `openroad`. To pin installed
+packages in a lockfile, run
+`openvlsi-pkg resolve ~/.openvlsi/packages 0.1.0 "sky130=*"`.
 
 ## 1. Create the project and RTL
 

@@ -34,7 +34,7 @@ docs/
 │   └── roadmap.md
 ├── conf.py
 ├── requirements.txt
-└── _static/
+└── _static/                     # CSS, logos, and generated tutorials/
 ```
 
 ## User Guide
@@ -107,12 +107,26 @@ light or dark documentation theme.
 - Add new pages to the nearest `index.md` toctree, not directly to the site
   root.
 
+## Images and media
+
+Tutorial screenshots and clips are generated from the real UI through the
+headless UI test server, not captured by hand:
+
+- `tests/ui/docs_screenshots.py` regenerates user-guide PNGs under
+  `docs/_static/tutorials/`.
+- `tests/ui/docs_media.py` regenerates the short walkthrough MP4s.
+- `tests/ui/site_media.py` regenerates landing-page videos for the website.
+- `tests/ui/readme_screenshot.py` regenerates `.github/screenshot_1.png`.
+
+Run the relevant script after a UI or palette change, and check captions and alt
+text when replacing an image.
+
 ## Adding or moving pages
 
 1. Decide whether the page is task-oriented (User Guide), contract-oriented
    (Developer Guide), or direction-oriented (Project).
 2. Add the file under the matching directory and update the area `index.md`.
-3. Update cross-references and the README documentation table if the page is a
+3. Update cross-references and the README documentation link if the page is a
    major entry point.
 4. Build with warnings as errors:
 

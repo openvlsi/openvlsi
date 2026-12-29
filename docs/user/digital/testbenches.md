@@ -49,22 +49,17 @@ endmodule
 1. Select the testbench in the list.
 2. Press the play button next to the search field (or `F6`).
 3. The Job runs `iverilog -g2012` and `vvp`; progress appears in **Jobs**.
+4. Open the waveform graph. Digital values are plotted against time; drag to
+   pan, wheel to zoom, and use cursors to read values.
 
 Both Icarus executables are resolved before any file is written or process is
 spawned (using `OPENVLSI_IVERILOG`/`OPENVLSI_VVP` overrides or `PATH`); when one
 is missing the run fails with a tool-not-found error naming the tool, an install
 hint, and `openvlsi-cli doctor`/`openvlsi_doctor` instead of a compile error.
-4. Open the waveform graph. Digital values are plotted against time; drag to
-   pan, wheel to zoom, and use cursors to read values.
 
 If the source has no `$dumpfile`/`$dumpvars`, OpenVLSI adds a wrapper that dumps
 the design. A testbench that never calls `$finish` is stopped after 10 seconds
 and the partial VCD is kept.
-
-Both Icarus executables are resolved before any file is written or process is
-spawned (using `OPENVLSI_IVERILOG`/`OPENVLSI_VVP` overrides or `PATH`). When one
-is missing the run fails with a tool-not-found error naming the tool, an install
-hint, and `openvlsi-cli doctor`/`openvlsi_doctor` instead of a compile error.
 
 Captured signal names may be full hierarchy paths or unique suffixes such as
 `clk`. When the capture list is empty, every trace in the VCD is returned.

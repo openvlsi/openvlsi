@@ -8,7 +8,7 @@ the same `openvlsilib` operations as the GUI and CLI.
 
 ```sh
 xmake f -m debug -y
-xmake build -y openvlsi-mcp
+xmake build openvlsi-mcp
 ```
 
 The MCP server is always built (it is not an optional target). Both build

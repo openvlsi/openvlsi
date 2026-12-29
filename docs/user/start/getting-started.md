@@ -91,18 +91,24 @@ tutorial.
 
 ## Install a PDK package
 
-Simulation and layouts that use process devices need a PDK package. Install and
-verify one before using its layers, devices, DRC, or LVS:
+Simulation and layouts that use process devices need a PDK package. The bundled
+index provides IHP SG13G2, SKY130, and GF180MCU packages; install or activate one
+under **Project → Manage Packages**. External Git packages can be installed with
+`openvlsi-pkg install`; see {doc}`/user/shared/packages` for details.
+
+After installing IHP SG13G2, build and verify it before using its layers,
+devices, DRC, or LVS:
 
 ```sh
-openvlsi-pkg resolve ~/.openvlsi/packages 0.1.0 ihp.sg13g2
 openvlsi-cli pdk-build ihp-sg13g2
 openvlsi-cli pdk-info ihp-sg13g2 --probe
 ```
 
-The bundled index provides IHP SG13G2, SKY130, and GF180MCU packages. The GUI
-package manager is under **Project → Manage Packages**. See
-{doc}`/user/shared/packages` for installation and project dependencies.
+To pin installed packages in a lockfile, use the `name=constraint` form:
+
+```sh
+openvlsi-pkg resolve ~/.openvlsi/packages 0.1.0 "ihp.sg13g2=*"
+```
 
 ## Check the environment
 

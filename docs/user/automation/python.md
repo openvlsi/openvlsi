@@ -29,7 +29,7 @@ the `gui` and `openroad` optional targets.
 
 ```sh
 xmake f -m release -y --python=y
-xmake build -y openvlsipy
+xmake build openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/release"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
@@ -39,7 +39,7 @@ python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
 
 ```sh
 xmake f -m debug -y --python=y
-xmake build -y openvlsipy
+xmake build openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
@@ -67,7 +67,7 @@ python3 -m venv .venv
 PY="$PWD/.venv/bin/python"
 export OPENVLSI_PYTHON="$PY"
 xmake f -m debug -y --python=y
-xmake build -y openvlsipy
+xmake build openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 "$PY" -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"

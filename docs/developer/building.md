@@ -113,7 +113,7 @@ platform with:
 
 ```sh
 xmake f --openroad=n
-xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+xmake build openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
 On Linux and macOS the helper build requires `bazelisk` or `bazel` on `PATH`.
@@ -169,7 +169,7 @@ Optional targets are normal cached xmake options; configure them once with
 
   ```sh
   xmake f -m debug -y --gui=y --openroad=n
-  xmake build -y openvlsi
+  xmake build openvlsi
   ```
 
 - **Python bindings** (requires Python development files and `nanobind`;
@@ -177,7 +177,7 @@ Optional targets are normal cached xmake options; configure them once with
 
   ```sh
   xmake f -m debug -y --python=y --openroad=n
-  xmake build -y openvlsipy
+  xmake build openvlsipy
   ```
 
 - **OpenROAD helper** (requires `bazelisk` or `bazel`; enabled by default on
@@ -185,7 +185,7 @@ Optional targets are normal cached xmake options; configure them once with
 
   ```sh
   xmake f -m debug -y --openroad=y
-  xmake build -y openvlsi-openroad
+  xmake build openvlsi-openroad
   ```
 
 The default build timestamp comes from the newest first-party source file mtime
@@ -210,7 +210,7 @@ builds the required `openvlsi-openroad` helper when it is missing. To build it o
 its own:
 
 ```sh
-xmake build -y openvlsi-openroad
+xmake build openvlsi-openroad
 ```
 
 Force a helper rebuild with `xmake build -r openvlsi-openroad`.
@@ -245,7 +245,7 @@ Build the desktop app (requires Qt 6; see the Qt GUI commands above):
 
 ```sh
 xmake f --gui=y --openroad=n
-xmake build -y openvlsi
+xmake build openvlsi
 ```
 
 Build the optional Python bindings (use the `debug` output directory for a
@@ -253,7 +253,7 @@ debug build):
 
 ```sh
 xmake f -m debug -y --python=y --openroad=n
-xmake build -y openvlsipy
+xmake build openvlsipy
 export OPENVLSI_BUILD_DIR="$PWD/build/linux/x86_64/debug"   # or .../release
 export PYTHONPATH="$OPENVLSI_BUILD_DIR:$PWD/python"
 python3 -c "import openvlsipy; print(openvlsipy.new_project('demo').name)"
@@ -302,7 +302,7 @@ doctest and MCP smoke outputs show exactly which coverage was skipped.
 Python test scripts discover the build directory from `OPENVLSI_BUILD_DIR`
 when set, otherwise from `build/<host>/<arch>/{release,debug}` (preferring
 release). Tests that need the compiled bindings report `SKIP: ...` when
-`openvlsipy` is not built; build it with `xmake build -y openvlsipy` and run the
+`openvlsipy` is not built; build it with `xmake build openvlsipy` and run the
 full Python/MCP suite with:
 
 ```sh

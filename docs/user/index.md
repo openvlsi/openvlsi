@@ -27,6 +27,19 @@ start/choose-your-flow
 start/workspace
 ```
 
+## Common tasks
+
+| I want to… | Start with |
+| --- | --- |
+| Build OpenVLSI from source | {doc}`/developer/building` |
+| Create a project | {doc}`/user/start/getting-started` |
+| Draw and simulate an analog circuit | {doc}`/user/analog/tutorials/rc-filter` |
+| Add an HDL block to a schematic | {doc}`/user/mixed-signal/schematic` |
+| Run RTL through physical design | {doc}`/user/digital/tutorials/counter` |
+| Install a PDK package | {doc}`/user/shared/packages` |
+| Automate with CLI, Python, or MCP | {doc}`/user/automation/index` |
+| Troubleshoot an error | {doc}`/user/reference/troubleshooting` |
+
 ## Design flows
 
 ```{toctree}

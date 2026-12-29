@@ -21,11 +21,14 @@ library dependency, symbol metadata, and SVG artwork.
 
 ## Install and resolve packages
 
-`openvlsi-pkg resolve` selects the highest matching local package version, resolves
-transitive dependencies, and writes a deterministic `openvlsi.lock`:
+`openvlsi-pkg resolve` selects the highest matching installed package version,
+resolves transitive dependencies, and writes a deterministic `openvlsi.lock`. It
+does not download packages; install them first with the package manager or
+`openvlsi-pkg install`:
 
 ```sh
 openvlsi-pkg resolve <repository> <openvlsi-version> name=constraint ...
+openvlsi-pkg resolve ~/.openvlsi/packages 0.1.0 "ihp.sg13g2=*"
 ```
 
 Install an external Git package into a local repository with:
