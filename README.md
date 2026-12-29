@@ -46,23 +46,17 @@ Windows setup.
 
 ## Build
 
-Build the headless targets:
+Build the desktop app and command-line tools:
 
 ```sh
-xmake f -m debug -y --openroad=n --gui=n --python=n
-xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
+xmake f -m release -y
+xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
-Optional targets are cached `xmake f` options: `--gui`, `--python`,
-`--openroad`, and `--tracy`. Enable them as needed, for example:
-
-```sh
-xmake f -m release -y --gui=y --python=y --openroad=y
-xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
-```
-
-`openvlsi-cli --version`, `openvlsi-mcp --version`, and `openvlsi-cli doctor`
-report which optional targets a build includes.
+This enables the Qt GUI and Python bindings automatically when their dependencies
+are available, and enables the OpenROAD helper by default on Linux and macOS. See
+[`docs/developer/building.md`](docs/developer/building.md) for headless and
+custom builds.
 
 ## Test and format
 

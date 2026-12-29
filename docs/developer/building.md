@@ -137,12 +137,30 @@ are found. The configured decision is visible at runtime in
 
 ## Build
 
-Headless quick start (no OpenROAD/Bazel, no Qt GUI, no Python bindings):
+### Normal build
+
+Build the desktop app, CLI, package manager, MCP server, and test target with the
+default options:
+
+```sh
+xmake f -m release -y
+xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+```
+
+This enables the Qt 6 desktop app and Python bindings automatically when their
+dependencies are found, and builds the OpenROAD helper by default on Linux and
+macOS (Windows defaults to `--openroad=n`).
+
+### Headless build
+
+For a lighter build without Qt GUI, Python bindings, or OpenROAD/Bazel:
 
 ```sh
 xmake f -m debug -y --openroad=n --gui=n --python=n
 xmake build -y doctest openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
+
+### Optional targets
 
 Optional targets are normal cached xmake options; configure them once with
 `xmake f` and subsequent `xmake build` commands reuse the configuration:
@@ -169,13 +187,6 @@ Optional targets are normal cached xmake options; configure them once with
   xmake f -m debug -y --openroad=y
   xmake build -y openvlsi-openroad
   ```
-
-Full-feature release build (Linux or macOS, with Qt 6 and the OpenROAD helper):
-
-```sh
-xmake f -m release -y
-xmake build -y doctest openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
-```
 
 The default build timestamp comes from the newest first-party source file mtime
 truncated to whole seconds, so xmake 3.1.2 and 3.1.3+ compute the same value and
