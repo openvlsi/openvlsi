@@ -25,4 +25,4 @@ class AppWindow {
     virtual QJsonObject handleUiCommand(const QString &command, const QJsonObject &params) = 0;
 };
 
-std::unique_ptr<AppWindow> createAppWindow(openvlsi::AppearanceMode appearance);
+std::unique_ptr<AppWindow> createAppWindow(openvlsi::AppearanceMode appearance, bool startInWorkspace = false);

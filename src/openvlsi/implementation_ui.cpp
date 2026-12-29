@@ -6170,57 +6170,90 @@ void ImplementationPage::refreshPreview() {
     });
 }
 
-PhysicalDesignPage::PhysicalDesignPage(ImplementationUiController *controller, QWidget *parent) : QWidget(parent) {
+PhysicalDesignPage::PhysicalDesignPage(ImplementationUiController *controller, QWidget *parent)
+    : QWidget(parent), controller_(controller) {
     OPENVLSI_TRACY_ZONE("PhysicalDesignPage/ctor");
     stages_ = {openvlsi::ImplementationStage::floorplan, openvlsi::ImplementationStage::placement,
                openvlsi::ImplementationStage::cts, openvlsi::ImplementationStage::routing,
                openvlsi::ImplementationStage::final};
+    pages_.assign(stages_.size(), nullptr);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     stageStack_ = new QStackedWidget;
-    for (const auto stage : stages_) {
-        auto *page = new ImplementationPage(stage, controller, stageStack_, true);
-        page->setRunSelectionCallback(
-            [this](openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> activated) {
-                selectRunStage(runId, activated);
-            });
-        pages_.push_back(page);
-        stageStack_->addWidget(page);
-    }
     layout->addWidget(stageStack_, 1);
-    stageStack_->setCurrentIndex(0);
+}
+
+void PhysicalDesignPage::setPageCreatedCallback(std::function<void(ImplementationPage *)> callback) {
+    pageCreatedCallback_ = std::move(callback);
+    if (pageCreatedCallback_) {
+        for (auto *page : pages_)
+            if (page)
+                pageCreatedCallback_(page);
+    }
+}
+
+ImplementationPage *PhysicalDesignPage::ensurePage(openvlsi::ImplementationStage stage) {
+    const auto index = stageIndex(stage);
+    if (index < 0 || !stageStack_)
+        return nullptr;
+    if (pages_[static_cast<std::size_t>(index)])
+        return pages_[static_cast<std::size_t>(index)];
+    auto *page = new ImplementationPage(stage, controller_, stageStack_, true);
+    page->setRunSelectionCallback(
+        [this](openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> activated) {
+            selectRunStage(runId, activated);
+        });
+    pages_[static_cast<std::size_t>(index)] = page;
+    stageStack_->addWidget(page);
+    if (selectedRunId_ != 0)
+        page->selectRunStage(selectedRunId_, selectedRunStage_);
+    if (pageCreatedCallback_)
+        pageCreatedCallback_(page);
+    return page;
 }
 
 void PhysicalDesignPage::setCurrentStage(openvlsi::ImplementationStage stage) {
-    const auto index = stageIndex(stage);
-    if (index < 0 || !stageStack_)
+    if (!ensurePage(stage) || !stageStack_)
         return;
-    stageStack_->setCurrentIndex(index);
+    currentStage_ = stage;
+    stageStack_->setCurrentWidget(pageForStage(stage));
 }
 
 void PhysicalDesignPage::selectRunStage(openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> stage) {
+    if (runId != 0) {
+        selectedRunId_ = runId;
+        selectedRunStage_ = stage;
+    }
     if (stage)
         setCurrentStage(*stage);
     for (auto *page : pages_)
-        page->selectRunStage(runId, stage);
+        if (page)
+            page->selectRunStage(runId, stage);
 }
 
-openvlsi::ImplementationStage PhysicalDesignPage::currentStage() const {
-    return stageAt(stageStack_ ? stageStack_->currentIndex() : 0);
-}
+openvlsi::ImplementationStage PhysicalDesignPage::currentStage() const { return currentStage_; }
 
-std::vector<ImplementationPage *> PhysicalDesignPage::pages() const { return pages_; }
+std::vector<ImplementationPage *> PhysicalDesignPage::pages() const {
+    std::vector<ImplementationPage *> result;
+    result.reserve(pages_.size());
+    for (auto *page : pages_)
+        if (page)
+            result.push_back(page);
+    return result;
+}
 
 ImplementationPage *PhysicalDesignPage::pageForStage(openvlsi::ImplementationStage stage) const {
     const auto index = stageIndex(stage);
-    return index >= 0 && index < static_cast<int>(pages_.size()) ? pages_[index] : nullptr;
+    return index >= 0 && index < static_cast<int>(pages_.size()) ? pages_[static_cast<std::size_t>(index)] : nullptr;
 }
 
 void PhysicalDesignPage::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
-    if (auto *page = pageForStage(currentStage()))
+    if (auto *page = ensurePage(currentStage_)) {
+        stageStack_->setCurrentWidget(page);
         page->refresh();
+    }
 }
 
 int PhysicalDesignPage::stageIndex(openvlsi::ImplementationStage stage) const {

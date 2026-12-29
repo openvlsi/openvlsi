@@ -181,25 +181,52 @@ QIcon symbolArtworkIcon(const QByteArray &svg, int size) {
     return icon;
 }
 
+QString iconColorKey() {
+    const auto normal = uiColor(UiColor::Text1).rgba();
+    const auto accent = uiColor(UiColor::TextOnAccent).rgba();
+    const auto disabled = uiColor(UiColor::Text2).rgba();
+    return QStringLiteral("%1:%2:%3")
+        .arg(normal, 8, 16, QLatin1Char('0'))
+        .arg(accent, 8, 16, QLatin1Char('0'))
+        .arg(disabled, 8, 16, QLatin1Char('0'));
+}
+
 QIcon lucideIcon(const QString &name, int size) {
+    static QHash<QString, QIcon> cache;
+    const auto key = QStringLiteral("lucide:%1:%2:%3").arg(name).arg(size).arg(iconColorKey());
+    if (const auto cached = cache.find(key); cached != cache.end())
+        return cached.value();
     const auto source = iconSource(name);
     if (source.isEmpty())
         return {};
-    return buildIcon(source, size);
+    const auto icon = buildIcon(source, size);
+    cache.insert(key, icon);
+    return icon;
 }
 
 QIcon tabIcon(const QString &name, int size) {
+    static QHash<QString, QIcon> cache;
+    const auto key = QStringLiteral("tab:%1:%2:%3").arg(name).arg(size).arg(iconColorKey());
+    if (const auto cached = cache.find(key); cached != cache.end())
+        return cached.value();
     const auto source = tabIconSource(name);
     if (source.isEmpty())
         return {};
-    return buildIcon(source, size);
+    const auto icon = buildIcon(source, size);
+    cache.insert(key, icon);
+    return icon;
 }
 
 QPixmap appLogo(int size) {
     static const QByteArray lightArtwork = logoArtwork("logo.svg");
     static const QByteArray darkArtwork = logoArtwork("logo_dark.svg");
+    static QHash<QString, QPixmap> cache;
 
     const bool dark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+    const int renderSize = size > 0 ? size : 256;
+    const auto key = QStringLiteral("%1:%2").arg(renderSize).arg(dark ? 1 : 0);
+    if (const auto cached = cache.find(key); cached != cache.end())
+        return cached.value();
     const QByteArray &artwork = dark && !darkArtwork.isEmpty() ? darkArtwork : lightArtwork;
     if (artwork.isEmpty())
         return {};
@@ -209,11 +236,11 @@ QPixmap appLogo(int size) {
         return {};
 
     renderer.setAspectRatioMode(Qt::KeepAspectRatio);
-    const int renderSize = size > 0 ? size : 256;
     QPixmap logo(renderSize, renderSize);
     logo.fill(Qt::transparent);
     QPainter painter(&logo);
     renderer.render(&painter, QRectF(0, 0, renderSize, renderSize));
+    cache.insert(key, logo);
     return logo;
 }
 

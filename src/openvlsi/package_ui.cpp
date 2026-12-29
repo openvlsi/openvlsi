@@ -32,11 +32,24 @@
 
 #include <algorithm>
 #include <exception>
+#include <filesystem>
 #include <map>
 #include <system_error>
 #include <utility>
 
 namespace {
+struct InstalledPackagesCacheEntry {
+    std::filesystem::file_time_type mtime{};
+    std::vector<openvlsi::PackageIndexEntry> entries;
+};
+
+std::map<std::string, InstalledPackagesCacheEntry> &installedPackagesCache() {
+    static std::map<std::string, InstalledPackagesCacheEntry> cache;
+    return cache;
+}
+
+void invalidateInstalledPackagesCache() { installedPackagesCache().clear(); }
+
 class WaitCursor {
   public:
     WaitCursor() { QApplication::setOverrideCursor(Qt::WaitCursor); }
@@ -210,6 +223,7 @@ class MissingPackagesDialog : public QDialog {
             }
         }
 
+        invalidateInstalledPackagesCache();
         bool allInstalled = true;
         for (const auto &name : missing_)
             allInstalled = allInstalled && packageIsInstalled(installDirectory_, name);
@@ -263,7 +277,18 @@ std::filesystem::path configuredPackageInstallDirectory() {
 }
 
 std::vector<openvlsi::PackageIndexEntry> installedPackages(const std::filesystem::path &installDirectory) {
-    return openvlsi::PackageManager::scanPackageIndex(installDirectory);
+    std::error_code error;
+    const auto mtime = std::filesystem::last_write_time(installDirectory, error);
+    const auto key = installDirectory.lexically_normal().string();
+    auto &cache = installedPackagesCache();
+    if (!error) {
+        if (const auto cached = cache.find(key); cached != cache.end() && cached->second.mtime == mtime)
+            return cached->second.entries;
+    }
+    auto entries = openvlsi::PackageManager::scanPackageIndex(installDirectory);
+    if (!error)
+        cache[key] = InstalledPackagesCacheEntry{mtime, entries};
+    return entries;
 }
 
 bool packageProvidesPdk(const openvlsi::PackageSpec &package) {
@@ -750,6 +775,7 @@ void PackageManagerDialog::uninstallPackage(const openvlsi::PackageIndexEntry &e
         setStatus(QStringLiteral("Uninstall failed: %1").arg(QString::fromUtf8(error.what())));
         return;
     }
+    invalidateInstalledPackagesCache();
     refreshIndex(false);
     setStatus(QStringLiteral("Uninstalled %1.").arg(name));
 }
@@ -775,6 +801,7 @@ void PackageManagerDialog::installRepository(const std::string &url, const std::
         return;
     }
 
+    invalidateInstalledPackagesCache();
     QString message = QStringLiteral("Installed %1.").arg(packageLabel(*spec));
     if (options_.hasProject) {
         try {

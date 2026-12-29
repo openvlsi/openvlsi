@@ -1301,7 +1301,8 @@ void saveTabOrder(const QString &projectPath, const QStringList &order) {
 
 class DocumentWindow : public QMainWindow {
   public:
-    explicit DocumentWindow(openvlsi::AppearanceMode appearanceMode = openvlsi::AppearanceMode::System)
+    explicit DocumentWindow(openvlsi::AppearanceMode appearanceMode = openvlsi::AppearanceMode::System,
+                            bool startInWorkspace = false)
         : appearanceMode_(appearanceMode) {
         OPENVLSI_TRACY_ZONE("DocumentWindow/ctor");
         {
@@ -1320,12 +1321,8 @@ class DocumentWindow : public QMainWindow {
             createMenus();
         }
         {
-            OPENVLSI_TRACY_ZONE("DocumentWindow/createActivityDock");
-            createActivityDock();
-        }
-        {
-            OPENVLSI_TRACY_ZONE("DocumentWindow/createDocuments");
-            createDocuments();
+            OPENVLSI_TRACY_ZONE("DocumentWindow/createWorkspaceShell");
+            createWorkspaceShell(startInWorkspace);
         }
         {
             OPENVLSI_TRACY_ZONE("DocumentWindow/createStatusBar");
@@ -1339,7 +1336,7 @@ class DocumentWindow : public QMainWindow {
         toolEscapeShortcut_->setContext(Qt::WindowShortcut);
         toolEscapeShortcut_->setEnabled(false);
         connect(toolEscapeShortcut_, &QShortcut::activated, this, [this] { selectSchematicTool(); });
-        {
+        if (!startInWorkspace) {
             OPENVLSI_TRACY_ZONE("DocumentWindow/showStartup");
             showStartup();
         }
@@ -1464,6 +1461,7 @@ class DocumentWindow : public QMainWindow {
         }
         if (!ensureProjectPackages(project))
             return false;
+        ensureDocumentsCreated();
         suppressProjectWatcher_ = false;
         projectDiskChangePending_ = false;
         clearProjectWatcher();
@@ -1804,6 +1802,8 @@ class DocumentWindow : public QMainWindow {
         }
 
         if (command == QStringLiteral("window.dock")) {
+            ensureDocumentsCreated();
+            ensureActivityDockCreated();
             if (!activityDock_)
                 return error(QStringLiteral("Activity dock is not available"));
             const auto visible = params.value(QStringLiteral("visible")).toBool(true);
@@ -1819,6 +1819,8 @@ class DocumentWindow : public QMainWindow {
 
 #ifdef OPENVLSI_HAVE_UI_TEST_SERVER
         if (command == QStringLiteral("agent.demo_transcript")) {
+            ensureDocumentsCreated();
+            ensureActivityDockCreated();
             if (!activityPanel_)
                 return error(QStringLiteral("Activity panel is not available"));
             activityPanel_->appendDemoAgentTranscript();
@@ -1851,6 +1853,7 @@ class DocumentWindow : public QMainWindow {
         }
 
         if (command == QStringLiteral("documents.list")) {
+            ensureDocumentsCreated();
             QJsonArray tabs;
             for (int index = 0; index < documents_->count(); ++index) {
                 tabs.append(QJsonObject{{"index", index},
@@ -1861,6 +1864,7 @@ class DocumentWindow : public QMainWindow {
         }
 
         if (command == QStringLiteral("documents.activate")) {
+            ensureDocumentsCreated();
             int index = params.value(QStringLiteral("index")).toInt(-1);
             const auto text = params.value(QStringLiteral("text")).toString();
             if (index < 0 && !text.isEmpty()) {
@@ -14715,6 +14719,8 @@ class DocumentWindow : public QMainWindow {
         auto *agentAction = addCommand(QStringLiteral("Activity / Agent"));
         viewMenu->addAction(agentAction);
         connect(agentAction, &QAction::triggered, this, [this] {
+            ensureDocumentsCreated();
+            ensureActivityDockCreated();
             if (activityDock_)
                 activityDock_->show();
             if (activityPanel_)
@@ -14930,18 +14936,59 @@ class DocumentWindow : public QMainWindow {
         addDockWidget(Qt::BottomDockWidgetArea, activityDock_);
     }
 
+    void createWorkspaceShell(bool startInWorkspace) {
+        OPENVLSI_TRACY_ZONE("Workspace/shell");
+        workspaceStack_ = new WorkspaceStack;
+        setCentralWidget(workspaceStack_);
+        if (!startInWorkspace)
+            ensureStartupViewCreated();
+    }
+
+    void ensureStartupViewCreated() {
+        if (startupView_ || !workspaceStack_)
+            return;
+        {
+            OPENVLSI_TRACY_ZONE("Workspace/startupViewCtor");
+            startupView_ = new StartupView;
+        }
+        startupView_->setOnCreateProject([this](const QString &name, const QString &location, bool createFolder) {
+            createProject(name, location, createFolder);
+        });
+        startupView_->setOnOpenProject([this] { openProject(); });
+        startupView_->setOnOpenRecent([this](const QString &path) { openProjectPath(path); });
+        startupView_->setOnRemoveRecent([this](const QString &path) { removeRecentProject(path); });
+        {
+            OPENVLSI_TRACY_ZONE("Workspace/startupViewRecent");
+            startupView_->setRecentProjects(loadRecentProjects());
+        }
+        workspaceStack_->addWidget(startupView_);
+    }
+
+    void ensureDocumentsCreated() {
+        if (documents_)
+            return;
+        OPENVLSI_TRACY_ZONE("DocumentWindow/createDocuments");
+        createDocuments();
+    }
+
+    void ensureActivityDockCreated() {
+        if (activityDock_)
+            return;
+        OPENVLSI_TRACY_ZONE("DocumentWindow/createActivityDock");
+        createActivityDock();
+    }
+
     void showStartup() {
+        ensureStartupViewCreated();
         if (workspaceStack_ && startupView_)
             workspaceStack_->setCurrentWidget(startupView_);
         if (activityDock_)
             activityDock_->hide();
-        if (startupView_) {
-            OPENVLSI_TRACY_ZONE("Startup/showRecentProjects");
-            startupView_->setRecentProjects(loadRecentProjects());
-        }
     }
 
     void showWorkspace() {
+        ensureDocumentsCreated();
+        ensureActivityDockCreated();
         if (workspaceStack_ && documents_)
             workspaceStack_->setCurrentWidget(documents_);
         if (activityDock_) {
@@ -16342,7 +16389,7 @@ class DocumentWindow : public QMainWindow {
             }
 
             physicalDesignPage_ = new PhysicalDesignPage(implementationController_);
-            for (auto *page : physicalDesignPage_->pages()) {
+            physicalDesignPage_->setPageCreatedCallback([this](ImplementationPage *page) {
                 const auto pageStage = page->stage();
                 page->setApplyConfigCallback(
                     [this, pageStage](openvlsi::ObjectId id, const openvlsi::ImplementationConfig &config) {
@@ -16362,7 +16409,7 @@ class DocumentWindow : public QMainWindow {
                 });
                 page->setRemoveRunCallback([this](openvlsi::ObjectId id) { removeHdlRun(id); });
                 implementationPages_.push_back(page);
-            }
+            });
             const auto physicalTab =
                 documents->insertTab(implementationIndex++, physicalDesignPage_, QStringLiteral("Physical Design"));
             documents->setTabIcon(physicalTab, openvlsi::tabIcon(QStringLiteral("physical-design"), 16));
@@ -16489,25 +16536,9 @@ class DocumentWindow : public QMainWindow {
         }
 
         {
-            OPENVLSI_TRACY_ZONE("Documents/workspace");
-            workspaceStack_ = new WorkspaceStack;
-            {
-                OPENVLSI_TRACY_ZONE("Workspace/startupViewCtor");
-                startupView_ = new StartupView;
-            }
-            startupView_->setOnCreateProject([this](const QString &name, const QString &location, bool createFolder) {
-                createProject(name, location, createFolder);
-            });
-            startupView_->setOnOpenProject([this] { openProject(); });
-            startupView_->setOnOpenRecent([this](const QString &path) { openProjectPath(path); });
-            startupView_->setOnRemoveRecent([this](const QString &path) { removeRecentProject(path); });
-            {
-                OPENVLSI_TRACY_ZONE("Workspace/startupViewRecent");
-                startupView_->setRecentProjects(loadRecentProjects());
-            }
-            workspaceStack_->addWidget(startupView_);
-            workspaceStack_->addWidget(documents);
-            setCentralWidget(workspaceStack_);
+            OPENVLSI_TRACY_ZONE("Workspace/attachDocuments");
+            if (workspaceStack_)
+                workspaceStack_->addWidget(documents);
             {
                 OPENVLSI_TRACY_ZONE("Workspace/updateEmptyState");
                 updateEmptyWorkspaceState();
@@ -18084,6 +18115,6 @@ class AppWindowAdapter final : public AppWindow {
 
 } // namespace
 
-std::unique_ptr<AppWindow> createAppWindow(openvlsi::AppearanceMode appearance) {
-    return std::make_unique<AppWindowAdapter>(std::make_unique<DocumentWindow>(appearance));
+std::unique_ptr<AppWindow> createAppWindow(openvlsi::AppearanceMode appearance, bool startInWorkspace) {
+    return std::make_unique<AppWindowAdapter>(std::make_unique<DocumentWindow>(appearance, startInWorkspace));
 }

@@ -3526,11 +3526,8 @@ StartupView::StartupView(QWidget *parent) : QWidget(parent) {
     header->setSpacing(16);
     auto *logo = new QLabel;
     logo_ = logo;
-    const auto logoPixmap = openvlsi::appLogo(96);
-    logo->setPixmap(logoPixmap);
     logo->setFixedSize(96, 96);
     logo->setAlignment(Qt::AlignCenter);
-    logo->setVisible(!logoPixmap.isNull());
     header->addWidget(logo, 0, Qt::AlignTop);
 
     auto *titleColumn = new QVBoxLayout;

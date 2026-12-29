@@ -401,16 +401,23 @@ class PhysicalDesignPage : public QWidget {
     openvlsi::ImplementationStage currentStage() const;
     std::vector<ImplementationPage *> pages() const;
     ImplementationPage *pageForStage(openvlsi::ImplementationStage stage) const;
+    void setPageCreatedCallback(std::function<void(ImplementationPage *)> callback);
 
   protected:
     void showEvent(QShowEvent *event) override;
 
   private:
+    ImplementationPage *ensurePage(openvlsi::ImplementationStage stage);
     int stageIndex(openvlsi::ImplementationStage stage) const;
     openvlsi::ImplementationStage stageAt(int index) const;
     void selectRunStage(openvlsi::ObjectId runId, std::optional<openvlsi::ImplementationStage> stage);
 
+    ImplementationUiController *controller_ = nullptr;
     QStackedWidget *stageStack_ = nullptr;
     std::vector<ImplementationPage *> pages_;
     std::vector<openvlsi::ImplementationStage> stages_;
+    std::function<void(ImplementationPage *)> pageCreatedCallback_;
+    openvlsi::ImplementationStage currentStage_ = openvlsi::ImplementationStage::floorplan;
+    openvlsi::ObjectId selectedRunId_ = 0;
+    std::optional<openvlsi::ImplementationStage> selectedRunStage_;
 };

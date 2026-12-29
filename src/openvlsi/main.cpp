@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -76,20 +77,36 @@ int main(int argc, char **argv) {
     }
 
     std::unique_ptr<AppWindow> window;
-    {
-        OPENVLSI_TRACY_ZONE("startup/createWindow");
-        window = createAppWindow(appearance);
-    }
     if (!projectPath.isEmpty()) {
-        OPENVLSI_TRACY_ZONE("startup/loadProject");
-        try {
-            if (!window->setProject(openvlsi::Project::load(projectPath.toStdString())))
-                return 0;
-            window->setProjectPath(projectPath);
-        } catch (const openvlsi::ProjectError &error) {
-            std::fprintf(stderr, "Unable to load project: %s\n", error.what());
-            window->showMessage(QStringLiteral("Unable to load project"));
+        std::optional<openvlsi::Project> project;
+        {
+            OPENVLSI_TRACY_ZONE("startup/loadProject");
+            try {
+                project.emplace(openvlsi::Project::load(projectPath.toStdString()));
+            } catch (const openvlsi::ProjectError &error) {
+                std::fprintf(stderr, "Unable to load project: %s\n", error.what());
+            }
         }
+        if (project) {
+            {
+                OPENVLSI_TRACY_ZONE("startup/createWindow");
+                window = createAppWindow(appearance, true);
+            }
+            {
+                OPENVLSI_TRACY_ZONE("startup/setProject");
+                if (!window->setProject(std::move(*project)))
+                    return 0;
+                window->setProjectPath(projectPath);
+            }
+        }
+    }
+    if (!window) {
+        {
+            OPENVLSI_TRACY_ZONE("startup/createWindow");
+            window = createAppWindow(appearance);
+        }
+        if (!projectPath.isEmpty())
+            window->showMessage(QStringLiteral("Unable to load project"));
     }
     {
         OPENVLSI_TRACY_ZONE("startup/showWindow");
