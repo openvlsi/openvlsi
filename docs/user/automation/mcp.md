@@ -95,6 +95,10 @@ and ask the user to rebuild/restart OpenVLSI.
 
 ## Tools
 
+The server exposes tools by workflow area. Use `openvlsi_help(topic=...)` for guided recipes and exact examples.
+
+### System and project
+
 | Tool | Purpose |
 | --- | --- |
 | `openvlsi_version` | Return the OpenVLSI build fingerprint and feature flags. |
@@ -110,6 +114,11 @@ and ask the user to rebuild/restart OpenVLSI.
 | `project_repair` | Back up the project under `.openvlsi/recovery/` and atomically save a repaired project. |
 | `project_undo` / `project_redo` | Move through project history. |
 | `openvlsi_doctor` | Inspect external tools/capabilities (tools, capabilities, warnings, blocked_reasons, summary), Python, ngspice, PDK readiness, model libraries, and optional schematic/simulation model includes. |
+
+### Schematic
+
+| Tool | Purpose |
+| --- | --- |
 | `schematic_create` | Create a schematic cell; use `kind="text"` for SPICE text or `kind="systemverilog"` for a digital source cell. |
 | `schematic_list` | List schematic cells and their symbol/instance/net counts. |
 | `schematic_info` | Read cell parameters, symbols, pins, instances, instance parameters, and nets. |
@@ -140,6 +149,11 @@ and ask the user to rebuild/restart OpenVLSI.
 | `schematic_add_hdl_instance` | Generate a symbol from a SystemVerilog module's ports and place it. Use `bus_mode="flatten"` for buses. |
 | `schematic_set_parameter` | Set or create an instance parameter such as `resistance` or `value`. |
 | `schematic_validate_hierarchy` | Validate HDL instances, pin/port mapping, nets, buses, and mixed-signal support. |
+
+### Layout
+
+| Tool | Purpose |
+| --- | --- |
 | `layout_api` | Introspect the live Python layout API: classes, methods, signatures, docs, examples, and PDK device names. |
 | `layout_validate_script` | Preflight-validate a procedural script without executing package code; reports API and workflow errors. |
 | `layout_create` | Create a static layout cell; accepts optional `pdk` and `stack`. |
@@ -154,13 +168,6 @@ and ask the user to rebuild/restart OpenVLSI.
 | `layout_import_gds` | Import and merge a GDSII/OASIS stream into the open project. |
 | `layout_import_lef` | Import and merge a LEF macro into the open project. |
 | `layout_delete` | Delete a static or procedural layout, blocked when referenced; `dry_run` reports references. |
-
-`layout_regenerate` returns structured `layout_quality`, `layout_plan`, and
-`layout_review` objects in addition to `generation_log`. Procedural scripts use
-`layout.plan(...)` and `layout.finish_placement()` to make the compaction target
-a hard pre-routing gate, and `layout.review(...)` for the independent review
-step. `layout_review` applies optional thresholds to the stored metadata without
-regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `layout_add_layer` | Add a layout layer with optional GDS datatype/purpose. |
 | `layout_add_rectangle` | Add a rectangle shape. |
 | `layout_add_text` | Add text to a layout cell on a layer. |
@@ -186,6 +193,11 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `layout_export_lef` | Export ports as a minimal LEF macro. |
 | `layout_export_def` | Export ports and nets as a minimal DEF design. |
 | `layout_import_def` | Import a routed DEF into the open project as a layout cell. |
+
+### Implementation
+
+| Tool | Purpose |
+| --- | --- |
 | `implementation_create` | Create an RTL-to-GDS run for a PDK/stack with sources, source cells, SDC, floorplan, macro placements (`macros`), pin placements (`pins`), and execution policy. |
 | `implementation_update` | Edit a run's configuration (including `macros`/`clear_macros`, `pins`, and `clear_pins`) and invalidate the selected and later stage checkpoints. |
 | `implementation_list` | List implementation runs with stage status and result layout ids. |
@@ -200,9 +212,19 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `implementation_import_layout` | Create a reusable read-only digital device from the final GDS/OASIS, including top-level DEF pins and pin nets when available; a missing stream is an error. |
 | `implementation_export_gds` | Stream the newest DEF plus standard-cell GDS decks to a merged final GDS through KLayout. |
 | `implementation_delete` | Delete a run and optionally purge its `build/impl/<run>` directory. |
+
+### Verification
+
+| Tool | Purpose |
+| --- | --- |
 | `drc_run` | Export a layout, run the package DRC deck (KLayout or gdscheck), and return normalized DRC violations. |
 | `lvs_run` | Compare a layout against a drawn, text SPICE, or SystemVerilog schematic and return device, net, and port correspondence plus mismatches. |
 | `pex_run` | Extract planned, placed, and PDK-rule polygon devices plus first-order parasitics, then create or update a text SPICE schematic named `<layout> PEX`. |
+
+### Simulation
+
+| Tool | Purpose |
+| --- | --- |
 | `simulation_create` | Create a simulation and its first graph; supports transient, DC, AC, OP, noise, transfer-function, mixed, and digital analyses. |
 | `simulation_update` | Update analysis fields, corners, sweeps, Monte Carlo settings, capture signals, and declarative measurements. |
 | `simulation_run` | Run the nominal simulation and store a run artifact. |
@@ -220,12 +242,24 @@ regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 | `simulation_runs` | List stored runs with run id, variant, and creation time for overlay selection. |
 | `simulation_waveform` | Return analyzed series for a stored run, including derived expressions, dB/phase view, or FFT spectra. |
 | `simulation_delete` | Delete a simulation and all its graph definitions. |
+
+### Simulation scripts
+
+| Tool | Purpose |
+| --- | --- |
 | `simulation_script_create` | Create a simulation script from a template or supplied source. |
 | `simulation_script_list` | List project-level simulation scripts. |
 | `simulation_script_read` | Read simulation script metadata and Python source. |
 | `simulation_script_write` | Replace simulation script source. |
 | `simulation_script_run` | Run a script and return output plus generated graphs. |
 | `simulation_script_delete` | Delete script metadata; the file remains. |
+
+`layout_regenerate` returns structured `layout_quality`, `layout_plan`, and
+`layout_review` objects in addition to `generation_log`. Procedural scripts use
+`layout.plan(...)` and `layout.finish_placement()` to make the compaction target
+a hard pre-routing gate, and `layout.review(...)` for the independent review
+step. `layout_review` applies optional thresholds to the stored metadata without
+regenerating. Use `openvlsi_help(topic="analog-layout")` for the full workflow.
 
 `project_summary`, `schematic_info`, and `layout_list` accept optional `limit`
 and `offset` arguments. Each returned collection reports its total and whether
@@ -311,7 +345,6 @@ run.
 A successful transient run is not proof of oscillation. Use
 `simulation_measure` and report the measurements before claiming that an
 oscillator works.
-
 ## PDK readiness
 
 Simulation PDKs come from OpenVLSI packages only. Volare, CIEL, `PDK_ROOT`, `PDK`,
