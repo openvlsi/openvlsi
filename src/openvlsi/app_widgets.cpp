@@ -7,6 +7,7 @@
 #include "agent_transcript.hpp"
 #include "icons.hpp"
 #include "package_ui.hpp"
+#include "tracy.hpp"
 #include "ui_colors.hpp"
 #include "ui_helpers.hpp"
 
@@ -352,6 +353,7 @@ class VerticalTextButton : public QPushButton {
 } // namespace
 
 ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(std::make_unique<AgentBackend>()) {
+    OPENVLSI_TRACY_ZONE("ActivityPanel/ctor");
     auto *layout = new QVBoxLayout(this);
     auto *tabs = new QTabWidget;
 
@@ -500,22 +502,25 @@ ActivityPanel::ActivityPanel(QWidget *parent) : QWidget(parent), agentBackend_(s
     agentTabIndex_ = tabs->addTab(agent, QStringLiteral("Agent"));
 
 #ifdef OPENVLSI_HAVE_AGENTSDK
-    agentsdk::acp::acp_agent_manager manager;
-    agentBackend_->agents = manager.discover_agents();
-    if (agentBackend_->agents.empty()) {
-        agentSelector_->addItem(QStringLiteral("No ACP agents found"));
-        agentSelector_->setEnabled(false);
-        setAgentStatus(QStringLiteral("Install an ACP-capable agent on PATH (for example opencode)."));
-    } else {
-        agentSelector_->addItem(QStringLiteral("No agent"), QString{});
-        for (const auto &entry : agentBackend_->agents) {
-            const auto label = entry.display_name.empty() ? QString::fromStdString(entry.name)
-                                                          : QString::fromStdString(entry.display_name);
-            agentSelector_->addItem(label, QString::fromStdString(entry.command));
-            agentSelector_->setItemData(agentSelector_->count() - 1, QString::fromStdString(entry.command),
-                                        Qt::ToolTipRole);
+    {
+        OPENVLSI_TRACY_ZONE("ActivityPanel/discoverAgents");
+        agentsdk::acp::acp_agent_manager manager;
+        agentBackend_->agents = manager.discover_agents();
+        if (agentBackend_->agents.empty()) {
+            agentSelector_->addItem(QStringLiteral("No ACP agents found"));
+            agentSelector_->setEnabled(false);
+            setAgentStatus(QStringLiteral("Install an ACP-capable agent on PATH (for example opencode)."));
+        } else {
+            agentSelector_->addItem(QStringLiteral("No agent"), QString{});
+            for (const auto &entry : agentBackend_->agents) {
+                const auto label = entry.display_name.empty() ? QString::fromStdString(entry.name)
+                                                              : QString::fromStdString(entry.display_name);
+                agentSelector_->addItem(label, QString::fromStdString(entry.command));
+                agentSelector_->setItemData(agentSelector_->count() - 1, QString::fromStdString(entry.command),
+                                            Qt::ToolTipRole);
+            }
+            agentSelector_->setCurrentIndex(0);
         }
-        agentSelector_->setCurrentIndex(0);
     }
 #else
     agentSelector_->addItem(QStringLiteral("Agent support unavailable"));
@@ -3100,6 +3105,7 @@ void ActivityPanel::appendDemoAgentTranscript() {
 #endif
 
 void ActivityPanel::installMessageSinks() {
+    OPENVLSI_TRACY_ZONE("ActivityPanel/installMessageSinks");
     messageSinkAlive_ = std::make_shared<std::atomic<bool>>(true);
     const std::pair<const char *, const char *> categories[] = {
         {openvlsi::logging::application, "Application"},
@@ -3511,6 +3517,7 @@ void storeProjectFolder(const QString &folder) {
 } // namespace
 
 StartupView::StartupView(QWidget *parent) : QWidget(parent) {
+    OPENVLSI_TRACY_ZONE("StartupView/ctor");
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(40, 28, 40, 28);
     layout->setSpacing(16);
@@ -3657,6 +3664,7 @@ void StartupView::setOnOpenRecent(OpenRecentCallback callback) { onOpenRecent_ =
 void StartupView::setOnRemoveRecent(RemoveRecentCallback callback) { onRemoveRecent_ = std::move(callback); }
 
 void StartupView::setRecentProjects(const QStringList &paths) {
+    OPENVLSI_TRACY_ZONE("StartupView/setRecentProjects");
     recent_->clear();
     if (paths.isEmpty()) {
         auto *item = new QListWidgetItem(QStringLiteral("No recent projects"), recent_);
@@ -3712,6 +3720,7 @@ void StartupView::clearCreateForm() {
 }
 
 void StartupView::refreshAppearance() {
+    OPENVLSI_TRACY_ZONE("StartupView/refreshAppearance");
     const auto muted = openvlsi::uiColor(openvlsi::UiColor::Text2).name();
     subtitle_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
     newsPlaceholder_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
@@ -3936,6 +3945,7 @@ void EmptySchematicPanel::setOpenCandidates(const std::vector<std::pair<openvlsi
 }
 
 void EmptySchematicPanel::refreshPdks(const std::filesystem::path &installDirectory) {
+    OPENVLSI_TRACY_ZONE("EmptySchematicPanel/refreshPdks");
     const auto current = pdk_->currentData().toString();
     QSignalBlocker blocker(pdk_);
     pdk_->clear();
@@ -4127,6 +4137,7 @@ void EmptyLayoutPanel::setOpenCandidates(const std::vector<std::pair<openvlsi::O
 }
 
 void EmptyLayoutPanel::refreshPdks(const std::filesystem::path &installDirectory) {
+    OPENVLSI_TRACY_ZONE("EmptyLayoutPanel/refreshPdks");
     installDirectory_ = installDirectory;
     const auto current = pdk_->currentData().toString();
     {
@@ -4150,6 +4161,7 @@ void EmptyLayoutPanel::refreshPdks(const std::filesystem::path &installDirectory
 }
 
 void EmptyLayoutPanel::refreshStacks() {
+    OPENVLSI_TRACY_ZONE("EmptyLayoutPanel/refreshStacks");
     if (!stack_ || !stackLabel_)
         return;
     const bool hasStacks = populateStackCombo(stack_, installDirectory_, pdk_->currentData().toString());

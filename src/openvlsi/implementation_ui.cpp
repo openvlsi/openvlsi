@@ -9,6 +9,7 @@
 #include "openvlsilib/pdk.hpp"
 #include "openvlsilib/verification.hpp"
 #include "text_document_editor.hpp"
+#include "tracy.hpp"
 #include "ui_colors.hpp"
 #include "ui_helpers.hpp"
 
@@ -2947,8 +2948,15 @@ void ImplementationUiController::finishRun(int exitCode, int exitStatus) {
 ImplementationPage::ImplementationPage(openvlsi::ImplementationStage stage, ImplementationUiController *controller,
                                        QWidget *parent, bool embedded)
     : QWidget(parent), stage_(stage), controller_(controller), embedded_(embedded) {
-    buildUi();
-    refresh();
+    OPENVLSI_TRACY_ZONE("ImplementationPage/ctor");
+    {
+        OPENVLSI_TRACY_ZONE("ImplementationPage/buildUi");
+        buildUi();
+    }
+    {
+        OPENVLSI_TRACY_ZONE("ImplementationPage/refresh");
+        refresh();
+    }
 }
 
 void ImplementationPage::buildUi() {
@@ -6163,6 +6171,7 @@ void ImplementationPage::refreshPreview() {
 }
 
 PhysicalDesignPage::PhysicalDesignPage(ImplementationUiController *controller, QWidget *parent) : QWidget(parent) {
+    OPENVLSI_TRACY_ZONE("PhysicalDesignPage/ctor");
     stages_ = {openvlsi::ImplementationStage::floorplan, openvlsi::ImplementationStage::placement,
                openvlsi::ImplementationStage::cts, openvlsi::ImplementationStage::routing,
                openvlsi::ImplementationStage::final};

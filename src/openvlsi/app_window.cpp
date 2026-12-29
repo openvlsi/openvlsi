@@ -28,6 +28,7 @@
 #include "shortcuts.hpp"
 #include "side_panels.hpp"
 #include "simulation_experiment_ui.hpp"
+#include "tracy.hpp"
 #include "waveform_analysis_ui.hpp"
 
 #include "appearance.hpp"
@@ -1302,21 +1303,46 @@ class DocumentWindow : public QMainWindow {
   public:
     explicit DocumentWindow(openvlsi::AppearanceMode appearanceMode = openvlsi::AppearanceMode::System)
         : appearanceMode_(appearanceMode) {
-        openvlsi::setPdkPackageRoots({configuredPackageInstallDirectory()});
+        OPENVLSI_TRACY_ZONE("DocumentWindow/ctor");
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/setPdkPackageRoots");
+            openvlsi::setPdkPackageRoots({configuredPackageInstallDirectory()});
+        }
         setWindowTitle(QStringLiteral("OpenVLSI"));
-        if (const auto logo = openvlsi::appLogo(); !logo.isNull())
-            setWindowIcon(QIcon(logo));
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/logo");
+            if (const auto logo = openvlsi::appLogo(); !logo.isNull())
+                setWindowIcon(QIcon(logo));
+        }
         setDockNestingEnabled(true);
-        createMenus();
-        createActivityDock();
-        createDocuments();
-        createStatusBar();
-        createProjectWatcher();
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/createMenus");
+            createMenus();
+        }
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/createActivityDock");
+            createActivityDock();
+        }
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/createDocuments");
+            createDocuments();
+        }
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/createStatusBar");
+            createStatusBar();
+        }
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/createProjectWatcher");
+            createProjectWatcher();
+        }
         toolEscapeShortcut_ = new QShortcut(QKeySequence(Qt::Key_Escape), this);
         toolEscapeShortcut_->setContext(Qt::WindowShortcut);
         toolEscapeShortcut_->setEnabled(false);
         connect(toolEscapeShortcut_, &QShortcut::activated, this, [this] { selectSchematicTool(); });
-        showStartup();
+        {
+            OPENVLSI_TRACY_ZONE("DocumentWindow/showStartup");
+            showStartup();
+        }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
             if (appearanceMode_ != openvlsi::AppearanceMode::System)
@@ -14909,8 +14935,10 @@ class DocumentWindow : public QMainWindow {
             workspaceStack_->setCurrentWidget(startupView_);
         if (activityDock_)
             activityDock_->hide();
-        if (startupView_)
+        if (startupView_) {
+            OPENVLSI_TRACY_ZONE("Startup/showRecentProjects");
             startupView_->setRecentProjects(loadRecentProjects());
+        }
     }
 
     void showWorkspace() {
@@ -15115,7 +15143,10 @@ class DocumentWindow : public QMainWindow {
                     }
                 }
                 schematicEmptyPanel_->setOpenCandidates(candidates, schematicsExist);
-                schematicEmptyPanel_->refreshPdks(configuredPackageInstallDirectory());
+                {
+                    OPENVLSI_TRACY_ZONE("EmptySchematic/updatePdks");
+                    schematicEmptyPanel_->refreshPdks(configuredPackageInstallDirectory());
+                }
                 schematicEditorStack_->setCurrentWidget(schematicEmptyPanel_);
                 if (!showingEmpty)
                     schematicEmptyPanel_->prepareForDisplay();
@@ -15145,7 +15176,10 @@ class DocumentWindow : public QMainWindow {
                     }
                 }
                 layoutEmptyPanel_->setOpenCandidates(candidates, layoutsExist);
-                layoutEmptyPanel_->refreshPdks(configuredPackageInstallDirectory());
+                {
+                    OPENVLSI_TRACY_ZONE("EmptyLayout/updatePdks");
+                    layoutEmptyPanel_->refreshPdks(configuredPackageInstallDirectory());
+                }
                 if (!showingEmpty)
                     layoutEmptyPanel_->prepareForDisplay();
                 layoutEmptyPanel_->setDefaultName(nextLayoutDefaultName());
@@ -15164,255 +15198,262 @@ class DocumentWindow : public QMainWindow {
             saveTabOrder(projectPath_, currentTabOrder());
         });
         documents->setIconSize(QSize(16, 16));
-        auto *schematicPage = new QWidget;
-        schematicPage_ = schematicPage;
-        auto *schematicLayout = new QVBoxLayout(schematicPage);
-        schematicLayout->setContentsMargins(0, 0, 0, 0);
-        schematicLayout->setSpacing(0);
-        schematicCellTabs_ = new QTabWidget;
-        schematicCellTabs_->setDocumentMode(true);
-        schematicCellTabs_->setTabsClosable(true);
-        auto *schematicContent = new QWidget;
-        auto *schematicContentLayout = new QHBoxLayout(schematicContent);
-        schematicHierarchy_ = new ProjectPanel(false, false, false, true);
-        schematicHierarchy_->setHideSystemVerilog(true);
-        schematicHierarchy_->setOnAddClicked([this] { showAddSchematicMenu(); });
-        schematicHierarchy_->setOnRemoveClicked([this](openvlsi::ObjectId id) { removeSchematic(id); });
-        schematicHierarchy_->setOnMakeLayoutFromSchematic(
-            [this](openvlsi::ObjectId id) { makeLayoutFromSchematic(id); });
-        schematicHierarchy_->setOnLinkSchematicToLayout(
-            [this](openvlsi::ObjectId id) { linkSchematicToLayoutDialog(id); });
-        schematicHierarchy_->setOnActivateSchematic([this](openvlsi::ObjectId id) { selectSchematicTab(id); });
-        schematicSymbolsPanel_ = new SymbolsPanel;
-        schematicSymbolsPanel_->setOnSelectionChanged([this] {
-            if (!schematicCanvas_)
-                return;
-            const auto *symbol = schematicSymbolsPanel_ ? schematicSymbolsPanel_->selectedSymbol() : nullptr;
-            if (symbol)
-                selectedSchematicSymbol_ = *symbol;
-            schematicCanvas_->setPlaceSymbolPreview(symbol ? symbol->svg.toUtf8() : QByteArray());
-        });
-        schematicSymbolsPanel_->setOnSymbolSelected([this] { activateSchematicPlaceSymbolTool(); });
-        schematicLeftTabs_ = new QTabWidget;
-        schematicLeftTabs_->addTab(schematicHierarchy_, QStringLiteral("Hierarchy"));
-        schematicLeftTabs_->addTab(schematicSymbolsPanel_, QStringLiteral("Devices"));
-        // Keep the editor visible when the splitter is dragged right, like the
-        // Simulation tab's side panel.
-        schematicLeftTabs_->setMinimumWidth(180);
-        schematicLeftTabs_->setMaximumWidth(280);
-        // The side panel sits in a splitter so it can be retracted, matching
-        // the Simulation tab.
-        auto *schematicSplit = new QSplitter(Qt::Horizontal);
-        schematicSplit->addWidget(schematicLeftTabs_);
-        auto *schematicWorkspace = new QWidget;
-        auto *schematicWorkspaceLayout = new QHBoxLayout(schematicWorkspace);
-        schematicWorkspaceLayout->setContentsMargins(0, 0, 0, 0);
-        schematicSplit->addWidget(schematicWorkspace);
-        schematicSplit->setStretchFactor(0, 0);
-        schematicSplit->setStretchFactor(1, 1);
-        schematicSplit->setSizes({240, 1000});
-        schematicContentLayout->addWidget(schematicSplit, 1);
-        auto *schematicToolbar = createEditorToolbar(false);
-        schematicToolbar->setOrientation(Qt::Vertical);
-        schematicToolbarColumn_ = new QWidget;
-        auto *schematicToolbarLayout = new QVBoxLayout(schematicToolbarColumn_);
-        schematicToolbarLayout->setContentsMargins(0, 0, 0, 0);
-        schematicToolbarLayout->addStretch(1);
-        schematicToolbarLayout->addWidget(schematicToolbar, 0, Qt::AlignHCenter);
-        schematicToolbarLayout->addStretch(1);
-        schematicWorkspaceLayout->addWidget(schematicToolbarColumn_, 0);
-        schematicEditorPage_ = new QWidget;
-        auto *schematicEditorLayout = new QVBoxLayout(schematicEditorPage_);
-        schematicEditorLayout->setContentsMargins(0, 0, 0, 0);
-        schematicEditorLayout->setSpacing(0);
-        schematicEditorLayout->addWidget(schematicCellTabs_);
-        schematicCanvasPage_ = makeEditor(QStringLiteral("Schematic editor"), false);
-        textSchematicEditor_ = new TextDocumentEditor;
-        textSchematicEditor_->setOnTextEdited([this](const QString &text) { onTextSchematicEdited(text); });
-        textSchematicEditorPage_ = textSchematicEditor_;
-        schematicViewStack_ = new QStackedWidget;
-        schematicViewStack_->addWidget(schematicCanvasPage_);
-        schematicViewStack_->addWidget(textSchematicEditorPage_);
-        schematicIconEditor_ = new SymbolArtworkEditor;
-        schematicIconEditor_->setOnApply([this] { applySchematicIconArtwork(); });
-        schematicIconEditor_->setOnCancel([this] { closeSchematicIconEditor(); });
-        schematicViewStack_->addWidget(schematicIconEditor_);
-        schematicEditorLayout->addWidget(schematicViewStack_, 1);
-        schematicEmptyPanel_ = new EmptySchematicPanel;
-        schematicEmptyPanel_->setOnCreate(
-            [this](EmptySchematicPanel::Kind kind, const QString &name, const std::string &pdk) {
-                switch (kind) {
-                case EmptySchematicPanel::Kind::SchematicDrawing:
-                    createSchematic(name, pdk);
-                    break;
-                case EmptySchematicPanel::Kind::TextSpice:
-                    createTextSchematic(name, pdk);
-                    break;
-                case EmptySchematicPanel::Kind::SystemVerilog:
-                    createSystemVerilogCell(name, pdk, false);
-                    break;
-                }
-            });
-        schematicEmptyPanel_->setOnOpen([this](openvlsi::ObjectId id) { openSchematicFile(id); });
-        schematicEditorStack_ = new QStackedWidget;
-        schematicEditorStack_->addWidget(schematicEmptyPanel_);
-        schematicEditorStack_->addWidget(schematicEditorPage_);
-        schematicWorkspaceLayout->addWidget(schematicEditorStack_, 1);
-        schematicPropertiesTabs_ = new QTabWidget;
-        auto *schematicProperties = schematicPropertiesTabs_;
-        schematicPropertiesPanel_ = new PropertiesPanel(false);
-        schematicPropertiesPanel_->setOnOpenLayoutDevice(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId objectId, openvlsi::LvsObjectKind kind) {
-                if (!project_ || cellId == 0 || objectId == 0)
+        {
+            OPENVLSI_TRACY_ZONE("Documents/schematic");
+            auto *schematicPage = new QWidget;
+            schematicPage_ = schematicPage;
+            auto *schematicLayout = new QVBoxLayout(schematicPage);
+            schematicLayout->setContentsMargins(0, 0, 0, 0);
+            schematicLayout->setSpacing(0);
+            schematicCellTabs_ = new QTabWidget;
+            schematicCellTabs_->setDocumentMode(true);
+            schematicCellTabs_->setTabsClosable(true);
+            auto *schematicContent = new QWidget;
+            auto *schematicContentLayout = new QHBoxLayout(schematicContent);
+            schematicHierarchy_ = new ProjectPanel(false, false, false, true);
+            schematicHierarchy_->setHideSystemVerilog(true);
+            schematicHierarchy_->setOnAddClicked([this] { showAddSchematicMenu(); });
+            schematicHierarchy_->setOnRemoveClicked([this](openvlsi::ObjectId id) { removeSchematic(id); });
+            schematicHierarchy_->setOnMakeLayoutFromSchematic(
+                [this](openvlsi::ObjectId id) { makeLayoutFromSchematic(id); });
+            schematicHierarchy_->setOnLinkSchematicToLayout(
+                [this](openvlsi::ObjectId id) { linkSchematicToLayoutDialog(id); });
+            schematicHierarchy_->setOnActivateSchematic([this](openvlsi::ObjectId id) { selectSchematicTab(id); });
+            schematicSymbolsPanel_ = new SymbolsPanel;
+            schematicSymbolsPanel_->setOnSelectionChanged([this] {
+                if (!schematicCanvas_)
                     return;
-                openvlsi::LvsObjectRef ref;
-                ref.kind = kind;
-                ref.cell = cellId;
-                ref.id = objectId;
-                focusLvsObject(ref);
+                const auto *symbol = schematicSymbolsPanel_ ? schematicSymbolsPanel_->selectedSymbol() : nullptr;
+                if (symbol)
+                    selectedSchematicSymbol_ = *symbol;
+                schematicCanvas_->setPlaceSymbolPreview(symbol ? symbol->svg.toUtf8() : QByteArray());
             });
-        schematicPropertiesPanel_->setEditButtonVisible(true);
-        schematicPropertiesPanel_->setOnParameterChanged(
-            [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name,
-                   const std::string &value) { updateInstanceParameter(instanceId, parameterId, name, value); });
-        schematicPropertiesPanel_->setOnCellParameterChanged(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name,
-                   const std::string &value) { updateSchematicParameter(cellId, parameterId, name, value); });
-        schematicPropertiesPanel_->setOnParameterRenamed(
-            [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name) {
-                renameInstanceParameter(instanceId, parameterId, name);
-            });
-        schematicPropertiesPanel_->setOnCellParameterRenamed(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name) {
-                renameSchematicParameter(cellId, parameterId, name);
-            });
-        schematicPropertiesPanel_->setOnCellParameterAdded(
-            [this](openvlsi::ObjectId cellId, const std::string &name) { addSchematicParameter(cellId, name); });
-        schematicPropertiesPanel_->setOnCellParametersRemoved(
-            [this](openvlsi::ObjectId cellId, const std::vector<openvlsi::ObjectId> &parameterIds) {
-                removeSchematicParameters(cellId, parameterIds);
-            });
-        schematicPropertiesPanel_->setOnSymbolIconEditRequested(
-            [this](openvlsi::ObjectId instanceId) { editSchematicSymbolArtwork(instanceId); });
-        schematicProperties->addTab(schematicPropertiesPanel_, QStringLiteral("Properties"));
-        schematicNetlistPanel_ = new SchematicNetlistPanel;
-        schematicProperties->addTab(schematicNetlistPanel_, QStringLiteral("Netlist"));
-        schematicHistoryPanel_ = new HistoryPanel;
-        schematicHistoryPanel_->setOnHistorySelected(
-            [this](std::size_t position) { jumpToSchematicHistory(position); });
-        schematicHistoryPanel_->setOnUndo([this] { undoSectionHistory(true); });
-        schematicHistoryPanel_->setOnRedo([this] { redoSectionHistory(true); });
-        schematicProperties->addTab(schematicHistoryPanel_, QStringLiteral("History"));
-        schematicWorkspaceLayout->addWidget(schematicProperties, 0);
-        schematicLayout->addWidget(schematicContent, 1);
-        const auto schematicTab = documents->addTab(schematicPage, QStringLiteral("A/MS Schematic"));
-        documents->setTabIcon(schematicTab, openvlsi::tabIcon(QStringLiteral("ams-schematic"), 16));
+            schematicSymbolsPanel_->setOnSymbolSelected([this] { activateSchematicPlaceSymbolTool(); });
+            schematicLeftTabs_ = new QTabWidget;
+            schematicLeftTabs_->addTab(schematicHierarchy_, QStringLiteral("Hierarchy"));
+            schematicLeftTabs_->addTab(schematicSymbolsPanel_, QStringLiteral("Devices"));
+            // Keep the editor visible when the splitter is dragged right, like the
+            // Simulation tab's side panel.
+            schematicLeftTabs_->setMinimumWidth(180);
+            schematicLeftTabs_->setMaximumWidth(280);
+            // The side panel sits in a splitter so it can be retracted, matching
+            // the Simulation tab.
+            auto *schematicSplit = new QSplitter(Qt::Horizontal);
+            schematicSplit->addWidget(schematicLeftTabs_);
+            auto *schematicWorkspace = new QWidget;
+            auto *schematicWorkspaceLayout = new QHBoxLayout(schematicWorkspace);
+            schematicWorkspaceLayout->setContentsMargins(0, 0, 0, 0);
+            schematicSplit->addWidget(schematicWorkspace);
+            schematicSplit->setStretchFactor(0, 0);
+            schematicSplit->setStretchFactor(1, 1);
+            schematicSplit->setSizes({240, 1000});
+            schematicContentLayout->addWidget(schematicSplit, 1);
+            auto *schematicToolbar = createEditorToolbar(false);
+            schematicToolbar->setOrientation(Qt::Vertical);
+            schematicToolbarColumn_ = new QWidget;
+            auto *schematicToolbarLayout = new QVBoxLayout(schematicToolbarColumn_);
+            schematicToolbarLayout->setContentsMargins(0, 0, 0, 0);
+            schematicToolbarLayout->addStretch(1);
+            schematicToolbarLayout->addWidget(schematicToolbar, 0, Qt::AlignHCenter);
+            schematicToolbarLayout->addStretch(1);
+            schematicWorkspaceLayout->addWidget(schematicToolbarColumn_, 0);
+            schematicEditorPage_ = new QWidget;
+            auto *schematicEditorLayout = new QVBoxLayout(schematicEditorPage_);
+            schematicEditorLayout->setContentsMargins(0, 0, 0, 0);
+            schematicEditorLayout->setSpacing(0);
+            schematicEditorLayout->addWidget(schematicCellTabs_);
+            schematicCanvasPage_ = makeEditor(QStringLiteral("Schematic editor"), false);
+            textSchematicEditor_ = new TextDocumentEditor;
+            textSchematicEditor_->setOnTextEdited([this](const QString &text) { onTextSchematicEdited(text); });
+            textSchematicEditorPage_ = textSchematicEditor_;
+            schematicViewStack_ = new QStackedWidget;
+            schematicViewStack_->addWidget(schematicCanvasPage_);
+            schematicViewStack_->addWidget(textSchematicEditorPage_);
+            schematicIconEditor_ = new SymbolArtworkEditor;
+            schematicIconEditor_->setOnApply([this] { applySchematicIconArtwork(); });
+            schematicIconEditor_->setOnCancel([this] { closeSchematicIconEditor(); });
+            schematicViewStack_->addWidget(schematicIconEditor_);
+            schematicEditorLayout->addWidget(schematicViewStack_, 1);
+            schematicEmptyPanel_ = new EmptySchematicPanel;
+            schematicEmptyPanel_->setOnCreate(
+                [this](EmptySchematicPanel::Kind kind, const QString &name, const std::string &pdk) {
+                    switch (kind) {
+                    case EmptySchematicPanel::Kind::SchematicDrawing:
+                        createSchematic(name, pdk);
+                        break;
+                    case EmptySchematicPanel::Kind::TextSpice:
+                        createTextSchematic(name, pdk);
+                        break;
+                    case EmptySchematicPanel::Kind::SystemVerilog:
+                        createSystemVerilogCell(name, pdk, false);
+                        break;
+                    }
+                });
+            schematicEmptyPanel_->setOnOpen([this](openvlsi::ObjectId id) { openSchematicFile(id); });
+            schematicEditorStack_ = new QStackedWidget;
+            schematicEditorStack_->addWidget(schematicEmptyPanel_);
+            schematicEditorStack_->addWidget(schematicEditorPage_);
+            schematicWorkspaceLayout->addWidget(schematicEditorStack_, 1);
+            schematicPropertiesTabs_ = new QTabWidget;
+            auto *schematicProperties = schematicPropertiesTabs_;
+            schematicPropertiesPanel_ = new PropertiesPanel(false);
+            schematicPropertiesPanel_->setOnOpenLayoutDevice(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId objectId, openvlsi::LvsObjectKind kind) {
+                    if (!project_ || cellId == 0 || objectId == 0)
+                        return;
+                    openvlsi::LvsObjectRef ref;
+                    ref.kind = kind;
+                    ref.cell = cellId;
+                    ref.id = objectId;
+                    focusLvsObject(ref);
+                });
+            schematicPropertiesPanel_->setEditButtonVisible(true);
+            schematicPropertiesPanel_->setOnParameterChanged(
+                [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name,
+                       const std::string &value) { updateInstanceParameter(instanceId, parameterId, name, value); });
+            schematicPropertiesPanel_->setOnCellParameterChanged(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name,
+                       const std::string &value) { updateSchematicParameter(cellId, parameterId, name, value); });
+            schematicPropertiesPanel_->setOnParameterRenamed(
+                [this](openvlsi::ObjectId instanceId, openvlsi::ObjectId parameterId, const std::string &name) {
+                    renameInstanceParameter(instanceId, parameterId, name);
+                });
+            schematicPropertiesPanel_->setOnCellParameterRenamed(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name) {
+                    renameSchematicParameter(cellId, parameterId, name);
+                });
+            schematicPropertiesPanel_->setOnCellParameterAdded(
+                [this](openvlsi::ObjectId cellId, const std::string &name) { addSchematicParameter(cellId, name); });
+            schematicPropertiesPanel_->setOnCellParametersRemoved(
+                [this](openvlsi::ObjectId cellId, const std::vector<openvlsi::ObjectId> &parameterIds) {
+                    removeSchematicParameters(cellId, parameterIds);
+                });
+            schematicPropertiesPanel_->setOnSymbolIconEditRequested(
+                [this](openvlsi::ObjectId instanceId) { editSchematicSymbolArtwork(instanceId); });
+            schematicProperties->addTab(schematicPropertiesPanel_, QStringLiteral("Properties"));
+            schematicNetlistPanel_ = new SchematicNetlistPanel;
+            schematicProperties->addTab(schematicNetlistPanel_, QStringLiteral("Netlist"));
+            schematicHistoryPanel_ = new HistoryPanel;
+            schematicHistoryPanel_->setOnHistorySelected(
+                [this](std::size_t position) { jumpToSchematicHistory(position); });
+            schematicHistoryPanel_->setOnUndo([this] { undoSectionHistory(true); });
+            schematicHistoryPanel_->setOnRedo([this] { redoSectionHistory(true); });
+            schematicProperties->addTab(schematicHistoryPanel_, QStringLiteral("History"));
+            schematicWorkspaceLayout->addWidget(schematicProperties, 0);
+            schematicLayout->addWidget(schematicContent, 1);
+            const auto schematicTab = documents->addTab(schematicPage, QStringLiteral("A/MS Schematic"));
+            documents->setTabIcon(schematicTab, openvlsi::tabIcon(QStringLiteral("ams-schematic"), 16));
+        }
 
-        auto *layoutPage = new QWidget;
-        layoutPage_ = layoutPage;
-        auto *layoutLayout = new QVBoxLayout(layoutPage);
-        layoutLayout->setContentsMargins(0, 0, 0, 0);
-        layoutLayout->setSpacing(0);
-        layoutCellTabs_ = new QTabWidget;
-        layoutCellTabs_->setDocumentMode(true);
-        layoutCellTabs_->setTabsClosable(true);
-        auto *layoutContent = new QWidget;
-        auto *layoutContentLayout = new QHBoxLayout(layoutContent);
-        layoutHierarchy_ = new ProjectPanel(false, false, true, true);
-        layoutHierarchy_->setLayoutFlattenState(flattenedLayouts_);
-        layoutHierarchy_->setOnFlattenChanged([this] { refreshEmbeddedPanels(); });
-        layoutHierarchy_->setOnAddClicked([this] { showAddLayoutMenu(); });
-        layoutHierarchy_->setOnRemoveClicked([this](openvlsi::ObjectId id) { removeLayoutItem(id); });
-        layoutHierarchy_->setOnActivateLayout([this](openvlsi::ObjectId id) { selectLayoutTab(id); });
-        layoutHierarchy_->setOnRunPex([this](openvlsi::ObjectId id) {
-            activeLayoutId_ = id;
-            runPex();
-        });
-        layoutHierarchy_->setOnLinkLayoutToSchematic(
-            [this](openvlsi::ObjectId id) { linkLayoutToSchematicDialog(id); });
-        layoutHierarchy_->setOnUnlinkLayoutFromSchematic([this](openvlsi::ObjectId id) { unlinkLayoutSchematic(id); });
-        layoutHierarchy_->setOnInstanceSelected([this](openvlsi::ObjectId ownerId, openvlsi::ObjectId instanceId) {
-            selectLayoutInstanceFromHierarchy(ownerId, instanceId);
-        });
-        layoutHierarchy_->setOnLayoutObjectSelected([this](openvlsi::ObjectId ownerId, openvlsi::ObjectId objectId) {
-            selectLayoutObjectFromHierarchy(ownerId, objectId);
-        });
-        layoutHierarchy_->setOnActivatePort([this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId) {
-            QTimer::singleShot(0, this, [this, cellId, portId] { selectLayoutPort(cellId, portId); });
-        });
-        layoutHierarchy_->setOnPortVisibilityChanged(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId, bool visible) {
-                setLayoutPortVisible(cellId, portId, visible);
+        {
+            OPENVLSI_TRACY_ZONE("Documents/layout");
+            auto *layoutPage = new QWidget;
+            layoutPage_ = layoutPage;
+            auto *layoutLayout = new QVBoxLayout(layoutPage);
+            layoutLayout->setContentsMargins(0, 0, 0, 0);
+            layoutLayout->setSpacing(0);
+            layoutCellTabs_ = new QTabWidget;
+            layoutCellTabs_->setDocumentMode(true);
+            layoutCellTabs_->setTabsClosable(true);
+            auto *layoutContent = new QWidget;
+            auto *layoutContentLayout = new QHBoxLayout(layoutContent);
+            layoutHierarchy_ = new ProjectPanel(false, false, true, true);
+            layoutHierarchy_->setLayoutFlattenState(flattenedLayouts_);
+            layoutHierarchy_->setOnFlattenChanged([this] { refreshEmbeddedPanels(); });
+            layoutHierarchy_->setOnAddClicked([this] { showAddLayoutMenu(); });
+            layoutHierarchy_->setOnRemoveClicked([this](openvlsi::ObjectId id) { removeLayoutItem(id); });
+            layoutHierarchy_->setOnActivateLayout([this](openvlsi::ObjectId id) { selectLayoutTab(id); });
+            layoutHierarchy_->setOnRunPex([this](openvlsi::ObjectId id) {
+                activeLayoutId_ = id;
+                runPex();
             });
-        layoutHierarchy_->setOnRegenerateProceduralLayout(
-            [this](openvlsi::ObjectId id) { regenerateProceduralLayout(id); });
-        layoutHierarchy_->setOnRenameLayout(
-            [this](openvlsi::ObjectId id, const std::string &name) { renameLayoutCell(id, name); });
-        layoutHierarchy_->setOnRenameProceduralLayout(
-            [this](openvlsi::ObjectId id, const std::string &name) { renameProceduralLayout(id, name); });
-        layoutHierarchy_->setOnRenameInstance(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId instanceId, const std::string &name) {
-                renameLayoutInstance(cellId, instanceId, name);
+            layoutHierarchy_->setOnLinkLayoutToSchematic(
+                [this](openvlsi::ObjectId id) { linkLayoutToSchematicDialog(id); });
+            layoutHierarchy_->setOnUnlinkLayoutFromSchematic(
+                [this](openvlsi::ObjectId id) { unlinkLayoutSchematic(id); });
+            layoutHierarchy_->setOnInstanceSelected([this](openvlsi::ObjectId ownerId, openvlsi::ObjectId instanceId) {
+                selectLayoutInstanceFromHierarchy(ownerId, instanceId);
             });
-        layoutHierarchy_->setOnRenamePlannedDevice(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId deviceId, const std::string &name) {
-                renameLayoutPlannedDevice(cellId, deviceId, name);
+            layoutHierarchy_->setOnLayoutObjectSelected(
+                [this](openvlsi::ObjectId ownerId, openvlsi::ObjectId objectId) {
+                    selectLayoutObjectFromHierarchy(ownerId, objectId);
+                });
+            layoutHierarchy_->setOnActivatePort([this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId) {
+                QTimer::singleShot(0, this, [this, cellId, portId] { selectLayoutPort(cellId, portId); });
             });
-        layoutHierarchy_->setOnRenameShape(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId shapeId, const std::string &name) {
-                renameLayoutShape(cellId, shapeId, name);
+            layoutHierarchy_->setOnPortVisibilityChanged(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId portId, bool visible) {
+                    setLayoutPortVisible(cellId, portId, visible);
+                });
+            layoutHierarchy_->setOnRegenerateProceduralLayout(
+                [this](openvlsi::ObjectId id) { regenerateProceduralLayout(id); });
+            layoutHierarchy_->setOnRenameLayout(
+                [this](openvlsi::ObjectId id, const std::string &name) { renameLayoutCell(id, name); });
+            layoutHierarchy_->setOnRenameProceduralLayout(
+                [this](openvlsi::ObjectId id, const std::string &name) { renameProceduralLayout(id, name); });
+            layoutHierarchy_->setOnRenameInstance(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId instanceId, const std::string &name) {
+                    renameLayoutInstance(cellId, instanceId, name);
+                });
+            layoutHierarchy_->setOnRenamePlannedDevice(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId deviceId, const std::string &name) {
+                    renameLayoutPlannedDevice(cellId, deviceId, name);
+                });
+            layoutHierarchy_->setOnRenameShape(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId shapeId, const std::string &name) {
+                    renameLayoutShape(cellId, shapeId, name);
+                });
+            layoutLeftTabs_ = new QTabWidget;
+            layoutLeftTabs_->addTab(layoutHierarchy_, QStringLiteral("Hierarchy"));
+            layoutDevicesPanel_ = new LayoutDevicesPanel;
+            layoutLeftTabs_->addTab(layoutDevicesPanel_, QStringLiteral("Devices"));
+            // Keep the editor visible when the splitter is dragged right, like the
+            // Simulation tab's side panel.
+            layoutLeftTabs_->setMinimumWidth(180);
+            layoutLeftTabs_->setMaximumWidth(280);
+            // The side panel sits in a splitter so it can be retracted, matching
+            // the Simulation tab.
+            auto *layoutSplit = new QSplitter(Qt::Horizontal);
+            layoutSplit->addWidget(layoutLeftTabs_);
+            auto *layoutWorkspace = new QWidget;
+            auto *layoutWorkspaceLayout = new QHBoxLayout(layoutWorkspace);
+            layoutWorkspaceLayout->setContentsMargins(0, 0, 0, 0);
+            layoutSplit->addWidget(layoutWorkspace);
+            layoutSplit->setStretchFactor(0, 0);
+            layoutSplit->setStretchFactor(1, 1);
+            layoutSplit->setSizes({240, 1000});
+            layoutContentLayout->addWidget(layoutSplit, 1);
+            auto *layoutToolbar = createEditorToolbar(true);
+            layoutToolbar->setOrientation(Qt::Vertical);
+            layoutToolbarColumn_ = new QWidget;
+            auto *layoutToolbarLayout = new QVBoxLayout(layoutToolbarColumn_);
+            layoutToolbarLayout->setContentsMargins(0, 0, 0, 0);
+            layoutToolbarLayout->addStretch(1);
+            layoutToolbarLayout->addWidget(layoutToolbar, 0, Qt::AlignHCenter);
+            layoutToolbarLayout->addStretch(1);
+            layoutWorkspaceLayout->addWidget(layoutToolbarColumn_, 0);
+            layoutEditorPage_ = new QWidget;
+            auto *layoutEditorLayout = new QVBoxLayout(layoutEditorPage_);
+            layoutEditorLayout->setContentsMargins(0, 0, 0, 0);
+            layoutEditorLayout->setSpacing(0);
+            layoutEditorLayout->addWidget(layoutCellTabs_);
+            layoutCanvasPage_ = makeEditor(QStringLiteral("Layout editor"), true);
+            proceduralEditor_ = new ProceduralLayoutEditor;
+            proceduralEditor_->setOnScriptEdited([this](const QString &script) { onProceduralScriptEdited(script); });
+            proceduralEditor_->setOnParameterChanged(
+                [this](const QString &name, const QString &value) { onProceduralParameterChanged(name, value); });
+            proceduralEditor_->setOnRegenerate([this] {
+                if (activeProceduralLayoutId_ != 0)
+                    regenerateProceduralLayout(activeProceduralLayoutId_);
             });
-        layoutLeftTabs_ = new QTabWidget;
-        layoutLeftTabs_->addTab(layoutHierarchy_, QStringLiteral("Hierarchy"));
-        layoutDevicesPanel_ = new LayoutDevicesPanel;
-        layoutLeftTabs_->addTab(layoutDevicesPanel_, QStringLiteral("Devices"));
-        // Keep the editor visible when the splitter is dragged right, like the
-        // Simulation tab's side panel.
-        layoutLeftTabs_->setMinimumWidth(180);
-        layoutLeftTabs_->setMaximumWidth(280);
-        // The side panel sits in a splitter so it can be retracted, matching
-        // the Simulation tab.
-        auto *layoutSplit = new QSplitter(Qt::Horizontal);
-        layoutSplit->addWidget(layoutLeftTabs_);
-        auto *layoutWorkspace = new QWidget;
-        auto *layoutWorkspaceLayout = new QHBoxLayout(layoutWorkspace);
-        layoutWorkspaceLayout->setContentsMargins(0, 0, 0, 0);
-        layoutSplit->addWidget(layoutWorkspace);
-        layoutSplit->setStretchFactor(0, 0);
-        layoutSplit->setStretchFactor(1, 1);
-        layoutSplit->setSizes({240, 1000});
-        layoutContentLayout->addWidget(layoutSplit, 1);
-        auto *layoutToolbar = createEditorToolbar(true);
-        layoutToolbar->setOrientation(Qt::Vertical);
-        layoutToolbarColumn_ = new QWidget;
-        auto *layoutToolbarLayout = new QVBoxLayout(layoutToolbarColumn_);
-        layoutToolbarLayout->setContentsMargins(0, 0, 0, 0);
-        layoutToolbarLayout->addStretch(1);
-        layoutToolbarLayout->addWidget(layoutToolbar, 0, Qt::AlignHCenter);
-        layoutToolbarLayout->addStretch(1);
-        layoutWorkspaceLayout->addWidget(layoutToolbarColumn_, 0);
-        layoutEditorPage_ = new QWidget;
-        auto *layoutEditorLayout = new QVBoxLayout(layoutEditorPage_);
-        layoutEditorLayout->setContentsMargins(0, 0, 0, 0);
-        layoutEditorLayout->setSpacing(0);
-        layoutEditorLayout->addWidget(layoutCellTabs_);
-        layoutCanvasPage_ = makeEditor(QStringLiteral("Layout editor"), true);
-        proceduralEditor_ = new ProceduralLayoutEditor;
-        proceduralEditor_->setOnScriptEdited([this](const QString &script) { onProceduralScriptEdited(script); });
-        proceduralEditor_->setOnParameterChanged(
-            [this](const QString &name, const QString &value) { onProceduralParameterChanged(name, value); });
-        proceduralEditor_->setOnRegenerate([this] {
-            if (activeProceduralLayoutId_ != 0)
-                regenerateProceduralLayout(activeProceduralLayoutId_);
-        });
-        proceduralEditorPage_ = proceduralEditor_;
-        layoutViewStack_ = new QStackedWidget;
-        layoutViewStack_->addWidget(layoutCanvasPage_);
-        layoutViewStack_->addWidget(proceduralEditorPage_);
-        layoutEditorLayout->addWidget(layoutViewStack_, 1);
-        layoutEmptyPanel_ = new EmptyLayoutPanel;
-        layoutEmptyPanel_->setOnCreate(
-            [this](EmptyLayoutPanel::Kind kind, const QString &name, const std::string &pdk, const std::string &stack) {
+            proceduralEditorPage_ = proceduralEditor_;
+            layoutViewStack_ = new QStackedWidget;
+            layoutViewStack_->addWidget(layoutCanvasPage_);
+            layoutViewStack_->addWidget(proceduralEditorPage_);
+            layoutEditorLayout->addWidget(layoutViewStack_, 1);
+            layoutEmptyPanel_ = new EmptyLayoutPanel;
+            layoutEmptyPanel_->setOnCreate([this](EmptyLayoutPanel::Kind kind, const QString &name,
+                                                  const std::string &pdk, const std::string &stack) {
                 switch (kind) {
                 case EmptyLayoutPanel::Kind::StaticLayout:
                     createLayoutCell(name, pdk, stack);
@@ -15422,88 +15463,89 @@ class DocumentWindow : public QMainWindow {
                     break;
                 }
             });
-        layoutEmptyPanel_->setOnOpen([this](openvlsi::ObjectId id) { openLayoutFile(id); });
-        layoutEditorStack_ = new QStackedWidget;
-        layoutEditorStack_->addWidget(layoutEmptyPanel_);
-        layoutEditorStack_->addWidget(layoutEditorPage_);
-        layoutWorkspaceLayout->addWidget(layoutEditorStack_, 1);
-        auto *layoutOptionsToolbar = createLayoutOptionsToolbar();
-        layoutOptionsToolbar->setOrientation(Qt::Vertical);
-        layoutOptionsColumn_ = new QWidget;
-        auto *layoutOptionsLayout = new QVBoxLayout(layoutOptionsColumn_);
-        layoutOptionsLayout->setContentsMargins(0, 0, 0, 0);
-        layoutOptionsLayout->addStretch(1);
-        layoutOptionsLayout->addWidget(layoutOptionsToolbar, 0, Qt::AlignHCenter);
-        layoutOptionsLayout->addStretch(1);
-        layoutWorkspaceLayout->addWidget(layoutOptionsColumn_, 0);
-        layoutRightTabs_ = new QTabWidget;
-        auto *layoutRightTabs = layoutRightTabs_;
-        layoutPropertiesPanel_ = new PropertiesPanel(false);
-        layoutPropertiesPanel_->setOnOpenSchematicDevice(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId instanceId) {
-                if (cellId == 0 || instanceId == 0 || !project_)
+            layoutEmptyPanel_->setOnOpen([this](openvlsi::ObjectId id) { openLayoutFile(id); });
+            layoutEditorStack_ = new QStackedWidget;
+            layoutEditorStack_->addWidget(layoutEmptyPanel_);
+            layoutEditorStack_->addWidget(layoutEditorPage_);
+            layoutWorkspaceLayout->addWidget(layoutEditorStack_, 1);
+            auto *layoutOptionsToolbar = createLayoutOptionsToolbar();
+            layoutOptionsToolbar->setOrientation(Qt::Vertical);
+            layoutOptionsColumn_ = new QWidget;
+            auto *layoutOptionsLayout = new QVBoxLayout(layoutOptionsColumn_);
+            layoutOptionsLayout->setContentsMargins(0, 0, 0, 0);
+            layoutOptionsLayout->addStretch(1);
+            layoutOptionsLayout->addWidget(layoutOptionsToolbar, 0, Qt::AlignHCenter);
+            layoutOptionsLayout->addStretch(1);
+            layoutWorkspaceLayout->addWidget(layoutOptionsColumn_, 0);
+            layoutRightTabs_ = new QTabWidget;
+            auto *layoutRightTabs = layoutRightTabs_;
+            layoutPropertiesPanel_ = new PropertiesPanel(false);
+            layoutPropertiesPanel_->setOnOpenSchematicDevice(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId instanceId) {
+                    if (cellId == 0 || instanceId == 0 || !project_)
+                        return;
+                    openvlsi::LvsObjectRef ref;
+                    ref.kind = openvlsi::LvsObjectKind::device;
+                    ref.cell = cellId;
+                    ref.id = instanceId;
+                    focusLvsObject(ref);
+                });
+            layoutPropertiesPanel_->setOnLayoutCellParameterChanged(
+                [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name,
+                       const std::string &value) { updateLayoutCellParameter(cellId, parameterId, name, value); });
+            layoutPropertiesPanel_->setOnLayoutDeviceParameterChanged(
+                [this](const std::string &deviceName, const std::string &name, const std::string &value) {
+                    updateLayoutDeviceParameter(deviceName, name, value);
+                });
+            layoutPropertiesPanel_->setOnLayoutPortChanged(
+                [this](const openvlsi::Port &port, const std::string &netName) { updateLayoutPort(port, netName); });
+            layoutPropertiesPanel_->setOnGridSpacingChanged([this](int spacing) {
+                if (!project_ || spacing <= 0)
                     return;
-                openvlsi::LvsObjectRef ref;
-                ref.kind = openvlsi::LvsObjectKind::device;
-                ref.cell = cellId;
-                ref.id = instanceId;
-                focusLvsObject(ref);
+                project_->execute("set layout grid", [&](openvlsi::Project &project) { project.grid = spacing; });
+                if (layoutCanvas_)
+                    layoutCanvas_->setGridSpacing(spacing);
+                if (gridStatusLabel_)
+                    gridStatusLabel_->setText(QStringLiteral("Grid: %1").arg(spacing));
             });
-        layoutPropertiesPanel_->setOnLayoutCellParameterChanged(
-            [this](openvlsi::ObjectId cellId, openvlsi::ObjectId parameterId, const std::string &name,
-                   const std::string &value) { updateLayoutCellParameter(cellId, parameterId, name, value); });
-        layoutPropertiesPanel_->setOnLayoutDeviceParameterChanged(
-            [this](const std::string &deviceName, const std::string &name, const std::string &value) {
-                updateLayoutDeviceParameter(deviceName, name, value);
-            });
-        layoutPropertiesPanel_->setOnLayoutPortChanged(
-            [this](const openvlsi::Port &port, const std::string &netName) { updateLayoutPort(port, netName); });
-        layoutPropertiesPanel_->setOnGridSpacingChanged([this](int spacing) {
-            if (!project_ || spacing <= 0)
-                return;
-            project_->execute("set layout grid", [&](openvlsi::Project &project) { project.grid = spacing; });
-            if (layoutCanvas_)
-                layoutCanvas_->setGridSpacing(spacing);
-            if (gridStatusLabel_)
-                gridStatusLabel_->setText(QStringLiteral("Grid: %1").arg(spacing));
-        });
-        layoutPropertiesPanel_->setOnLayoutShapeSizeChanged([this](openvlsi::ObjectId shapeId, int width, int height) {
-            resizeLayoutRectangle(shapeId, width, height);
-        });
-        layoutPropertiesPanel_->setOnLayoutPathPointChanged(
-            [this](openvlsi::ObjectId shapeId, int pointIndex, int x, int y) {
+            layoutPropertiesPanel_->setOnLayoutShapeSizeChanged(
+                [this](openvlsi::ObjectId shapeId, int width, int height) {
+                    resizeLayoutRectangle(shapeId, width, height);
+                });
+            layoutPropertiesPanel_->setOnLayoutPathPointChanged([this](openvlsi::ObjectId shapeId, int pointIndex,
+                                                                       int x, int y) {
                 moveLayoutPathPoints(shapeId, {pointIndex}, {QPointF(static_cast<qreal>(x), static_cast<qreal>(-y))});
             });
-        layoutPropertiesPanel_->setOnLayoutPathSegmentChanged(
-            [this](openvlsi::ObjectId shapeId, int segmentIndex, int width, openvlsi::ObjectId layer) {
-                updateLayoutPathSegment(shapeId, segmentIndex, width, layer);
-            });
-        layoutRightTabs->addTab(layoutPropertiesPanel_, QStringLiteral("Properties"));
-        layersPanel_ = new LayersPanel;
-        layersPanel_->setOnCreateLayer([this] { createLayer(); });
-        layersPanel_->setOnLayerSelected([this](openvlsi::ObjectId layerId) {
-            activeLayoutLayerId_ = layerId;
-            if (!project_ || !layoutCanvas_)
-                return;
-            const auto styles = layerStylesFor(project_->project());
-            if (const auto style = styles.find(layerId); style != styles.end())
-                layoutCanvas_->setRectangleStyle(style->second);
-        });
-        layersPanel_->setOnLayerVisibilityChanged([this](openvlsi::ObjectId layerId, bool visible) {
-            if (!project_)
-                return;
-            project_->execute("toggle layer visibility", [&](openvlsi::Project &project) {
-                const auto layer = project.layers.find(layerId);
-                if (layer == project.layers.end() ||
-                    !layerAvailableForLayout(project, activeLayoutId_, layer->second) ||
-                    layer->second.visible == visible)
+            layoutPropertiesPanel_->setOnLayoutPathSegmentChanged(
+                [this](openvlsi::ObjectId shapeId, int segmentIndex, int width, openvlsi::ObjectId layer) {
+                    updateLayoutPathSegment(shapeId, segmentIndex, width, layer);
+                });
+            layoutRightTabs->addTab(layoutPropertiesPanel_, QStringLiteral("Properties"));
+            layersPanel_ = new LayersPanel;
+            layersPanel_->setOnCreateLayer([this] { createLayer(); });
+            layersPanel_->setOnLayerSelected([this](openvlsi::ObjectId layerId) {
+                activeLayoutLayerId_ = layerId;
+                if (!project_ || !layoutCanvas_)
                     return;
-                layer->second.visible = visible;
+                const auto styles = layerStylesFor(project_->project());
+                if (const auto style = styles.find(layerId); style != styles.end())
+                    layoutCanvas_->setRectangleStyle(style->second);
             });
-            refreshLayout();
-        });
-        layersPanel_->setOnLayerGroupVisibilityChanged(
-            [this](const std::vector<openvlsi::ObjectId> &layerIds, bool visible) {
+            layersPanel_->setOnLayerVisibilityChanged([this](openvlsi::ObjectId layerId, bool visible) {
+                if (!project_)
+                    return;
+                project_->execute("toggle layer visibility", [&](openvlsi::Project &project) {
+                    const auto layer = project.layers.find(layerId);
+                    if (layer == project.layers.end() ||
+                        !layerAvailableForLayout(project, activeLayoutId_, layer->second) ||
+                        layer->second.visible == visible)
+                        return;
+                    layer->second.visible = visible;
+                });
+                refreshLayout();
+            });
+            layersPanel_->setOnLayerGroupVisibilityChanged([this](const std::vector<openvlsi::ObjectId> &layerIds,
+                                                                  bool visible) {
                 if (!project_ || layerIds.empty())
                     return;
                 bool changed = false;
@@ -15521,939 +15563,972 @@ class DocumentWindow : public QMainWindow {
                 if (changed)
                     refreshLayout();
             });
-        layersPanel_->setOnShowDrawingLayers([this] {
-            if (!project_)
-                return;
-            bool changed = false;
-            project_->execute("show only drawing layers", [&](openvlsi::Project &project) {
-                for (auto &[_, layer] : project.layers) {
-                    if (!layerAvailableForLayout(project, activeLayoutId_, layer))
-                        continue;
-                    const bool visible = layerIsDrawingLayer(layer);
-                    if (layer.visible == visible)
-                        continue;
-                    layer.visible = visible;
-                    changed = true;
-                }
+            layersPanel_->setOnShowDrawingLayers([this] {
+                if (!project_)
+                    return;
+                bool changed = false;
+                project_->execute("show only drawing layers", [&](openvlsi::Project &project) {
+                    for (auto &[_, layer] : project.layers) {
+                        if (!layerAvailableForLayout(project, activeLayoutId_, layer))
+                            continue;
+                        const bool visible = layerIsDrawingLayer(layer);
+                        if (layer.visible == visible)
+                            continue;
+                        layer.visible = visible;
+                        changed = true;
+                    }
+                });
+                if (changed)
+                    refreshLayout();
             });
-            if (changed)
+            layersPanel_->setOnOnlyPortsToggled([this](bool enabled) {
+                layoutOnlyPorts_ = enabled;
                 refreshLayout();
-        });
-        layersPanel_->setOnOnlyPortsToggled([this](bool enabled) {
-            layoutOnlyPorts_ = enabled;
-            refreshLayout();
-        });
-        layersPanel_->setOnAllLayersVisibilityChanged([this](bool visible) {
-            if (!project_)
-                return;
-            bool changed = false;
-            project_->execute(visible ? "show all layers" : "hide all layers", [&](openvlsi::Project &project) {
-                for (auto &[_, layer] : project.layers) {
-                    if (!layerAvailableForLayout(project, activeLayoutId_, layer))
-                        continue;
-                    if (layer.visible == visible)
-                        continue;
-                    layer.visible = visible;
-                    changed = true;
-                }
             });
-            if (!changed)
-                return;
-            layersPanel_->setProject(project_->project(), activeLayoutId_);
-            refreshLayout();
-        });
-        layoutRightTabs->addTab(layersPanel_, QStringLiteral("Layers"));
-        layoutHistoryPanel_ = new HistoryPanel;
-        layoutHistoryPanel_->setOnHistorySelected([this](std::size_t position) { jumpToLayoutHistory(position); });
-        layoutHistoryPanel_->setOnUndo([this] { undoSectionHistory(false); });
-        layoutHistoryPanel_->setOnRedo([this] { redoSectionHistory(false); });
-        layoutRightTabs->addTab(layoutHistoryPanel_, QStringLiteral("History"));
-        layoutWorkspaceLayout->addWidget(layoutRightTabs, 0);
-        layoutLayout->addWidget(layoutContent, 1);
-        const auto layoutTab = documents->addTab(layoutPage, QStringLiteral("Layout"));
-        documents->setTabIcon(layoutTab, openvlsi::tabIcon(QStringLiteral("layout"), 16));
+            layersPanel_->setOnAllLayersVisibilityChanged([this](bool visible) {
+                if (!project_)
+                    return;
+                bool changed = false;
+                project_->execute(visible ? "show all layers" : "hide all layers", [&](openvlsi::Project &project) {
+                    for (auto &[_, layer] : project.layers) {
+                        if (!layerAvailableForLayout(project, activeLayoutId_, layer))
+                            continue;
+                        if (layer.visible == visible)
+                            continue;
+                        layer.visible = visible;
+                        changed = true;
+                    }
+                });
+                if (!changed)
+                    return;
+                layersPanel_->setProject(project_->project(), activeLayoutId_);
+                refreshLayout();
+            });
+            layoutRightTabs->addTab(layersPanel_, QStringLiteral("Layers"));
+            layoutHistoryPanel_ = new HistoryPanel;
+            layoutHistoryPanel_->setOnHistorySelected([this](std::size_t position) { jumpToLayoutHistory(position); });
+            layoutHistoryPanel_->setOnUndo([this] { undoSectionHistory(false); });
+            layoutHistoryPanel_->setOnRedo([this] { redoSectionHistory(false); });
+            layoutRightTabs->addTab(layoutHistoryPanel_, QStringLiteral("History"));
+            layoutWorkspaceLayout->addWidget(layoutRightTabs, 0);
+            layoutLayout->addWidget(layoutContent, 1);
+            const auto layoutTab = documents->addTab(layoutPage, QStringLiteral("Layout"));
+            documents->setTabIcon(layoutTab, openvlsi::tabIcon(QStringLiteral("layout"), 16));
 
-        if (layoutDevicesPanel_) {
-            layoutDevicesPanel_->setOnDeviceSelected([this](const openvlsi::LayoutDeviceCell *cell) {
-                selectedLayoutDevice_ = cell;
-                selectedProjectDeviceCell_ = 0;
-                selectedProjectDevicePreview_ = {};
-                if (const auto projectCell = layoutDevicesPanel_->projectCellForDevice(cell);
-                    projectCell && project_ && project_->project().layoutCells.contains(*projectCell)) {
-                    const auto &layoutCell = project_->project().layoutCells.at(*projectCell);
-                    selectedProjectDeviceCell_ = *projectCell;
-                    selectedProjectDevicePreview_ = projectLayoutDevicePreviewModel(layoutCell);
+            if (layoutDevicesPanel_) {
+                layoutDevicesPanel_->setOnDeviceSelected([this](const openvlsi::LayoutDeviceCell *cell) {
+                    selectedLayoutDevice_ = cell;
+                    selectedProjectDeviceCell_ = 0;
+                    selectedProjectDevicePreview_ = {};
+                    if (const auto projectCell = layoutDevicesPanel_->projectCellForDevice(cell);
+                        projectCell && project_ && project_->project().layoutCells.contains(*projectCell)) {
+                        const auto &layoutCell = project_->project().layoutCells.at(*projectCell);
+                        selectedProjectDeviceCell_ = *projectCell;
+                        selectedProjectDevicePreview_ = projectLayoutDevicePreviewModel(layoutCell);
+                        if (layoutCanvas_)
+                            layoutCanvas_->setDevicePreviewModel(selectedProjectDevicePreview_);
+                        if (layoutPropertiesPanel_ && layoutLeftTabs_ &&
+                            layoutLeftTabs_->currentWidget() == layoutDevicesPanel_) {
+                            layoutPropertiesPanel_->setLayoutCell(layoutCell, selectedProjectDevicePreview_);
+                            if (layoutRightTabs_)
+                                layoutRightTabs_->setCurrentWidget(layoutPropertiesPanel_);
+                        }
+                        return;
+                    }
                     if (layoutCanvas_)
-                        layoutCanvas_->setDevicePreviewModel(selectedProjectDevicePreview_);
+                        layoutCanvas_->setDevicePreview(cell);
                     if (layoutPropertiesPanel_ && layoutLeftTabs_ &&
                         layoutLeftTabs_->currentWidget() == layoutDevicesPanel_) {
-                        layoutPropertiesPanel_->setLayoutCell(layoutCell, selectedProjectDevicePreview_);
+                        layoutPropertiesPanel_->setLayoutDevice(cell);
                         if (layoutRightTabs_)
                             layoutRightTabs_->setCurrentWidget(layoutPropertiesPanel_);
                     }
-                    return;
+                });
+                layoutDevicesPanel_->setOnDeviceActivated([this] {
+                    if (!selectedLayoutDevice_ || (layoutCanvas_ && layoutCanvas_->isReadOnly()))
+                        return;
+                    if (layoutPlaceDeviceTool_)
+                        layoutPlaceDeviceTool_->setChecked(true);
+                    if (layoutCanvas_) {
+                        layoutCanvas_->setTool(LayoutCanvas::Tool::placeDevice);
+                        layoutCanvas_->setFocus();
+                    }
+                    statusBar()->showMessage(QStringLiteral("Click in the layout to place %1")
+                                                 .arg(QString::fromStdString(selectedLayoutDevice_->name)));
+                });
+                selectedLayoutDevice_ = layoutDevicesPanel_->selectedDevice();
+                if (layoutCanvas_) {
+                    layoutCanvas_->setDevicePreview(selectedLayoutDevice_);
+                    layoutCanvas_->setDevicePlacementCallback(
+                        [this](QPointF position) { placeLayoutDevice(position); });
+                    layoutCanvas_->setInstanceActivatedCallback(
+                        [this](openvlsi::ObjectId instanceId) { openLayoutInstanceCell(instanceId); });
+                    layoutCanvas_->setPlannedDeviceActivatedCallback(
+                        [this](openvlsi::ObjectId deviceId) { activateLayoutPlannedDevice(deviceId); });
+                    layoutCanvas_->setPlannedConnectionActivatedCallback(
+                        [this](openvlsi::ObjectId connectionId) { activateLayoutPlannedConnection(connectionId); });
+                    layoutCanvas_->setInstanceSelectionCallback([this](openvlsi::ObjectId instanceId) {
+                        if (layoutHierarchy_)
+                            layoutHierarchy_->selectInstance(instanceId);
+                        refreshLayoutProperties(true);
+                    });
+                    layoutCanvas_->setToolEscapeCallback([this] {
+                        if (layoutSelectTool_)
+                            layoutSelectTool_->setChecked(true);
+                        if (layoutCanvas_)
+                            layoutCanvas_->setTool(LayoutCanvas::Tool::select);
+                        clearLayoutDeviceSelection();
+                        refreshLayoutProperties(true);
+                    });
                 }
-                if (layoutCanvas_)
-                    layoutCanvas_->setDevicePreview(cell);
-                if (layoutPropertiesPanel_ && layoutLeftTabs_ &&
-                    layoutLeftTabs_->currentWidget() == layoutDevicesPanel_) {
-                    layoutPropertiesPanel_->setLayoutDevice(cell);
+            }
+            connect(layoutLeftTabs_, &QTabWidget::currentChanged, this, [this](int) {
+                if (!layoutLeftTabs_ || !layoutDevicesPanel_)
+                    return;
+                if (layoutLeftTabs_->currentWidget() == layoutDevicesPanel_) {
+                    refreshLayoutProperties();
                     if (layoutRightTabs_)
                         layoutRightTabs_->setCurrentWidget(layoutPropertiesPanel_);
-                }
-            });
-            layoutDevicesPanel_->setOnDeviceActivated([this] {
-                if (!selectedLayoutDevice_ || (layoutCanvas_ && layoutCanvas_->isReadOnly()))
-                    return;
-                if (layoutPlaceDeviceTool_)
-                    layoutPlaceDeviceTool_->setChecked(true);
-                if (layoutCanvas_) {
-                    layoutCanvas_->setTool(LayoutCanvas::Tool::placeDevice);
-                    layoutCanvas_->setFocus();
-                }
-                statusBar()->showMessage(QStringLiteral("Click in the layout to place %1")
-                                             .arg(QString::fromStdString(selectedLayoutDevice_->name)));
-            });
-            selectedLayoutDevice_ = layoutDevicesPanel_->selectedDevice();
-            if (layoutCanvas_) {
-                layoutCanvas_->setDevicePreview(selectedLayoutDevice_);
-                layoutCanvas_->setDevicePlacementCallback([this](QPointF position) { placeLayoutDevice(position); });
-                layoutCanvas_->setInstanceActivatedCallback(
-                    [this](openvlsi::ObjectId instanceId) { openLayoutInstanceCell(instanceId); });
-                layoutCanvas_->setPlannedDeviceActivatedCallback(
-                    [this](openvlsi::ObjectId deviceId) { activateLayoutPlannedDevice(deviceId); });
-                layoutCanvas_->setPlannedConnectionActivatedCallback(
-                    [this](openvlsi::ObjectId connectionId) { activateLayoutPlannedConnection(connectionId); });
-                layoutCanvas_->setInstanceSelectionCallback([this](openvlsi::ObjectId instanceId) {
-                    if (layoutHierarchy_)
-                        layoutHierarchy_->selectInstance(instanceId);
-                    refreshLayoutProperties(true);
-                });
-                layoutCanvas_->setToolEscapeCallback([this] {
-                    if (layoutSelectTool_)
-                        layoutSelectTool_->setChecked(true);
-                    if (layoutCanvas_)
-                        layoutCanvas_->setTool(LayoutCanvas::Tool::select);
-                    clearLayoutDeviceSelection();
-                    refreshLayoutProperties(true);
-                });
-            }
-        }
-        connect(layoutLeftTabs_, &QTabWidget::currentChanged, this, [this](int) {
-            if (!layoutLeftTabs_ || !layoutDevicesPanel_)
-                return;
-            if (layoutLeftTabs_->currentWidget() == layoutDevicesPanel_) {
-                refreshLayoutProperties();
-                if (layoutRightTabs_)
-                    layoutRightTabs_->setCurrentWidget(layoutPropertiesPanel_);
-            } else {
-                refreshLayout();
-            }
-        });
-
-        simulationPage_ = new QWidget;
-        auto *simulationLayout = new QVBoxLayout(simulationPage_);
-        simulationLayout->setContentsMargins(0, 0, 0, 0);
-        simulationLayout->setSpacing(0);
-        auto *simulationSplit = new QSplitter(Qt::Horizontal);
-
-        // ── Left panel: SimulationPanel (hierarchy-like tree) ────────────
-        simulationPanel_ = new SimulationPanel;
-        auto *simulationLeftTabs = new QTabWidget;
-        simulationLeftTabs->addTab(simulationPanel_, QStringLiteral("Hierarchy"));
-        simulationLeftTabs->setMinimumWidth(180);
-        simulationLeftTabs->setMaximumWidth(280);
-        simulationSplit->addWidget(simulationLeftTabs);
-
-        // ── Right: simulation editor (properties/graphs) with a side
-        // panel tab group for the netlist ─────────────────────────────────
-        auto *simEditor = new QWidget;
-        auto *simEditorLayout = new QHBoxLayout(simEditor);
-        simEditorLayout->setContentsMargins(6, 6, 6, 6);
-        simulationTabs_ = new QTabWidget;
-        simulationRightTabs_ = new QTabWidget;
-        simulationRightTabs_->setMinimumWidth(240);
-
-        // Properties form – links to the selected SimulationItem fields
-        auto *propertiesPage = new QWidget;
-        auto *propertiesLayout = new QVBoxLayout(propertiesPage);
-        propertiesLayout->setContentsMargins(6, 6, 6, 6);
-        propertiesLayout->setSpacing(4);
-        auto *propertiesColumn = new QVBoxLayout;
-        propertiesColumn->setContentsMargins(0, 0, 0, 0);
-        auto *simulationForm = new QFormLayout;
-        schematicSelector_ = new QComboBox;
-        simulatorSelector_ = new QComboBox;
-        simulatorSelector_->addItem(QStringLiteral("ngspice"), QStringLiteral("ngspice"));
-        simulatorSelector_->addItem(QStringLiteral("Mixed-signal (ngspice + Icarus)"), QStringLiteral("mixed"));
-        analysisSelector_ = new QComboBox;
-        analysisSelector_->addItem(QStringLiteral("Transient"), QStringLiteral("transient"));
-        analysisSelector_->addItem(QStringLiteral("DC sweep"), QStringLiteral("dc"));
-        analysisSelector_->addItem(QStringLiteral("AC sweep"), QStringLiteral("ac"));
-        analysisSelector_->addItem(QStringLiteral("Operating point"), QStringLiteral("op"));
-        analysisSelector_->addItem(QStringLiteral("Noise"), QStringLiteral("noise"));
-        analysisSelector_->addItem(QStringLiteral("Transfer function"), QStringLiteral("tf"));
-        stopTime_ = new QDoubleSpinBox;
-        stopTime_->setRange(1e-12, 1e9);
-        stopTime_->setDecimals(9);
-        stopTime_->setValue(1.0);
-        stepTime_ = new QDoubleSpinBox;
-        stepTime_->setRange(1e-12, 1e9);
-        stepTime_->setDecimals(9);
-        stepTime_->setValue(0.01);
-        useInitialConditions_ = new QCheckBox(QStringLiteral("Use initial conditions"));
-        analysisControl_ = new QLineEdit;
-        analysisControl_->setReadOnly(true);
-        analysisControl_->setPlaceholderText(QStringLiteral("Generated analysis control line"));
-        signalsCapture_ = new QLineEdit;
-        signalsCapture_->setClearButtonEnabled(true);
-        signalsCapture_->setPlaceholderText(QStringLiteral("e.g. v(out), v(in)  (comma-separated)"));
-        signalSelectButton_ = new QPushButton;
-        signalSelectButton_->setFixedWidth(32);
-        signalSelectButton_->setToolTip(QStringLiteral("Select a node or wire from the schematic"));
-        signalSelectButton_->setAccessibleName(QStringLiteral("Select signal from schematic"));
-        signalSelectButton_->setEnabled(false);
-        setLucideIcon(signalSelectButton_, QStringLiteral("mouse-pointer-2"), 16);
-        auto *signalRow = new QWidget;
-        auto *signalRowLayout = new QHBoxLayout(signalRow);
-        signalRowLayout->setContentsMargins(0, 0, 0, 0);
-        signalRowLayout->addWidget(signalsCapture_, 1);
-        signalRowLayout->addWidget(signalSelectButton_);
-        additionalDirectives_ = new QLineEdit;
-        additionalDirectives_->setPlaceholderText(
-            QStringLiteral("Additional SPICE directives, for example: .include models.sp"));
-        simulationForm->addRow(QStringLiteral("Schematic"), schematicSelector_);
-        simulationForm->addRow(QStringLiteral("Simulator"), simulatorSelector_);
-        simulationForm->addRow(QStringLiteral("Analysis"), analysisSelector_);
-        simulationForm->addRow(QStringLiteral("Stop time / end"), stopTime_);
-        simulationForm->addRow(QStringLiteral("Step / increment"), stepTime_);
-        simulationForm->addRow(QString(), useInitialConditions_);
-        simulationForm->addRow(QStringLiteral("Analysis Control Line"), analysisControl_);
-        simulationForm->addRow(QStringLiteral("Signals to capture"), signalRow);
-        simulationForm->addRow(QStringLiteral("Additional directives"), additionalDirectives_);
-        propertiesColumn->addLayout(simulationForm);
-        propertiesColumn->addStretch();
-
-        auto *runButton = new QPushButton(QStringLiteral("Run Simulation"));
-        setLucideIcon(runButton, QStringLiteral("play"), 16);
-        runButton->setToolTip(QStringLiteral("Run simulation"));
-        runButton->setAccessibleName(QStringLiteral("Run simulation"));
-        runButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        runButton->setEnabled(false);
-        simulationRunButton_ = runButton;
-        auto *experimentButton = new QPushButton(QStringLiteral("Experiment Setup…"));
-        setLucideIcon(experimentButton, QStringLiteral("flask-conical"), 16);
-        experimentButton->setToolTip(QStringLiteral("Configure analysis parameters, corners, sweeps, "
-                                                    "Monte Carlo, and measurements"));
-        connect(experimentButton, &QPushButton::clicked, this, [this] { openSimulationExperimentDialog(); });
-        auto *runRow = new QHBoxLayout;
-        runRow->addWidget(runButton, 1);
-        runRow->addWidget(experimentButton, 1);
-        propertiesColumn->addLayout(runRow);
-        propertiesLayout->addLayout(propertiesColumn, 1);
-        simulationTabs_->addTab(propertiesPage, QStringLiteral("Properties"));
-
-        // Graph tabs area
-        auto *graphsPage = new QWidget;
-        simulationGraphsPage_ = graphsPage;
-        auto *graphsLayout = new QHBoxLayout(graphsPage);
-        graphsLayout->setContentsMargins(6, 6, 6, 6);
-        graphsLayout->setSpacing(4);
-        auto *graphControls = new QWidget;
-        graphControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        auto *graphControlsLayout = new QVBoxLayout(graphControls);
-        graphControlsLayout->setContentsMargins(0, 0, 0, 0);
-        graphControlsLayout->setSpacing(2);
-        simulationAddGraphButton_ = new QPushButton;
-        simulationAddGraphButton_->setToolTip(QStringLiteral("Add graph to this simulation"));
-        simulationAddGraphButton_->setAccessibleName(QStringLiteral("Add graph"));
-        simulationAddGraphButton_->setFixedWidth(32);
-        simulationAddGraphButton_->setEnabled(false);
-        setLucideIcon(simulationAddGraphButton_, QStringLiteral("plus"), 16);
-        simulationDeleteGraphButton_ = new QPushButton;
-        simulationDeleteGraphButton_->setToolTip(QStringLiteral("Delete current graph"));
-        simulationDeleteGraphButton_->setAccessibleName(QStringLiteral("Delete current graph"));
-        simulationDeleteGraphButton_->setFixedWidth(32);
-        simulationDeleteGraphButton_->setEnabled(false);
-        setLucideIcon(simulationDeleteGraphButton_, QStringLiteral("trash"), 16);
-        simulationEditGraphButton_ = new QPushButton;
-        simulationEditGraphButton_->setToolTip(QStringLiteral("Edit graph name, axis selections, and limits"));
-        simulationEditGraphButton_->setAccessibleName(QStringLiteral("Edit graph"));
-        simulationEditGraphButton_->setFixedWidth(32);
-        simulationEditGraphButton_->setEnabled(false);
-        setLucideIcon(simulationEditGraphButton_, QStringLiteral("pencil"), 16);
-        simulationGridButton_ = new QPushButton;
-        simulationGridButton_->setCheckable(true);
-        simulationGridButton_->setChecked(true);
-        simulationGridButton_->setToolTip(QStringLiteral("Show or hide the graph grid"));
-        simulationGridButton_->setAccessibleName(QStringLiteral("Toggle graph grid"));
-        simulationGridButton_->setFixedWidth(32);
-        simulationGridButton_->setEnabled(false);
-        setLucideIcon(simulationGridButton_, QStringLiteral("grid-3x3"), 16);
-        simulationLoadVcdButton_ = new QPushButton;
-        simulationLoadVcdButton_->setToolTip(QStringLiteral("Load VCD traces into this simulation's graphs"));
-        simulationLoadVcdButton_->setAccessibleName(QStringLiteral("Load VCD"));
-        simulationLoadVcdButton_->setFixedWidth(32);
-        simulationLoadVcdButton_->setEnabled(false);
-        setLucideIcon(simulationLoadVcdButton_, QStringLiteral("notebook-text"), 16);
-        simulationAnalyzeButton_ = new QPushButton;
-        simulationAnalyzeButton_->setToolTip(
-            QStringLiteral("Waveform analysis: FFT, dB/phase views, derived traces, run overlays, markers"));
-        simulationAnalyzeButton_->setAccessibleName(QStringLiteral("Waveform analysis"));
-        simulationAnalyzeButton_->setFixedWidth(32);
-        simulationAnalyzeButton_->setEnabled(false);
-        setLucideIcon(simulationAnalyzeButton_, QStringLiteral("chart-spline"), 16);
-        graphControlsLayout->addStretch(1);
-        graphControlsLayout->addWidget(simulationAddGraphButton_);
-        graphControlsLayout->addWidget(simulationDeleteGraphButton_);
-        graphControlsLayout->addWidget(simulationEditGraphButton_);
-        graphControlsLayout->addWidget(simulationGridButton_);
-        graphControlsLayout->addWidget(simulationAnalyzeButton_);
-        graphControlsLayout->addWidget(simulationLoadVcdButton_);
-        graphControlsLayout->addStretch(1);
-
-        graphTabs_ = new QTabWidget;
-        graphTabs_->setDocumentMode(true);
-        graphTabs_->setTabsClosable(false);
-        simulationPlot_ = createGraphPlot();
-        graphTabs_->addTab(simulationPlot_, QStringLiteral("Graph 1"));
-        graphsLayout->addWidget(graphControls, 0);
-        graphsLayout->addWidget(graphTabs_, 1);
-        simulationTabs_->addTab(graphsPage, QStringLiteral("Graphs"));
-
-        auto *netlistPage = new QWidget;
-        auto *netlistLayout = new QVBoxLayout(netlistPage);
-        netlistLayout->setContentsMargins(6, 6, 6, 6);
-        netlistLayout->setSpacing(4);
-        simulationNetlist_ = new QPlainTextEdit;
-        simulationNetlist_->setReadOnly(true);
-        simulationNetlist_->setLineWrapMode(QPlainTextEdit::NoWrap);
-        simulationNetlist_->setPlaceholderText(QStringLiteral("Build the netlist to see it here."));
-        netlistLayout->addWidget(simulationNetlist_, 1);
-        simulationBuildNetlistButton_ = new QPushButton(QStringLiteral("Build Netlist"));
-        setLucideIcon(simulationBuildNetlistButton_, QStringLiteral("refresh-cw"), 16);
-        simulationBuildNetlistButton_->setToolTip(QStringLiteral("Generate the netlist for this simulation"));
-        simulationBuildNetlistButton_->setAccessibleName(QStringLiteral("Build simulation netlist"));
-        simulationBuildNetlistButton_->setEnabled(false);
-        simulationBuildNetlistButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        netlistLayout->addWidget(simulationBuildNetlistButton_);
-        simulationRightTabs_->addTab(netlistPage, QStringLiteral("Netlist"));
-
-        auto *testbenchPage = new QWidget;
-        simulationTestbenchPage_ = testbenchPage;
-        auto *testbenchLayout = new QVBoxLayout(testbenchPage);
-        testbenchLayout->setContentsMargins(6, 6, 6, 6);
-        testbenchLayout->setSpacing(4);
-        auto *testbenchSplit = new QSplitter(Qt::Horizontal);
-        testbenchSplit->setChildrenCollapsible(false);
-
-        auto *testbenchExplorer = new QWidget;
-        testbenchExplorer->setMinimumWidth(180);
-        auto *explorerLayout = new QVBoxLayout(testbenchExplorer);
-        explorerLayout->setContentsMargins(6, 6, 6, 6);
-        explorerLayout->setSpacing(4);
-        auto *explorerSearchRow = new QHBoxLayout;
-        digitalTestbenchSearch_ = new QLineEdit;
-        digitalTestbenchSearch_->setPlaceholderText(QStringLiteral("Search testbenches…"));
-        digitalTestbenchSearch_->setClearButtonEnabled(true);
-        digitalTestbenchSearch_->setAccessibleName(QStringLiteral("Search SystemVerilog testbenches"));
-        auto *testbenchAddButton = new QPushButton;
-        testbenchAddButton->setFixedWidth(28);
-        setLucideIcon(testbenchAddButton, QStringLiteral("plus"), 16);
-        testbenchAddButton->setToolTip(QStringLiteral("Add SystemVerilog testbench"));
-        testbenchAddButton->setAccessibleName(QStringLiteral("Add SystemVerilog testbench"));
-        connect(testbenchAddButton, &QPushButton::clicked, this, [this] { addSystemVerilogTestbench(); });
-        simulationTestbenchRunButton_ = new QPushButton;
-        simulationTestbenchRunButton_->setFixedWidth(28);
-        setLucideIcon(simulationTestbenchRunButton_, QStringLiteral("play"), 16);
-        simulationTestbenchRunButton_->setToolTip(QStringLiteral("Run the selected testbench simulation"));
-        simulationTestbenchRunButton_->setAccessibleName(QStringLiteral("Run simulation from testbench"));
-        simulationTestbenchRunButton_->setEnabled(false);
-        connect(simulationTestbenchRunButton_, &QPushButton::clicked, this, [this] { runSimulation(); });
-        explorerSearchRow->addWidget(digitalTestbenchSearch_, 1);
-        explorerSearchRow->addWidget(testbenchAddButton);
-        explorerSearchRow->addWidget(simulationTestbenchRunButton_);
-        explorerLayout->addLayout(explorerSearchRow);
-        digitalTestbenchList_ = new QListWidget;
-        digitalTestbenchList_->setAlternatingRowColors(true);
-        digitalTestbenchList_->setAccessibleName(QStringLiteral("SystemVerilog testbench files"));
-        digitalTestbenchList_->setEnabled(false);
-        explorerLayout->addWidget(digitalTestbenchList_, 1);
-        auto *testbenchLeftTabs = new QTabWidget;
-        testbenchLeftTabs->setMinimumWidth(180);
-        testbenchLeftTabs->addTab(testbenchExplorer, QStringLiteral("Explorer"));
-        testbenchSplit->addWidget(testbenchLeftTabs);
-
-        auto *testbenchEditorColumn = new QWidget;
-        auto *testbenchEditorLayout = new QVBoxLayout(testbenchEditorColumn);
-        testbenchEditorLayout->setContentsMargins(0, 0, 0, 0);
-        testbenchEditorLayout->setSpacing(4);
-        digitalTestbenchEmptyPage_ = new QWidget;
-        auto *emptyLayout = new QVBoxLayout(digitalTestbenchEmptyPage_);
-        emptyLayout->setContentsMargins(24, 24, 24, 24);
-        emptyLayout->setSpacing(12);
-        emptyLayout->addWidget(heading(QStringLiteral("Open a testbench")));
-        auto *emptyDescription = new QLabel(
-            QStringLiteral("Select a SystemVerilog testbench file in the Explorer, or create a new testbench to "
-                           "edit its source and run its simulation."));
-        emptyDescription->setWordWrap(true);
-        emptyDescription->setStyleSheet(
-            QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
-        emptyLayout->addWidget(emptyDescription);
-        auto *createRow = new QHBoxLayout;
-        auto *createTestbenchButton = new QPushButton(QStringLiteral("SystemVerilog Testbench"));
-        // Match the compact choice cards used by the Schematic and Layout
-        // creation forms instead of stretching over the whole empty page.
-        createTestbenchButton->setFixedHeight(64);
-        createTestbenchButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setLucideIcon(createTestbenchButton, QStringLiteral("notebook-text"), 18);
-        createTestbenchButton->setToolTip(QStringLiteral("Create a new SystemVerilog testbench"));
-        connect(createTestbenchButton, &QPushButton::clicked, this, [this] { addSystemVerilogTestbench(); });
-        createRow->addWidget(createTestbenchButton, 1);
-        emptyLayout->addLayout(createRow, 0);
-        emptyLayout->addStretch(1);
-        digitalTestbenchEditorTabs_ = new QTabWidget;
-        digitalTestbenchEditorTabs_->setDocumentMode(true);
-        digitalTestbenchEditorTabs_->setTabsClosable(true);
-        digitalTestbenchEditorTabs_->setMovable(true);
-        connect(digitalTestbenchEditorTabs_, &QTabWidget::tabCloseRequested, this,
-                [this](int index) { closeDigitalTestbenchTab(index); });
-        connect(digitalTestbenchEditorTabs_, &QTabWidget::currentChanged, this, [this](int index) {
-            if (!project_ || !digitalTestbenchEditorTabs_ || index < 0)
-                return;
-            if (dynamic_cast<SimulationPlot *>(digitalTestbenchEditorTabs_->widget(index))) {
-                updateDigitalTestbenchRightPanel();
-                return;
-            }
-            const auto cellId =
-                static_cast<openvlsi::ObjectId>(digitalTestbenchEditorTabs_->tabBar()->tabData(index).toULongLong());
-            if (cellId == 0)
-                return;
-            openvlsi::ObjectId wantedSimulation = 0;
-            for (const auto &[id, simulation] : project_->project().simulations) {
-                if (simulation.schematic == cellId && simulationItemIsDigital(simulation)) {
-                    wantedSimulation = id;
-                    break;
-                }
-            }
-            if (wantedSimulation != 0 && wantedSimulation != activeSimulationId_)
-                selectDigitalTestbenchSimulation(wantedSimulation);
-            updateDigitalTestbenchRightPanel();
-        });
-        digitalTestbenchEditorStack_ = new QStackedWidget;
-        digitalTestbenchEditorStack_->addWidget(digitalTestbenchEmptyPage_);
-        digitalTestbenchEditorStack_->addWidget(digitalTestbenchEditorTabs_);
-        digitalTestbenchEditorStack_->setCurrentWidget(digitalTestbenchEmptyPage_);
-        testbenchEditorLayout->addWidget(digitalTestbenchEditorStack_, 1);
-        testbenchSplit->addWidget(testbenchEditorColumn);
-
-        digitalTestbenchRightTabs_ = new QTabWidget;
-        digitalTestbenchRightTabs_->setMinimumWidth(240);
-        auto *outlinePage = new QWidget;
-        auto *outlineLayout = new QVBoxLayout(outlinePage);
-        outlineLayout->setContentsMargins(6, 6, 6, 6);
-        outlineLayout->setSpacing(4);
-        digitalTestbenchOutline_ = new QTreeWidget;
-        digitalTestbenchOutline_->setHeaderLabels({QStringLiteral("Outline"), QStringLiteral("Line")});
-        digitalTestbenchOutline_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        digitalTestbenchOutline_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-        digitalTestbenchOutline_->setRootIsDecorated(true);
-        outlineLayout->addWidget(digitalTestbenchOutline_, 1);
-        digitalTestbenchRightTabs_->addTab(outlinePage, QStringLiteral("Outline"));
-        auto *infoPage = new QWidget;
-        auto *infoLayout = new QVBoxLayout(infoPage);
-        infoLayout->setContentsMargins(6, 6, 6, 6);
-        infoLayout->setSpacing(4);
-        digitalTestbenchInfo_ = new QTreeWidget;
-        digitalTestbenchInfo_->setHeaderLabels({QStringLiteral("Property"), QStringLiteral("Value")});
-        digitalTestbenchInfo_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-        digitalTestbenchInfo_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-        digitalTestbenchInfo_->setRootIsDecorated(false);
-        infoLayout->addWidget(digitalTestbenchInfo_, 1);
-        digitalTestbenchRightTabs_->addTab(infoPage, QStringLiteral("Testbench"));
-        const auto goToOutlineLine = [this](QTreeWidgetItem *item) {
-            if (!item)
-                return;
-            const auto line = item->data(0, Qt::UserRole).toInt();
-            if (line <= 0)
-                return;
-            if (auto *editor = currentDigitalTestbenchEditor())
-                editor->goToLine(line);
-        };
-        connect(digitalTestbenchOutline_, &QTreeWidget::itemActivated, this,
-                [goToOutlineLine](QTreeWidgetItem *item, int) { goToOutlineLine(item); });
-        connect(digitalTestbenchOutline_, &QTreeWidget::itemDoubleClicked, this,
-                [goToOutlineLine](QTreeWidgetItem *item, int) { goToOutlineLine(item); });
-        testbenchSplit->addWidget(digitalTestbenchRightTabs_);
-        testbenchSplit->setStretchFactor(0, 0);
-        testbenchSplit->setStretchFactor(1, 1);
-        testbenchSplit->setStretchFactor(2, 0);
-        testbenchLayout->addWidget(testbenchSplit, 1);
-        connect(digitalTestbenchSearch_, &QLineEdit::textChanged, this, [this](const QString &text) {
-            if (!digitalTestbenchList_)
-                return;
-            const auto needle = text.trimmed();
-            for (int row = 0; row < digitalTestbenchList_->count(); ++row) {
-                auto *item = digitalTestbenchList_->item(row);
-                item->setHidden(!needle.isEmpty() && !item->text().contains(needle, Qt::CaseInsensitive));
-            }
-            if (auto *current = digitalTestbenchList_->currentItem(); current && current->isHidden()) {
-                digitalTestbenchList_->clearSelection();
-                digitalTestbenchList_->setCurrentRow(-1);
-            }
-        });
-        connect(digitalTestbenchList_, &QListWidget::itemSelectionChanged, this, [this] {
-            if (!project_ || !digitalTestbenchList_)
-                return;
-            auto *item = digitalTestbenchList_->currentItem();
-            if (!item || item->isHidden())
-                return;
-            const auto id = static_cast<openvlsi::ObjectId>(item->data(Qt::UserRole).toULongLong());
-            if (id == 0 || id == activeSimulationId_)
-                return;
-            selectDigitalTestbenchSimulation(id);
-            if (documents_)
-                documents_->setCurrentWidget(simulationTestbenchPage_);
-        });
-        simEditorLayout->addWidget(simulationTabs_, 1);
-        simEditorLayout->addWidget(simulationRightTabs_, 0);
-
-        simulationEditorPage_ = simEditor;
-        simulationRightStack_ = new QStackedWidget;
-        simulationRightStack_->addWidget(simEditor);
-        simulationSplit->addWidget(simulationRightStack_);
-        simulationLayout->addWidget(simulationSplit, 1);
-
-        // ── Wire SimulationPanel ─────────────────────────────────────────
-        simulationPanel_->setOnAddClicked([this] { addSimulation(); });
-        simulationPanel_->setOnAddReport([this] { addReport(); });
-        simulationPanel_->setOnOpenReport([this](openvlsi::ObjectId reportId) { openReportFile(reportId); });
-        simulationPanel_->setOnDeleteClicked([this] { deleteSimulation(); });
-        simulationPanel_->setOnDeleteReport([this](openvlsi::ObjectId reportId) { deleteReport(reportId); });
-        simulationPanel_->setOnSelection([this](openvlsi::ObjectId simId, openvlsi::ObjectId graphId) {
-            if (simId != 0 && reportDirty_)
-                saveReportSource();
-            loadSimulationById(simId, graphId);
-            if (simId != 0 && simulationRightStack_ && simulationEditorPage_)
-                simulationRightStack_->setCurrentWidget(simulationEditorPage_);
-            if (simId != 0 && documents_ && simulationPage_)
-                documents_->setCurrentWidget(simulationPage_);
-        });
-        simulationPanel_->setOnReportSelection(
-            [this](openvlsi::ObjectId reportId, int graphIndex) { selectReport(reportId, graphIndex); });
-        simulationPanel_->setOnAddGraph([this](openvlsi::ObjectId simId) { addGraph(simId); });
-        simulationPanel_->setOnDeleteGraph(
-            [this](openvlsi::ObjectId simId, openvlsi::ObjectId graphId) { deleteGraph(simId, graphId); });
-
-        // ── Wire properties form → save back to project ──────────────────
-        auto saveSimProps = [this] { commitSimulationProperties(); };
-        connect(schematicSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, saveSimProps] {
-            applySimulationLanguageDefaults();
-            saveSimProps();
-            updateSimulationNetlistState();
-        });
-        connect(simulatorSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [saveSimProps] { saveSimProps(); });
-        connect(analysisSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, saveSimProps] {
-            updateAnalysisControlLine();
-            saveSimProps();
-        });
-        connect(stopTime_, &QDoubleSpinBox::editingFinished, this, [this, saveSimProps] {
-            updateAnalysisControlLine();
-            saveSimProps();
-        });
-        connect(stepTime_, &QDoubleSpinBox::editingFinished, this, [this, saveSimProps] {
-            updateAnalysisControlLine();
-            saveSimProps();
-        });
-        connect(stopTime_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-                [this](double) { updateAnalysisControlLine(); });
-        connect(stepTime_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-                [this](double) { updateAnalysisControlLine(); });
-        connect(useInitialConditions_, &QCheckBox::toggled, this, [this, saveSimProps] {
-            updateAnalysisControlLine();
-            saveSimProps();
-        });
-        connect(signalsCapture_, &QLineEdit::editingFinished, this, [saveSimProps] { saveSimProps(); });
-        connect(signalSelectButton_, &QPushButton::clicked, this, [this] { pickSimulationSignal(); });
-        connect(additionalDirectives_, &QLineEdit::editingFinished, this, [saveSimProps] { saveSimProps(); });
-        connect(additionalDirectives_, &QLineEdit::textChanged, this,
-                [this](const QString &) { updateSimulationNetlistState(); });
-        connect(simulationBuildNetlistButton_, &QPushButton::clicked, this, [this] { buildSimulationNetlist(); });
-        updateAnalysisControlLine();
-        updateSimulationControlStates();
-
-        // ── Wire graph buttons ────────────────────────────────────────────
-        connect(simulationAddGraphButton_, &QPushButton::clicked, this, [this] { addGraph(activeSimulationId_); });
-        connect(simulationDeleteGraphButton_, &QPushButton::clicked, this, [this] { deleteCurrentGraph(); });
-        connect(simulationEditGraphButton_, &QPushButton::clicked, this, [this] { editGraph(); });
-        connect(simulationGridButton_, &QPushButton::toggled, this, [this](bool visible) {
-            graphGridVisible_ = visible;
-            if (scriptGridButton_ && scriptGridButton_->isChecked() != visible) {
-                const QSignalBlocker blocker(scriptGridButton_);
-                scriptGridButton_->setChecked(visible);
-            }
-            if (!graphTabs_)
-                return;
-            for (int index = 0; index < graphTabs_->count(); ++index)
-                if (auto *plot = dynamic_cast<SimulationPlot *>(graphTabs_->widget(index)))
-                    plot->setGridVisible(visible);
-        });
-        connect(simulationLoadVcdButton_, &QPushButton::clicked, this, [this] { loadVcdGraphs(); });
-        connect(simulationAnalyzeButton_, &QPushButton::clicked, this, [this] { openWaveformAnalysisDialog(); });
-        connect(graphTabs_, &QTabWidget::currentChanged, this, [this](int) { refreshGraphPlot(); });
-        connect(simulationTabs_, &QTabWidget::currentChanged, this, [this](int index) {
-            if (simulationTabs_ && simulationGraphsPage_ && simulationTabs_->widget(index) == simulationGraphsPage_)
-                loadCachedSimulationRun();
-        });
-
-        // ── Wire schematic / layout tabs ─────────────────────────────────
-        connect(schematicCellTabs_, &QTabWidget::currentChanged, this, [this](int index) {
-            if (index < 0)
-                return;
-            activateSchematicTab(index);
-        });
-        connect(layoutCellTabs_, &QTabWidget::currentChanged, this, [this](int index) {
-            if (index < 0)
-                return;
-            activateLayoutTab(index);
-        });
-        connect(schematicCellTabs_, &QTabWidget::tabCloseRequested, this,
-                [this](int index) { closeSchematicTab(index); });
-        connect(layoutCellTabs_, &QTabWidget::tabCloseRequested, this, [this](int index) { closeLayoutTab(index); });
-        connect(documents_, &QTabWidget::currentChanged, this, [this](int) {
-            if (schematicCanvas_ && schematicCanvas_->isSignalPickMode() &&
-                documents_->currentWidget() != schematicPage_)
-                schematicCanvas_->setSignalPickMode(false);
-            if (documents_ && documents_->currentWidget() == simulationPage_) {
-                bool needAnalogSelection = activeSimulationId_ == 0;
-                if (project_ && activeSimulationId_ != 0) {
-                    const auto active = project_->project().simulations.find(activeSimulationId_);
-                    needAnalogSelection =
-                        active == project_->project().simulations.end() || simulationItemIsDigital(active->second);
-                }
-                if (needAnalogSelection && project_) {
-                    const auto first =
-                        std::find_if(project_->project().simulations.begin(), project_->project().simulations.end(),
-                                     [this](const auto &entry) { return !simulationItemIsDigital(entry.second); });
-                    if (first != project_->project().simulations.end() && simulationPanel_) {
-                        simulationPanel_->selectSimulation(first->first);
-                    } else {
-                        activeSimulationId_ = 0;
-                        rebuildGraphTabs({});
-                        updateSimulationNetlistState();
-                    }
-                } else if (!needAnalogSelection) {
-                    loadCachedSimulationRun();
-                }
-            } else if (documents_ && documents_->currentWidget() == simulationTestbenchPage_) {
-                updateSimulationTestbenchTab();
-            }
-        });
-
-        connect(runButton, &QPushButton::clicked, this, &DocumentWindow::runSimulation);
-        const auto simulationTab = documents->addTab(simulationPage_, QStringLiteral("A/MS Simulation"));
-        documents->setTabIcon(simulationTab, openvlsi::tabIcon(QStringLiteral("ams-simulation"), 16));
-        const auto digitalTestbenchTab =
-            documents->addTab(simulationTestbenchPage_, QStringLiteral("Digital Testbenches"));
-        documents->setTabIcon(digitalTestbenchTab, openvlsi::tabIcon(QStringLiteral("digital-testbenches"), 16));
-
-        implementationController_ = new ImplementationUiController(this);
-        implementationController_->addLogListener([this](openvlsi::ImplementationStage stage, const QString &text) {
-            const auto line = text.trimmed();
-            if (line.isEmpty())
-                return;
-            logMessageText(openvlsi::logging::implementation, line);
-            if (activityPanel_ && !implementationJobId_.isEmpty()) {
-                auto detail = line;
-                if (line.contains(QStringLiteral("Completing")) || line.contains(QStringLiteral("iteration")) ||
-                    line.contains(QStringLiteral("elapsed time =")))
-                    detail = QStringLiteral("%1 · %2").arg(implementationStageLabel(stage), line);
-                activityPanel_->updateJobDetail(implementationJobId_, detail);
-            }
-        });
-        implementationController_->setOnChanged([this] {
-            if (implementationController_ && implementationController_->busy()) {
-                suppressProjectWatcher_ = true;
-                const auto stage = implementationController_->runningStage();
-                const auto *run = implementationController_->activeRun();
-                if (implementationJobId_.isEmpty()) {
-                    const auto title = run && !run->name.empty() ? QString::fromStdString(run->name)
-                                                                 : QStringLiteral("Implementation");
-                    beginImplementationJob(title, stage);
                 } else {
-                    updateImplementationJobStage(stage);
-                }
-            }
-            for (auto *page : implementationPages_)
-                page->refresh();
-        });
-        implementationController_->setOnHdlTextEdited([this](openvlsi::ObjectId id, const std::string &text) {
-            if (!project_)
-                return;
-            auto &cells = project_->project().schematicCells;
-            const auto cell = cells.find(id);
-            if (cell == cells.end() || !cell->second.systemVerilogSchematic)
-                return;
-            if (cell->second.systemVerilogText == text)
-                return;
-            cell->second.systemVerilogText = text;
-            project_->markDirty();
-            updateFileTabDirtyIndicators();
-        });
-        implementationController_->setOnProjectChanged([this] {
-            suppressProjectWatcher_ = false;
-            if (project_ && !projectPath_.isEmpty())
-                reloadProjectFromDisk(false);
-            else if (implementationController_)
-                implementationController_->refresh();
-        });
-        implementationController_->setOnRunFinished([this](int exitCode) {
-            finishImplementationJob(exitCode == 0, exitCode == 0 ? QStringLiteral("Completed")
-                                                                 : QStringLiteral("Exited with code %1").arg(exitCode));
-            if (exitCode != 0)
-                statusBar()->showMessage(
-                    QStringLiteral("Implementation command failed (exit code %1). See the Activity log.").arg(exitCode),
-                    10000);
-            if (exitCode == 0 || !project_ || projectPath_.isEmpty())
-                return;
-            const auto runId = implementationController_->activeRunId();
-            auto found = project_->project().implementationRuns.find(runId);
-            if (found == project_->project().implementationRuns.end() ||
-                found->second.status != openvlsi::ImplementationStatus::running)
-                return;
-            project_->execute("mark implementation run failed", [&](openvlsi::Project &project) {
-                auto &run = project.implementationRuns.at(runId);
-                run.status = openvlsi::ImplementationStatus::failed;
-                run.lastError = "openvlsi-cli exited with code " + std::to_string(exitCode);
-                auto &stage = run.stages[run.currentStage];
-                if (stage.status == openvlsi::ImplementationStageStatus::running) {
-                    stage.status = openvlsi::ImplementationStageStatus::failed;
-                    stage.error = run.lastError;
-                    stage.finishedAt = run.updatedAt;
+                    refreshLayout();
                 }
             });
-            try {
-                project_->save(projectPath_.toStdString());
-            } catch (const openvlsi::ProjectError &) {
-            }
-            refreshProject();
-        });
-        implementationController_->setBeforeRun([this] {
-            if (!project_ || projectPath_.isEmpty())
-                return false;
-            try {
-                project_->save(projectPath_.toStdString());
-                captureSavedFileBaselines();
-                projectDiskChangePending_ = false;
-                suppressProjectWatcher_ = true;
-                return true;
-            } catch (const openvlsi::ProjectError &error) {
-                QMessageBox::warning(this, QStringLiteral("Implementation"),
-                                     QStringLiteral("Unable to save the project before running: %1")
-                                         .arg(QString::fromStdString(error.what())));
-                return false;
-            }
-        });
-        const std::pair<openvlsi::ImplementationStage, const char *> implementationTabs[] = {
-            {openvlsi::ImplementationStage::created, "HDL Schematic"},
-            {openvlsi::ImplementationStage::synthesis, "Synthesis"},
-        };
-        int implementationIndex = 1;
-        for (const auto &[stage, label] : implementationTabs) {
-            auto *page = new ImplementationPage(stage, implementationController_);
-            if (stage == openvlsi::ImplementationStage::created) {
-                page->setCreateHdlBlockCallback([this, page] {
-                    const auto id = createSystemVerilogBlock(false);
-                    if (id != 0)
-                        page->selectHdlCell(id);
-                });
-                page->setDeleteHdlBlockCallback([this](openvlsi::ObjectId id) { removeSchematic(id); });
-                page->setCreateTemporaryHdlBlockCallback(
-                    [this](const std::string &text) { return createTemporaryHdlBlock(text); });
-                page->setRenameHdlBlockCallback(
-                    [this](openvlsi::ObjectId id, const std::string &name) { return renameHdlBlock(id, name); });
-                page->setHdlDefaultBlockNameCallback([this] { return nextHdlBlockDefaultName(); });
-            }
-            if (stage == openvlsi::ImplementationStage::synthesis) {
-                page->setElaborateDesignCallback(
-                    [this](openvlsi::ObjectId id, const std::string &pdk) { elaborateHdlDesign(id, pdk); });
-                page->setSynthesizeRunCallback(
-                    [this](openvlsi::ObjectId id, const std::string &pdk) { synthesizeHdlRun(id, pdk); });
-                page->setExportVerilogCallback([this](openvlsi::ObjectId id) { exportTechMappedVerilog(id); });
-                page->setRemoveRunCallback([this](openvlsi::ObjectId id) { removeHdlRun(id); });
-            }
-            implementationPages_.push_back(page);
-            const auto tab = documents->insertTab(implementationIndex++, page, QString::fromLatin1(label));
-            const auto iconName = stage == openvlsi::ImplementationStage::created ? "hdl-schematic" : "synthesis";
-            documents->setTabIcon(tab, openvlsi::tabIcon(QString::fromLatin1(iconName), 16));
         }
 
-        physicalDesignPage_ = new PhysicalDesignPage(implementationController_);
-        for (auto *page : physicalDesignPage_->pages()) {
-            const auto pageStage = page->stage();
-            page->setApplyConfigCallback(
-                [this, pageStage](openvlsi::ObjectId id, const openvlsi::ImplementationConfig &config) {
-                    applyStageConfig(id, config, pageStage);
-                });
-            page->setDrcReportCallback([this](const openvlsi::VerificationReport &report, const QString &stageLabel) {
-                if (drcProcess_ && drcProcess_->state() != QProcess::NotRunning)
+        {
+            OPENVLSI_TRACY_ZONE("Documents/simulation");
+            simulationPage_ = new QWidget;
+            auto *simulationLayout = new QVBoxLayout(simulationPage_);
+            simulationLayout->setContentsMargins(0, 0, 0, 0);
+            simulationLayout->setSpacing(0);
+            auto *simulationSplit = new QSplitter(Qt::Horizontal);
+
+            // ── Left panel: SimulationPanel (hierarchy-like tree) ────────────
+            simulationPanel_ = new SimulationPanel;
+            auto *simulationLeftTabs = new QTabWidget;
+            simulationLeftTabs->addTab(simulationPanel_, QStringLiteral("Hierarchy"));
+            simulationLeftTabs->setMinimumWidth(180);
+            simulationLeftTabs->setMaximumWidth(280);
+            simulationSplit->addWidget(simulationLeftTabs);
+
+            // ── Right: simulation editor (properties/graphs) with a side
+            // panel tab group for the netlist ─────────────────────────────────
+            auto *simEditor = new QWidget;
+            auto *simEditorLayout = new QHBoxLayout(simEditor);
+            simEditorLayout->setContentsMargins(6, 6, 6, 6);
+            simulationTabs_ = new QTabWidget;
+            simulationRightTabs_ = new QTabWidget;
+            simulationRightTabs_->setMinimumWidth(240);
+
+            // Properties form – links to the selected SimulationItem fields
+            auto *propertiesPage = new QWidget;
+            auto *propertiesLayout = new QVBoxLayout(propertiesPage);
+            propertiesLayout->setContentsMargins(6, 6, 6, 6);
+            propertiesLayout->setSpacing(4);
+            auto *propertiesColumn = new QVBoxLayout;
+            propertiesColumn->setContentsMargins(0, 0, 0, 0);
+            auto *simulationForm = new QFormLayout;
+            schematicSelector_ = new QComboBox;
+            simulatorSelector_ = new QComboBox;
+            simulatorSelector_->addItem(QStringLiteral("ngspice"), QStringLiteral("ngspice"));
+            simulatorSelector_->addItem(QStringLiteral("Mixed-signal (ngspice + Icarus)"), QStringLiteral("mixed"));
+            analysisSelector_ = new QComboBox;
+            analysisSelector_->addItem(QStringLiteral("Transient"), QStringLiteral("transient"));
+            analysisSelector_->addItem(QStringLiteral("DC sweep"), QStringLiteral("dc"));
+            analysisSelector_->addItem(QStringLiteral("AC sweep"), QStringLiteral("ac"));
+            analysisSelector_->addItem(QStringLiteral("Operating point"), QStringLiteral("op"));
+            analysisSelector_->addItem(QStringLiteral("Noise"), QStringLiteral("noise"));
+            analysisSelector_->addItem(QStringLiteral("Transfer function"), QStringLiteral("tf"));
+            stopTime_ = new QDoubleSpinBox;
+            stopTime_->setRange(1e-12, 1e9);
+            stopTime_->setDecimals(9);
+            stopTime_->setValue(1.0);
+            stepTime_ = new QDoubleSpinBox;
+            stepTime_->setRange(1e-12, 1e9);
+            stepTime_->setDecimals(9);
+            stepTime_->setValue(0.01);
+            useInitialConditions_ = new QCheckBox(QStringLiteral("Use initial conditions"));
+            analysisControl_ = new QLineEdit;
+            analysisControl_->setReadOnly(true);
+            analysisControl_->setPlaceholderText(QStringLiteral("Generated analysis control line"));
+            signalsCapture_ = new QLineEdit;
+            signalsCapture_->setClearButtonEnabled(true);
+            signalsCapture_->setPlaceholderText(QStringLiteral("e.g. v(out), v(in)  (comma-separated)"));
+            signalSelectButton_ = new QPushButton;
+            signalSelectButton_->setFixedWidth(32);
+            signalSelectButton_->setToolTip(QStringLiteral("Select a node or wire from the schematic"));
+            signalSelectButton_->setAccessibleName(QStringLiteral("Select signal from schematic"));
+            signalSelectButton_->setEnabled(false);
+            setLucideIcon(signalSelectButton_, QStringLiteral("mouse-pointer-2"), 16);
+            auto *signalRow = new QWidget;
+            auto *signalRowLayout = new QHBoxLayout(signalRow);
+            signalRowLayout->setContentsMargins(0, 0, 0, 0);
+            signalRowLayout->addWidget(signalsCapture_, 1);
+            signalRowLayout->addWidget(signalSelectButton_);
+            additionalDirectives_ = new QLineEdit;
+            additionalDirectives_->setPlaceholderText(
+                QStringLiteral("Additional SPICE directives, for example: .include models.sp"));
+            simulationForm->addRow(QStringLiteral("Schematic"), schematicSelector_);
+            simulationForm->addRow(QStringLiteral("Simulator"), simulatorSelector_);
+            simulationForm->addRow(QStringLiteral("Analysis"), analysisSelector_);
+            simulationForm->addRow(QStringLiteral("Stop time / end"), stopTime_);
+            simulationForm->addRow(QStringLiteral("Step / increment"), stepTime_);
+            simulationForm->addRow(QString(), useInitialConditions_);
+            simulationForm->addRow(QStringLiteral("Analysis Control Line"), analysisControl_);
+            simulationForm->addRow(QStringLiteral("Signals to capture"), signalRow);
+            simulationForm->addRow(QStringLiteral("Additional directives"), additionalDirectives_);
+            propertiesColumn->addLayout(simulationForm);
+            propertiesColumn->addStretch();
+
+            auto *runButton = new QPushButton(QStringLiteral("Run Simulation"));
+            setLucideIcon(runButton, QStringLiteral("play"), 16);
+            runButton->setToolTip(QStringLiteral("Run simulation"));
+            runButton->setAccessibleName(QStringLiteral("Run simulation"));
+            runButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            runButton->setEnabled(false);
+            simulationRunButton_ = runButton;
+            auto *experimentButton = new QPushButton(QStringLiteral("Experiment Setup…"));
+            setLucideIcon(experimentButton, QStringLiteral("flask-conical"), 16);
+            experimentButton->setToolTip(QStringLiteral("Configure analysis parameters, corners, sweeps, "
+                                                        "Monte Carlo, and measurements"));
+            connect(experimentButton, &QPushButton::clicked, this, [this] { openSimulationExperimentDialog(); });
+            auto *runRow = new QHBoxLayout;
+            runRow->addWidget(runButton, 1);
+            runRow->addWidget(experimentButton, 1);
+            propertiesColumn->addLayout(runRow);
+            propertiesLayout->addLayout(propertiesColumn, 1);
+            simulationTabs_->addTab(propertiesPage, QStringLiteral("Properties"));
+
+            // Graph tabs area
+            auto *graphsPage = new QWidget;
+            simulationGraphsPage_ = graphsPage;
+            auto *graphsLayout = new QHBoxLayout(graphsPage);
+            graphsLayout->setContentsMargins(6, 6, 6, 6);
+            graphsLayout->setSpacing(4);
+            auto *graphControls = new QWidget;
+            graphControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            auto *graphControlsLayout = new QVBoxLayout(graphControls);
+            graphControlsLayout->setContentsMargins(0, 0, 0, 0);
+            graphControlsLayout->setSpacing(2);
+            simulationAddGraphButton_ = new QPushButton;
+            simulationAddGraphButton_->setToolTip(QStringLiteral("Add graph to this simulation"));
+            simulationAddGraphButton_->setAccessibleName(QStringLiteral("Add graph"));
+            simulationAddGraphButton_->setFixedWidth(32);
+            simulationAddGraphButton_->setEnabled(false);
+            setLucideIcon(simulationAddGraphButton_, QStringLiteral("plus"), 16);
+            simulationDeleteGraphButton_ = new QPushButton;
+            simulationDeleteGraphButton_->setToolTip(QStringLiteral("Delete current graph"));
+            simulationDeleteGraphButton_->setAccessibleName(QStringLiteral("Delete current graph"));
+            simulationDeleteGraphButton_->setFixedWidth(32);
+            simulationDeleteGraphButton_->setEnabled(false);
+            setLucideIcon(simulationDeleteGraphButton_, QStringLiteral("trash"), 16);
+            simulationEditGraphButton_ = new QPushButton;
+            simulationEditGraphButton_->setToolTip(QStringLiteral("Edit graph name, axis selections, and limits"));
+            simulationEditGraphButton_->setAccessibleName(QStringLiteral("Edit graph"));
+            simulationEditGraphButton_->setFixedWidth(32);
+            simulationEditGraphButton_->setEnabled(false);
+            setLucideIcon(simulationEditGraphButton_, QStringLiteral("pencil"), 16);
+            simulationGridButton_ = new QPushButton;
+            simulationGridButton_->setCheckable(true);
+            simulationGridButton_->setChecked(true);
+            simulationGridButton_->setToolTip(QStringLiteral("Show or hide the graph grid"));
+            simulationGridButton_->setAccessibleName(QStringLiteral("Toggle graph grid"));
+            simulationGridButton_->setFixedWidth(32);
+            simulationGridButton_->setEnabled(false);
+            setLucideIcon(simulationGridButton_, QStringLiteral("grid-3x3"), 16);
+            simulationLoadVcdButton_ = new QPushButton;
+            simulationLoadVcdButton_->setToolTip(QStringLiteral("Load VCD traces into this simulation's graphs"));
+            simulationLoadVcdButton_->setAccessibleName(QStringLiteral("Load VCD"));
+            simulationLoadVcdButton_->setFixedWidth(32);
+            simulationLoadVcdButton_->setEnabled(false);
+            setLucideIcon(simulationLoadVcdButton_, QStringLiteral("notebook-text"), 16);
+            simulationAnalyzeButton_ = new QPushButton;
+            simulationAnalyzeButton_->setToolTip(
+                QStringLiteral("Waveform analysis: FFT, dB/phase views, derived traces, run overlays, markers"));
+            simulationAnalyzeButton_->setAccessibleName(QStringLiteral("Waveform analysis"));
+            simulationAnalyzeButton_->setFixedWidth(32);
+            simulationAnalyzeButton_->setEnabled(false);
+            setLucideIcon(simulationAnalyzeButton_, QStringLiteral("chart-spline"), 16);
+            graphControlsLayout->addStretch(1);
+            graphControlsLayout->addWidget(simulationAddGraphButton_);
+            graphControlsLayout->addWidget(simulationDeleteGraphButton_);
+            graphControlsLayout->addWidget(simulationEditGraphButton_);
+            graphControlsLayout->addWidget(simulationGridButton_);
+            graphControlsLayout->addWidget(simulationAnalyzeButton_);
+            graphControlsLayout->addWidget(simulationLoadVcdButton_);
+            graphControlsLayout->addStretch(1);
+
+            graphTabs_ = new QTabWidget;
+            graphTabs_->setDocumentMode(true);
+            graphTabs_->setTabsClosable(false);
+            simulationPlot_ = createGraphPlot();
+            graphTabs_->addTab(simulationPlot_, QStringLiteral("Graph 1"));
+            graphsLayout->addWidget(graphControls, 0);
+            graphsLayout->addWidget(graphTabs_, 1);
+            simulationTabs_->addTab(graphsPage, QStringLiteral("Graphs"));
+
+            auto *netlistPage = new QWidget;
+            auto *netlistLayout = new QVBoxLayout(netlistPage);
+            netlistLayout->setContentsMargins(6, 6, 6, 6);
+            netlistLayout->setSpacing(4);
+            simulationNetlist_ = new QPlainTextEdit;
+            simulationNetlist_->setReadOnly(true);
+            simulationNetlist_->setLineWrapMode(QPlainTextEdit::NoWrap);
+            simulationNetlist_->setPlaceholderText(QStringLiteral("Build the netlist to see it here."));
+            netlistLayout->addWidget(simulationNetlist_, 1);
+            simulationBuildNetlistButton_ = new QPushButton(QStringLiteral("Build Netlist"));
+            setLucideIcon(simulationBuildNetlistButton_, QStringLiteral("refresh-cw"), 16);
+            simulationBuildNetlistButton_->setToolTip(QStringLiteral("Generate the netlist for this simulation"));
+            simulationBuildNetlistButton_->setAccessibleName(QStringLiteral("Build simulation netlist"));
+            simulationBuildNetlistButton_->setEnabled(false);
+            simulationBuildNetlistButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            netlistLayout->addWidget(simulationBuildNetlistButton_);
+            simulationRightTabs_->addTab(netlistPage, QStringLiteral("Netlist"));
+
+            auto *testbenchPage = new QWidget;
+            simulationTestbenchPage_ = testbenchPage;
+            auto *testbenchLayout = new QVBoxLayout(testbenchPage);
+            testbenchLayout->setContentsMargins(6, 6, 6, 6);
+            testbenchLayout->setSpacing(4);
+            auto *testbenchSplit = new QSplitter(Qt::Horizontal);
+            testbenchSplit->setChildrenCollapsible(false);
+
+            auto *testbenchExplorer = new QWidget;
+            testbenchExplorer->setMinimumWidth(180);
+            auto *explorerLayout = new QVBoxLayout(testbenchExplorer);
+            explorerLayout->setContentsMargins(6, 6, 6, 6);
+            explorerLayout->setSpacing(4);
+            auto *explorerSearchRow = new QHBoxLayout;
+            digitalTestbenchSearch_ = new QLineEdit;
+            digitalTestbenchSearch_->setPlaceholderText(QStringLiteral("Search testbenches…"));
+            digitalTestbenchSearch_->setClearButtonEnabled(true);
+            digitalTestbenchSearch_->setAccessibleName(QStringLiteral("Search SystemVerilog testbenches"));
+            auto *testbenchAddButton = new QPushButton;
+            testbenchAddButton->setFixedWidth(28);
+            setLucideIcon(testbenchAddButton, QStringLiteral("plus"), 16);
+            testbenchAddButton->setToolTip(QStringLiteral("Add SystemVerilog testbench"));
+            testbenchAddButton->setAccessibleName(QStringLiteral("Add SystemVerilog testbench"));
+            connect(testbenchAddButton, &QPushButton::clicked, this, [this] { addSystemVerilogTestbench(); });
+            simulationTestbenchRunButton_ = new QPushButton;
+            simulationTestbenchRunButton_->setFixedWidth(28);
+            setLucideIcon(simulationTestbenchRunButton_, QStringLiteral("play"), 16);
+            simulationTestbenchRunButton_->setToolTip(QStringLiteral("Run the selected testbench simulation"));
+            simulationTestbenchRunButton_->setAccessibleName(QStringLiteral("Run simulation from testbench"));
+            simulationTestbenchRunButton_->setEnabled(false);
+            connect(simulationTestbenchRunButton_, &QPushButton::clicked, this, [this] { runSimulation(); });
+            explorerSearchRow->addWidget(digitalTestbenchSearch_, 1);
+            explorerSearchRow->addWidget(testbenchAddButton);
+            explorerSearchRow->addWidget(simulationTestbenchRunButton_);
+            explorerLayout->addLayout(explorerSearchRow);
+            digitalTestbenchList_ = new QListWidget;
+            digitalTestbenchList_->setAlternatingRowColors(true);
+            digitalTestbenchList_->setAccessibleName(QStringLiteral("SystemVerilog testbench files"));
+            digitalTestbenchList_->setEnabled(false);
+            explorerLayout->addWidget(digitalTestbenchList_, 1);
+            auto *testbenchLeftTabs = new QTabWidget;
+            testbenchLeftTabs->setMinimumWidth(180);
+            testbenchLeftTabs->addTab(testbenchExplorer, QStringLiteral("Explorer"));
+            testbenchSplit->addWidget(testbenchLeftTabs);
+
+            auto *testbenchEditorColumn = new QWidget;
+            auto *testbenchEditorLayout = new QVBoxLayout(testbenchEditorColumn);
+            testbenchEditorLayout->setContentsMargins(0, 0, 0, 0);
+            testbenchEditorLayout->setSpacing(4);
+            digitalTestbenchEmptyPage_ = new QWidget;
+            auto *emptyLayout = new QVBoxLayout(digitalTestbenchEmptyPage_);
+            emptyLayout->setContentsMargins(24, 24, 24, 24);
+            emptyLayout->setSpacing(12);
+            emptyLayout->addWidget(heading(QStringLiteral("Open a testbench")));
+            auto *emptyDescription = new QLabel(
+                QStringLiteral("Select a SystemVerilog testbench file in the Explorer, or create a new testbench to "
+                               "edit its source and run its simulation."));
+            emptyDescription->setWordWrap(true);
+            emptyDescription->setStyleSheet(
+                QStringLiteral("color: %1;").arg(openvlsi::uiColor(openvlsi::UiColor::Text2).name()));
+            emptyLayout->addWidget(emptyDescription);
+            auto *createRow = new QHBoxLayout;
+            auto *createTestbenchButton = new QPushButton(QStringLiteral("SystemVerilog Testbench"));
+            // Match the compact choice cards used by the Schematic and Layout
+            // creation forms instead of stretching over the whole empty page.
+            createTestbenchButton->setFixedHeight(64);
+            createTestbenchButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            setLucideIcon(createTestbenchButton, QStringLiteral("notebook-text"), 18);
+            createTestbenchButton->setToolTip(QStringLiteral("Create a new SystemVerilog testbench"));
+            connect(createTestbenchButton, &QPushButton::clicked, this, [this] { addSystemVerilogTestbench(); });
+            createRow->addWidget(createTestbenchButton, 1);
+            emptyLayout->addLayout(createRow, 0);
+            emptyLayout->addStretch(1);
+            digitalTestbenchEditorTabs_ = new QTabWidget;
+            digitalTestbenchEditorTabs_->setDocumentMode(true);
+            digitalTestbenchEditorTabs_->setTabsClosable(true);
+            digitalTestbenchEditorTabs_->setMovable(true);
+            connect(digitalTestbenchEditorTabs_, &QTabWidget::tabCloseRequested, this,
+                    [this](int index) { closeDigitalTestbenchTab(index); });
+            connect(digitalTestbenchEditorTabs_, &QTabWidget::currentChanged, this, [this](int index) {
+                if (!project_ || !digitalTestbenchEditorTabs_ || index < 0)
                     return;
-                drcReportFromPhysicalPreview_ = true;
-                if (activityPanel_)
-                    activityPanel_->setDrcPreviewReport(report, stageLabel);
+                if (dynamic_cast<SimulationPlot *>(digitalTestbenchEditorTabs_->widget(index))) {
+                    updateDigitalTestbenchRightPanel();
+                    return;
+                }
+                const auto cellId = static_cast<openvlsi::ObjectId>(
+                    digitalTestbenchEditorTabs_->tabBar()->tabData(index).toULongLong());
+                if (cellId == 0)
+                    return;
+                openvlsi::ObjectId wantedSimulation = 0;
+                for (const auto &[id, simulation] : project_->project().simulations) {
+                    if (simulation.schematic == cellId && simulationItemIsDigital(simulation)) {
+                        wantedSimulation = id;
+                        break;
+                    }
+                }
+                if (wantedSimulation != 0 && wantedSimulation != activeSimulationId_)
+                    selectDigitalTestbenchSimulation(wantedSimulation);
+                updateDigitalTestbenchRightPanel();
             });
-            page->setTimingMetricsCallback([this](const std::vector<std::pair<QString, QString>> &metrics) {
-                if (activityPanel_)
-                    activityPanel_->setTimingMetrics(metrics);
+            digitalTestbenchEditorStack_ = new QStackedWidget;
+            digitalTestbenchEditorStack_->addWidget(digitalTestbenchEmptyPage_);
+            digitalTestbenchEditorStack_->addWidget(digitalTestbenchEditorTabs_);
+            digitalTestbenchEditorStack_->setCurrentWidget(digitalTestbenchEmptyPage_);
+            testbenchEditorLayout->addWidget(digitalTestbenchEditorStack_, 1);
+            testbenchSplit->addWidget(testbenchEditorColumn);
+
+            digitalTestbenchRightTabs_ = new QTabWidget;
+            digitalTestbenchRightTabs_->setMinimumWidth(240);
+            auto *outlinePage = new QWidget;
+            auto *outlineLayout = new QVBoxLayout(outlinePage);
+            outlineLayout->setContentsMargins(6, 6, 6, 6);
+            outlineLayout->setSpacing(4);
+            digitalTestbenchOutline_ = new QTreeWidget;
+            digitalTestbenchOutline_->setHeaderLabels({QStringLiteral("Outline"), QStringLiteral("Line")});
+            digitalTestbenchOutline_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+            digitalTestbenchOutline_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+            digitalTestbenchOutline_->setRootIsDecorated(true);
+            outlineLayout->addWidget(digitalTestbenchOutline_, 1);
+            digitalTestbenchRightTabs_->addTab(outlinePage, QStringLiteral("Outline"));
+            auto *infoPage = new QWidget;
+            auto *infoLayout = new QVBoxLayout(infoPage);
+            infoLayout->setContentsMargins(6, 6, 6, 6);
+            infoLayout->setSpacing(4);
+            digitalTestbenchInfo_ = new QTreeWidget;
+            digitalTestbenchInfo_->setHeaderLabels({QStringLiteral("Property"), QStringLiteral("Value")});
+            digitalTestbenchInfo_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+            digitalTestbenchInfo_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+            digitalTestbenchInfo_->setRootIsDecorated(false);
+            infoLayout->addWidget(digitalTestbenchInfo_, 1);
+            digitalTestbenchRightTabs_->addTab(infoPage, QStringLiteral("Testbench"));
+            const auto goToOutlineLine = [this](QTreeWidgetItem *item) {
+                if (!item)
+                    return;
+                const auto line = item->data(0, Qt::UserRole).toInt();
+                if (line <= 0)
+                    return;
+                if (auto *editor = currentDigitalTestbenchEditor())
+                    editor->goToLine(line);
+            };
+            connect(digitalTestbenchOutline_, &QTreeWidget::itemActivated, this,
+                    [goToOutlineLine](QTreeWidgetItem *item, int) { goToOutlineLine(item); });
+            connect(digitalTestbenchOutline_, &QTreeWidget::itemDoubleClicked, this,
+                    [goToOutlineLine](QTreeWidgetItem *item, int) { goToOutlineLine(item); });
+            testbenchSplit->addWidget(digitalTestbenchRightTabs_);
+            testbenchSplit->setStretchFactor(0, 0);
+            testbenchSplit->setStretchFactor(1, 1);
+            testbenchSplit->setStretchFactor(2, 0);
+            testbenchLayout->addWidget(testbenchSplit, 1);
+            connect(digitalTestbenchSearch_, &QLineEdit::textChanged, this, [this](const QString &text) {
+                if (!digitalTestbenchList_)
+                    return;
+                const auto needle = text.trimmed();
+                for (int row = 0; row < digitalTestbenchList_->count(); ++row) {
+                    auto *item = digitalTestbenchList_->item(row);
+                    item->setHidden(!needle.isEmpty() && !item->text().contains(needle, Qt::CaseInsensitive));
+                }
+                if (auto *current = digitalTestbenchList_->currentItem(); current && current->isHidden()) {
+                    digitalTestbenchList_->clearSelection();
+                    digitalTestbenchList_->setCurrentRow(-1);
+                }
             });
-            page->setRemoveRunCallback([this](openvlsi::ObjectId id) { removeHdlRun(id); });
-            implementationPages_.push_back(page);
+            connect(digitalTestbenchList_, &QListWidget::itemSelectionChanged, this, [this] {
+                if (!project_ || !digitalTestbenchList_)
+                    return;
+                auto *item = digitalTestbenchList_->currentItem();
+                if (!item || item->isHidden())
+                    return;
+                const auto id = static_cast<openvlsi::ObjectId>(item->data(Qt::UserRole).toULongLong());
+                if (id == 0 || id == activeSimulationId_)
+                    return;
+                selectDigitalTestbenchSimulation(id);
+                if (documents_)
+                    documents_->setCurrentWidget(simulationTestbenchPage_);
+            });
+            simEditorLayout->addWidget(simulationTabs_, 1);
+            simEditorLayout->addWidget(simulationRightTabs_, 0);
+
+            simulationEditorPage_ = simEditor;
+            simulationRightStack_ = new QStackedWidget;
+            simulationRightStack_->addWidget(simEditor);
+            simulationSplit->addWidget(simulationRightStack_);
+            simulationLayout->addWidget(simulationSplit, 1);
+
+            // ── Wire SimulationPanel ─────────────────────────────────────────
+            simulationPanel_->setOnAddClicked([this] { addSimulation(); });
+            simulationPanel_->setOnAddReport([this] { addReport(); });
+            simulationPanel_->setOnOpenReport([this](openvlsi::ObjectId reportId) { openReportFile(reportId); });
+            simulationPanel_->setOnDeleteClicked([this] { deleteSimulation(); });
+            simulationPanel_->setOnDeleteReport([this](openvlsi::ObjectId reportId) { deleteReport(reportId); });
+            simulationPanel_->setOnSelection([this](openvlsi::ObjectId simId, openvlsi::ObjectId graphId) {
+                if (simId != 0 && reportDirty_)
+                    saveReportSource();
+                loadSimulationById(simId, graphId);
+                if (simId != 0 && simulationRightStack_ && simulationEditorPage_)
+                    simulationRightStack_->setCurrentWidget(simulationEditorPage_);
+                if (simId != 0 && documents_ && simulationPage_)
+                    documents_->setCurrentWidget(simulationPage_);
+            });
+            simulationPanel_->setOnReportSelection(
+                [this](openvlsi::ObjectId reportId, int graphIndex) { selectReport(reportId, graphIndex); });
+            simulationPanel_->setOnAddGraph([this](openvlsi::ObjectId simId) { addGraph(simId); });
+            simulationPanel_->setOnDeleteGraph(
+                [this](openvlsi::ObjectId simId, openvlsi::ObjectId graphId) { deleteGraph(simId, graphId); });
+
+            // ── Wire properties form → save back to project ──────────────────
+            auto saveSimProps = [this] { commitSimulationProperties(); };
+            connect(schematicSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, saveSimProps] {
+                applySimulationLanguageDefaults();
+                saveSimProps();
+                updateSimulationNetlistState();
+            });
+            connect(simulatorSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                    [saveSimProps] { saveSimProps(); });
+            connect(analysisSelector_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, saveSimProps] {
+                updateAnalysisControlLine();
+                saveSimProps();
+            });
+            connect(stopTime_, &QDoubleSpinBox::editingFinished, this, [this, saveSimProps] {
+                updateAnalysisControlLine();
+                saveSimProps();
+            });
+            connect(stepTime_, &QDoubleSpinBox::editingFinished, this, [this, saveSimProps] {
+                updateAnalysisControlLine();
+                saveSimProps();
+            });
+            connect(stopTime_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                    [this](double) { updateAnalysisControlLine(); });
+            connect(stepTime_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                    [this](double) { updateAnalysisControlLine(); });
+            connect(useInitialConditions_, &QCheckBox::toggled, this, [this, saveSimProps] {
+                updateAnalysisControlLine();
+                saveSimProps();
+            });
+            connect(signalsCapture_, &QLineEdit::editingFinished, this, [saveSimProps] { saveSimProps(); });
+            connect(signalSelectButton_, &QPushButton::clicked, this, [this] { pickSimulationSignal(); });
+            connect(additionalDirectives_, &QLineEdit::editingFinished, this, [saveSimProps] { saveSimProps(); });
+            connect(additionalDirectives_, &QLineEdit::textChanged, this,
+                    [this](const QString &) { updateSimulationNetlistState(); });
+            connect(simulationBuildNetlistButton_, &QPushButton::clicked, this, [this] { buildSimulationNetlist(); });
+            updateAnalysisControlLine();
+            updateSimulationControlStates();
+
+            // ── Wire graph buttons ────────────────────────────────────────────
+            connect(simulationAddGraphButton_, &QPushButton::clicked, this, [this] { addGraph(activeSimulationId_); });
+            connect(simulationDeleteGraphButton_, &QPushButton::clicked, this, [this] { deleteCurrentGraph(); });
+            connect(simulationEditGraphButton_, &QPushButton::clicked, this, [this] { editGraph(); });
+            connect(simulationGridButton_, &QPushButton::toggled, this, [this](bool visible) {
+                graphGridVisible_ = visible;
+                if (scriptGridButton_ && scriptGridButton_->isChecked() != visible) {
+                    const QSignalBlocker blocker(scriptGridButton_);
+                    scriptGridButton_->setChecked(visible);
+                }
+                if (!graphTabs_)
+                    return;
+                for (int index = 0; index < graphTabs_->count(); ++index)
+                    if (auto *plot = dynamic_cast<SimulationPlot *>(graphTabs_->widget(index)))
+                        plot->setGridVisible(visible);
+            });
+            connect(simulationLoadVcdButton_, &QPushButton::clicked, this, [this] { loadVcdGraphs(); });
+            connect(simulationAnalyzeButton_, &QPushButton::clicked, this, [this] { openWaveformAnalysisDialog(); });
+            connect(graphTabs_, &QTabWidget::currentChanged, this, [this](int) { refreshGraphPlot(); });
+            connect(simulationTabs_, &QTabWidget::currentChanged, this, [this](int index) {
+                if (simulationTabs_ && simulationGraphsPage_ && simulationTabs_->widget(index) == simulationGraphsPage_)
+                    loadCachedSimulationRun();
+            });
+
+            // ── Wire schematic / layout tabs ─────────────────────────────────
+            connect(schematicCellTabs_, &QTabWidget::currentChanged, this, [this](int index) {
+                if (index < 0)
+                    return;
+                activateSchematicTab(index);
+            });
+            connect(layoutCellTabs_, &QTabWidget::currentChanged, this, [this](int index) {
+                if (index < 0)
+                    return;
+                activateLayoutTab(index);
+            });
+            connect(schematicCellTabs_, &QTabWidget::tabCloseRequested, this,
+                    [this](int index) { closeSchematicTab(index); });
+            connect(layoutCellTabs_, &QTabWidget::tabCloseRequested, this,
+                    [this](int index) { closeLayoutTab(index); });
+            connect(documents_, &QTabWidget::currentChanged, this, [this](int) {
+                if (schematicCanvas_ && schematicCanvas_->isSignalPickMode() &&
+                    documents_->currentWidget() != schematicPage_)
+                    schematicCanvas_->setSignalPickMode(false);
+                if (documents_ && documents_->currentWidget() == simulationPage_) {
+                    bool needAnalogSelection = activeSimulationId_ == 0;
+                    if (project_ && activeSimulationId_ != 0) {
+                        const auto active = project_->project().simulations.find(activeSimulationId_);
+                        needAnalogSelection =
+                            active == project_->project().simulations.end() || simulationItemIsDigital(active->second);
+                    }
+                    if (needAnalogSelection && project_) {
+                        const auto first =
+                            std::find_if(project_->project().simulations.begin(), project_->project().simulations.end(),
+                                         [this](const auto &entry) { return !simulationItemIsDigital(entry.second); });
+                        if (first != project_->project().simulations.end() && simulationPanel_) {
+                            simulationPanel_->selectSimulation(first->first);
+                        } else {
+                            activeSimulationId_ = 0;
+                            rebuildGraphTabs({});
+                            updateSimulationNetlistState();
+                        }
+                    } else if (!needAnalogSelection) {
+                        loadCachedSimulationRun();
+                    }
+                } else if (documents_ && documents_->currentWidget() == simulationTestbenchPage_) {
+                    updateSimulationTestbenchTab();
+                }
+            });
+
+            connect(runButton, &QPushButton::clicked, this, &DocumentWindow::runSimulation);
+            const auto simulationTab = documents->addTab(simulationPage_, QStringLiteral("A/MS Simulation"));
+            documents->setTabIcon(simulationTab, openvlsi::tabIcon(QStringLiteral("ams-simulation"), 16));
+            const auto digitalTestbenchTab =
+                documents->addTab(simulationTestbenchPage_, QStringLiteral("Digital Testbenches"));
+            documents->setTabIcon(digitalTestbenchTab, openvlsi::tabIcon(QStringLiteral("digital-testbenches"), 16));
         }
-        const auto physicalTab =
-            documents->insertTab(implementationIndex++, physicalDesignPage_, QStringLiteral("Physical Design"));
-        documents->setTabIcon(physicalTab, openvlsi::tabIcon(QStringLiteral("physical-design"), 16));
 
-        auto *reportsView = new QWidget;
-        reportsView_ = reportsView;
-        auto *reportsLayout = new QVBoxLayout(reportsView_);
-        reportsLayout->setContentsMargins(0, 0, 0, 0);
-
-        reportCodeEditor_ = new QPlainTextEdit;
-        reportCodeEditor_->setReadOnly(true);
-        reportCodeEditor_->setLineWrapMode(QPlainTextEdit::NoWrap);
-        auto reportFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        reportFont.setPointSizeF(std::max(reportFont.pointSizeF(), 10.0));
-        reportCodeEditor_->setFont(reportFont);
-        reportCodeEditor_->setTabStopDistance(reportCodeEditor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
-        reportCodeEditor_->setPlaceholderText(QStringLiteral("Select a simulation script to edit its Python source."));
-        reportHighlighter_ = new PythonSyntaxHighlighter(reportCodeEditor_->document());
-
-        scriptTabs_ = new QTabWidget;
-        scriptTabs_->setDocumentMode(true);
-
-        auto *filePage = new QWidget;
-        auto *fileLayout = new QVBoxLayout(filePage);
-        fileLayout->setContentsMargins(6, 6, 6, 6);
-        fileLayout->setSpacing(4);
-        fileLayout->addWidget(reportCodeEditor_, 1);
-        scriptTabs_->addTab(filePage, QStringLiteral("File"));
-
-        scriptGraphsPage_ = new QWidget;
-        auto *scriptGraphsLayout = new QHBoxLayout(scriptGraphsPage_);
-        scriptGraphsLayout->setContentsMargins(6, 6, 6, 6);
-        scriptGraphsLayout->setSpacing(4);
-        auto *scriptGraphControls = new QWidget;
-        scriptGraphControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        auto *scriptGraphControlsLayout = new QVBoxLayout(scriptGraphControls);
-        scriptGraphControlsLayout->setContentsMargins(0, 0, 0, 0);
-        scriptGraphControlsLayout->setSpacing(2);
-        reportRunButton_ = new QPushButton;
-        reportRunButton_->setToolTip(QStringLiteral("Save and run the selected simulation script"));
-        reportRunButton_->setAccessibleName(QStringLiteral("Run simulation script"));
-        reportRunButton_->setFixedWidth(32);
-        reportRunButton_->setEnabled(false);
-        setLucideIcon(reportRunButton_, QStringLiteral("play"), 16);
-        reportOpenButton_ = new QPushButton;
-        reportOpenButton_->setToolTip(QStringLiteral("Open the simulation script source in an external editor"));
-        reportOpenButton_->setAccessibleName(QStringLiteral("Open simulation script file"));
-        reportOpenButton_->setFixedWidth(32);
-        reportOpenButton_->setEnabled(false);
-        setLucideIcon(reportOpenButton_, QStringLiteral("notebook-text"), 16);
-        scriptGridButton_ = new QPushButton;
-        scriptGridButton_->setCheckable(true);
-        scriptGridButton_->setChecked(true);
-        scriptGridButton_->setToolTip(QStringLiteral("Show or hide the graph grid"));
-        scriptGridButton_->setAccessibleName(QStringLiteral("Toggle script graph grid"));
-        scriptGridButton_->setFixedWidth(32);
-        scriptGridButton_->setEnabled(false);
-        setLucideIcon(scriptGridButton_, QStringLiteral("grid-3x3"), 16);
-        scriptGraphControlsLayout->addStretch(1);
-        scriptGraphControlsLayout->addWidget(reportRunButton_);
-        scriptGraphControlsLayout->addWidget(reportOpenButton_);
-        scriptGraphControlsLayout->addWidget(scriptGridButton_);
-        scriptGraphControlsLayout->addStretch(1);
-
-        scriptGraphViewStack_ = new QStackedWidget;
-        auto *graphPlaceholder = new QWidget;
-        auto *graphPlaceholderLayout = new QVBoxLayout(graphPlaceholder);
-        graphPlaceholderLayout->setContentsMargins(12, 12, 12, 12);
-        auto *graphPlaceholderLabel = new QLabel(QStringLiteral("Run the simulation script to generate graphs."));
-        graphPlaceholderLabel->setAlignment(Qt::AlignCenter);
-        graphPlaceholderLabel->setWordWrap(true);
-        graphPlaceholderLabel->setStyleSheet(QStringLiteral("color: palette(mid);"));
-        graphPlaceholderLayout->addWidget(graphPlaceholderLabel, 1);
-
-        scriptGraphTabs_ = new QTabWidget;
-        scriptGraphTabs_->setDocumentMode(true);
-        scriptGraphViewStack_->addWidget(graphPlaceholder);
-        scriptGraphViewStack_->addWidget(scriptGraphTabs_);
-        scriptGraphViewStack_->setCurrentWidget(graphPlaceholder);
-        scriptGraphsLayout->addWidget(scriptGraphControls, 0);
-        scriptGraphsLayout->addWidget(scriptGraphViewStack_, 1);
-        scriptTabs_->addTab(scriptGraphsPage_, QStringLiteral("Graphs"));
-        reportsLayout->addWidget(scriptTabs_, 1);
-        simulationRightStack_->addWidget(reportsView_);
-
-        reportSaveTimer_ = new QTimer(this);
-        reportSaveTimer_->setSingleShot(true);
-        reportSaveTimer_->setInterval(600);
-        connect(reportSaveTimer_, &QTimer::timeout, this, [this] { saveReportSource(); });
-        connect(reportCodeEditor_, &QPlainTextEdit::textChanged, this, [this] {
-            if (loadingReport_)
-                return;
-            reportDirty_ = true;
-            setReportStatus(QStringLiteral("Unsaved changes"));
-            if (reportSaveTimer_)
-                reportSaveTimer_->start();
-        });
-        connect(reportRunButton_, &QPushButton::clicked, this, [this] { runSelectedReport(); });
-        connect(reportOpenButton_, &QPushButton::clicked, this, [this] { openSelectedReportFile(); });
-        connect(scriptGridButton_, &QPushButton::toggled, this, [this](bool visible) {
-            graphGridVisible_ = visible;
-            if (simulationGridButton_ && simulationGridButton_->isChecked() != visible) {
-                const QSignalBlocker blocker(simulationGridButton_);
-                simulationGridButton_->setChecked(visible);
+        {
+            OPENVLSI_TRACY_ZONE("Documents/implementation");
+            implementationController_ = new ImplementationUiController(this);
+            implementationController_->addLogListener([this](openvlsi::ImplementationStage stage, const QString &text) {
+                const auto line = text.trimmed();
+                if (line.isEmpty())
+                    return;
+                logMessageText(openvlsi::logging::implementation, line);
+                if (activityPanel_ && !implementationJobId_.isEmpty()) {
+                    auto detail = line;
+                    if (line.contains(QStringLiteral("Completing")) || line.contains(QStringLiteral("iteration")) ||
+                        line.contains(QStringLiteral("elapsed time =")))
+                        detail = QStringLiteral("%1 · %2").arg(implementationStageLabel(stage), line);
+                    activityPanel_->updateJobDetail(implementationJobId_, detail);
+                }
+            });
+            implementationController_->setOnChanged([this] {
+                if (implementationController_ && implementationController_->busy()) {
+                    suppressProjectWatcher_ = true;
+                    const auto stage = implementationController_->runningStage();
+                    const auto *run = implementationController_->activeRun();
+                    if (implementationJobId_.isEmpty()) {
+                        const auto title = run && !run->name.empty() ? QString::fromStdString(run->name)
+                                                                     : QStringLiteral("Implementation");
+                        beginImplementationJob(title, stage);
+                    } else {
+                        updateImplementationJobStage(stage);
+                    }
+                }
+                for (auto *page : implementationPages_)
+                    page->refresh();
+            });
+            implementationController_->setOnHdlTextEdited([this](openvlsi::ObjectId id, const std::string &text) {
+                if (!project_)
+                    return;
+                auto &cells = project_->project().schematicCells;
+                const auto cell = cells.find(id);
+                if (cell == cells.end() || !cell->second.systemVerilogSchematic)
+                    return;
+                if (cell->second.systemVerilogText == text)
+                    return;
+                cell->second.systemVerilogText = text;
+                project_->markDirty();
+                updateFileTabDirtyIndicators();
+            });
+            implementationController_->setOnProjectChanged([this] {
+                suppressProjectWatcher_ = false;
+                if (project_ && !projectPath_.isEmpty())
+                    reloadProjectFromDisk(false);
+                else if (implementationController_)
+                    implementationController_->refresh();
+            });
+            implementationController_->setOnRunFinished([this](int exitCode) {
+                finishImplementationJob(exitCode == 0, exitCode == 0
+                                                           ? QStringLiteral("Completed")
+                                                           : QStringLiteral("Exited with code %1").arg(exitCode));
+                if (exitCode != 0)
+                    statusBar()->showMessage(
+                        QStringLiteral("Implementation command failed (exit code %1). See the Activity log.")
+                            .arg(exitCode),
+                        10000);
+                if (exitCode == 0 || !project_ || projectPath_.isEmpty())
+                    return;
+                const auto runId = implementationController_->activeRunId();
+                auto found = project_->project().implementationRuns.find(runId);
+                if (found == project_->project().implementationRuns.end() ||
+                    found->second.status != openvlsi::ImplementationStatus::running)
+                    return;
+                project_->execute("mark implementation run failed", [&](openvlsi::Project &project) {
+                    auto &run = project.implementationRuns.at(runId);
+                    run.status = openvlsi::ImplementationStatus::failed;
+                    run.lastError = "openvlsi-cli exited with code " + std::to_string(exitCode);
+                    auto &stage = run.stages[run.currentStage];
+                    if (stage.status == openvlsi::ImplementationStageStatus::running) {
+                        stage.status = openvlsi::ImplementationStageStatus::failed;
+                        stage.error = run.lastError;
+                        stage.finishedAt = run.updatedAt;
+                    }
+                });
+                try {
+                    project_->save(projectPath_.toStdString());
+                } catch (const openvlsi::ProjectError &) {
+                }
+                refreshProject();
+            });
+            implementationController_->setBeforeRun([this] {
+                if (!project_ || projectPath_.isEmpty())
+                    return false;
+                try {
+                    project_->save(projectPath_.toStdString());
+                    captureSavedFileBaselines();
+                    projectDiskChangePending_ = false;
+                    suppressProjectWatcher_ = true;
+                    return true;
+                } catch (const openvlsi::ProjectError &error) {
+                    QMessageBox::warning(this, QStringLiteral("Implementation"),
+                                         QStringLiteral("Unable to save the project before running: %1")
+                                             .arg(QString::fromStdString(error.what())));
+                    return false;
+                }
+            });
+            const std::pair<openvlsi::ImplementationStage, const char *> implementationTabs[] = {
+                {openvlsi::ImplementationStage::created, "HDL Schematic"},
+                {openvlsi::ImplementationStage::synthesis, "Synthesis"},
+            };
+            int implementationIndex = 1;
+            for (const auto &[stage, label] : implementationTabs) {
+                auto *page = new ImplementationPage(stage, implementationController_);
+                if (stage == openvlsi::ImplementationStage::created) {
+                    page->setCreateHdlBlockCallback([this, page] {
+                        const auto id = createSystemVerilogBlock(false);
+                        if (id != 0)
+                            page->selectHdlCell(id);
+                    });
+                    page->setDeleteHdlBlockCallback([this](openvlsi::ObjectId id) { removeSchematic(id); });
+                    page->setCreateTemporaryHdlBlockCallback(
+                        [this](const std::string &text) { return createTemporaryHdlBlock(text); });
+                    page->setRenameHdlBlockCallback(
+                        [this](openvlsi::ObjectId id, const std::string &name) { return renameHdlBlock(id, name); });
+                    page->setHdlDefaultBlockNameCallback([this] { return nextHdlBlockDefaultName(); });
+                }
+                if (stage == openvlsi::ImplementationStage::synthesis) {
+                    page->setElaborateDesignCallback(
+                        [this](openvlsi::ObjectId id, const std::string &pdk) { elaborateHdlDesign(id, pdk); });
+                    page->setSynthesizeRunCallback(
+                        [this](openvlsi::ObjectId id, const std::string &pdk) { synthesizeHdlRun(id, pdk); });
+                    page->setExportVerilogCallback([this](openvlsi::ObjectId id) { exportTechMappedVerilog(id); });
+                    page->setRemoveRunCallback([this](openvlsi::ObjectId id) { removeHdlRun(id); });
+                }
+                implementationPages_.push_back(page);
+                const auto tab = documents->insertTab(implementationIndex++, page, QString::fromLatin1(label));
+                const auto iconName = stage == openvlsi::ImplementationStage::created ? "hdl-schematic" : "synthesis";
+                documents->setTabIcon(tab, openvlsi::tabIcon(QString::fromLatin1(iconName), 16));
             }
-            if (!scriptGraphTabs_)
-                return;
-            for (int index = 0; index < scriptGraphTabs_->count(); ++index)
-                if (auto *plot = dynamic_cast<SimulationPlot *>(scriptGraphTabs_->widget(index)))
-                    plot->setGridVisible(visible);
-        });
-        connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
-            if (reportDirty_)
-                saveReportSource();
-        });
-        reportRunButton_->setEnabled(false);
-        reportOpenButton_->setEnabled(false);
-        scriptGridButton_->setEnabled(false);
 
-        workspaceStack_ = new WorkspaceStack;
-        startupView_ = new StartupView;
-        startupView_->setOnCreateProject([this](const QString &name, const QString &location, bool createFolder) {
-            createProject(name, location, createFolder);
-        });
-        startupView_->setOnOpenProject([this] { openProject(); });
-        startupView_->setOnOpenRecent([this](const QString &path) { openProjectPath(path); });
-        startupView_->setOnRemoveRecent([this](const QString &path) { removeRecentProject(path); });
-        startupView_->setRecentProjects(loadRecentProjects());
-        workspaceStack_->addWidget(startupView_);
-        workspaceStack_->addWidget(documents);
-        setCentralWidget(workspaceStack_);
-        updateEmptyWorkspaceState();
-        shortcuts_.attachScope(openvlsi::ShortcutScope::schematic, schematicCanvas_);
-        shortcuts_.attachScope(openvlsi::ShortcutScope::layout, layoutCanvas_);
+            physicalDesignPage_ = new PhysicalDesignPage(implementationController_);
+            for (auto *page : physicalDesignPage_->pages()) {
+                const auto pageStage = page->stage();
+                page->setApplyConfigCallback(
+                    [this, pageStage](openvlsi::ObjectId id, const openvlsi::ImplementationConfig &config) {
+                        applyStageConfig(id, config, pageStage);
+                    });
+                page->setDrcReportCallback(
+                    [this](const openvlsi::VerificationReport &report, const QString &stageLabel) {
+                        if (drcProcess_ && drcProcess_->state() != QProcess::NotRunning)
+                            return;
+                        drcReportFromPhysicalPreview_ = true;
+                        if (activityPanel_)
+                            activityPanel_->setDrcPreviewReport(report, stageLabel);
+                    });
+                page->setTimingMetricsCallback([this](const std::vector<std::pair<QString, QString>> &metrics) {
+                    if (activityPanel_)
+                        activityPanel_->setTimingMetrics(metrics);
+                });
+                page->setRemoveRunCallback([this](openvlsi::ObjectId id) { removeHdlRun(id); });
+                implementationPages_.push_back(page);
+            }
+            const auto physicalTab =
+                documents->insertTab(implementationIndex++, physicalDesignPage_, QStringLiteral("Physical Design"));
+            documents->setTabIcon(physicalTab, openvlsi::tabIcon(QStringLiteral("physical-design"), 16));
+        }
+
+        {
+            OPENVLSI_TRACY_ZONE("Documents/reports");
+            auto *reportsView = new QWidget;
+            reportsView_ = reportsView;
+            auto *reportsLayout = new QVBoxLayout(reportsView_);
+            reportsLayout->setContentsMargins(0, 0, 0, 0);
+
+            reportCodeEditor_ = new QPlainTextEdit;
+            reportCodeEditor_->setReadOnly(true);
+            reportCodeEditor_->setLineWrapMode(QPlainTextEdit::NoWrap);
+            auto reportFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            reportFont.setPointSizeF(std::max(reportFont.pointSizeF(), 10.0));
+            reportCodeEditor_->setFont(reportFont);
+            reportCodeEditor_->setTabStopDistance(reportCodeEditor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')) *
+                                                  4);
+            reportCodeEditor_->setPlaceholderText(
+                QStringLiteral("Select a simulation script to edit its Python source."));
+            reportHighlighter_ = new PythonSyntaxHighlighter(reportCodeEditor_->document());
+
+            scriptTabs_ = new QTabWidget;
+            scriptTabs_->setDocumentMode(true);
+
+            auto *filePage = new QWidget;
+            auto *fileLayout = new QVBoxLayout(filePage);
+            fileLayout->setContentsMargins(6, 6, 6, 6);
+            fileLayout->setSpacing(4);
+            fileLayout->addWidget(reportCodeEditor_, 1);
+            scriptTabs_->addTab(filePage, QStringLiteral("File"));
+
+            scriptGraphsPage_ = new QWidget;
+            auto *scriptGraphsLayout = new QHBoxLayout(scriptGraphsPage_);
+            scriptGraphsLayout->setContentsMargins(6, 6, 6, 6);
+            scriptGraphsLayout->setSpacing(4);
+            auto *scriptGraphControls = new QWidget;
+            scriptGraphControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            auto *scriptGraphControlsLayout = new QVBoxLayout(scriptGraphControls);
+            scriptGraphControlsLayout->setContentsMargins(0, 0, 0, 0);
+            scriptGraphControlsLayout->setSpacing(2);
+            reportRunButton_ = new QPushButton;
+            reportRunButton_->setToolTip(QStringLiteral("Save and run the selected simulation script"));
+            reportRunButton_->setAccessibleName(QStringLiteral("Run simulation script"));
+            reportRunButton_->setFixedWidth(32);
+            reportRunButton_->setEnabled(false);
+            setLucideIcon(reportRunButton_, QStringLiteral("play"), 16);
+            reportOpenButton_ = new QPushButton;
+            reportOpenButton_->setToolTip(QStringLiteral("Open the simulation script source in an external editor"));
+            reportOpenButton_->setAccessibleName(QStringLiteral("Open simulation script file"));
+            reportOpenButton_->setFixedWidth(32);
+            reportOpenButton_->setEnabled(false);
+            setLucideIcon(reportOpenButton_, QStringLiteral("notebook-text"), 16);
+            scriptGridButton_ = new QPushButton;
+            scriptGridButton_->setCheckable(true);
+            scriptGridButton_->setChecked(true);
+            scriptGridButton_->setToolTip(QStringLiteral("Show or hide the graph grid"));
+            scriptGridButton_->setAccessibleName(QStringLiteral("Toggle script graph grid"));
+            scriptGridButton_->setFixedWidth(32);
+            scriptGridButton_->setEnabled(false);
+            setLucideIcon(scriptGridButton_, QStringLiteral("grid-3x3"), 16);
+            scriptGraphControlsLayout->addStretch(1);
+            scriptGraphControlsLayout->addWidget(reportRunButton_);
+            scriptGraphControlsLayout->addWidget(reportOpenButton_);
+            scriptGraphControlsLayout->addWidget(scriptGridButton_);
+            scriptGraphControlsLayout->addStretch(1);
+
+            scriptGraphViewStack_ = new QStackedWidget;
+            auto *graphPlaceholder = new QWidget;
+            auto *graphPlaceholderLayout = new QVBoxLayout(graphPlaceholder);
+            graphPlaceholderLayout->setContentsMargins(12, 12, 12, 12);
+            auto *graphPlaceholderLabel = new QLabel(QStringLiteral("Run the simulation script to generate graphs."));
+            graphPlaceholderLabel->setAlignment(Qt::AlignCenter);
+            graphPlaceholderLabel->setWordWrap(true);
+            graphPlaceholderLabel->setStyleSheet(QStringLiteral("color: palette(mid);"));
+            graphPlaceholderLayout->addWidget(graphPlaceholderLabel, 1);
+
+            scriptGraphTabs_ = new QTabWidget;
+            scriptGraphTabs_->setDocumentMode(true);
+            scriptGraphViewStack_->addWidget(graphPlaceholder);
+            scriptGraphViewStack_->addWidget(scriptGraphTabs_);
+            scriptGraphViewStack_->setCurrentWidget(graphPlaceholder);
+            scriptGraphsLayout->addWidget(scriptGraphControls, 0);
+            scriptGraphsLayout->addWidget(scriptGraphViewStack_, 1);
+            scriptTabs_->addTab(scriptGraphsPage_, QStringLiteral("Graphs"));
+            reportsLayout->addWidget(scriptTabs_, 1);
+            simulationRightStack_->addWidget(reportsView_);
+
+            reportSaveTimer_ = new QTimer(this);
+            reportSaveTimer_->setSingleShot(true);
+            reportSaveTimer_->setInterval(600);
+            connect(reportSaveTimer_, &QTimer::timeout, this, [this] { saveReportSource(); });
+            connect(reportCodeEditor_, &QPlainTextEdit::textChanged, this, [this] {
+                if (loadingReport_)
+                    return;
+                reportDirty_ = true;
+                setReportStatus(QStringLiteral("Unsaved changes"));
+                if (reportSaveTimer_)
+                    reportSaveTimer_->start();
+            });
+            connect(reportRunButton_, &QPushButton::clicked, this, [this] { runSelectedReport(); });
+            connect(reportOpenButton_, &QPushButton::clicked, this, [this] { openSelectedReportFile(); });
+            connect(scriptGridButton_, &QPushButton::toggled, this, [this](bool visible) {
+                graphGridVisible_ = visible;
+                if (simulationGridButton_ && simulationGridButton_->isChecked() != visible) {
+                    const QSignalBlocker blocker(simulationGridButton_);
+                    simulationGridButton_->setChecked(visible);
+                }
+                if (!scriptGraphTabs_)
+                    return;
+                for (int index = 0; index < scriptGraphTabs_->count(); ++index)
+                    if (auto *plot = dynamic_cast<SimulationPlot *>(scriptGraphTabs_->widget(index)))
+                        plot->setGridVisible(visible);
+            });
+            connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+                if (reportDirty_)
+                    saveReportSource();
+            });
+            reportRunButton_->setEnabled(false);
+            reportOpenButton_->setEnabled(false);
+            scriptGridButton_->setEnabled(false);
+        }
+
+        {
+            OPENVLSI_TRACY_ZONE("Documents/workspace");
+            workspaceStack_ = new WorkspaceStack;
+            {
+                OPENVLSI_TRACY_ZONE("Workspace/startupViewCtor");
+                startupView_ = new StartupView;
+            }
+            startupView_->setOnCreateProject([this](const QString &name, const QString &location, bool createFolder) {
+                createProject(name, location, createFolder);
+            });
+            startupView_->setOnOpenProject([this] { openProject(); });
+            startupView_->setOnOpenRecent([this](const QString &path) { openProjectPath(path); });
+            startupView_->setOnRemoveRecent([this](const QString &path) { removeRecentProject(path); });
+            {
+                OPENVLSI_TRACY_ZONE("Workspace/startupViewRecent");
+                startupView_->setRecentProjects(loadRecentProjects());
+            }
+            workspaceStack_->addWidget(startupView_);
+            workspaceStack_->addWidget(documents);
+            setCentralWidget(workspaceStack_);
+            {
+                OPENVLSI_TRACY_ZONE("Workspace/updateEmptyState");
+                updateEmptyWorkspaceState();
+            }
+            shortcuts_.attachScope(openvlsi::ShortcutScope::schematic, schematicCanvas_);
+            shortcuts_.attachScope(openvlsi::ShortcutScope::layout, layoutCanvas_);
+        }
     }
 
     QWidget *makeEditor(const QString &title, bool layoutEditor) {
+        OPENVLSI_TRACY_ZONE("Editor/makeEditor");
         auto *editor = new QWidget;
         auto *editorLayout = new QVBoxLayout(editor);
         editorLayout->setContentsMargins(0, 0, 0, 0);
         editorLayout->setSpacing(0);
         QGraphicsView *view = nullptr;
         if (!layoutEditor) {
-            schematicCanvas_ = createSchematicCanvas();
+            {
+                OPENVLSI_TRACY_ZONE("Editor/createSchematicCanvas");
+                schematicCanvas_ = createSchematicCanvas();
+            }
             schematicCanvas_->setCallbacks(
                 [this](openvlsi::ObjectId id, QPointF position) {
                     if (!project_)
@@ -16934,7 +17009,10 @@ class DocumentWindow : public QMainWindow {
             });
             view = schematicCanvas_;
         } else {
-            layoutCanvas_ = createLayoutCanvas();
+            {
+                OPENVLSI_TRACY_ZONE("Editor/createLayoutCanvas");
+                layoutCanvas_ = createLayoutCanvas();
+            }
             layoutCanvas_->setGridVisible(layoutGridVisible_);
             layoutCanvas_->setSnapToGrid(layoutSnapToGrid_);
             connect(layoutCanvas_->scene(), &QGraphicsScene::selectionChanged, this,
@@ -17153,6 +17231,7 @@ class DocumentWindow : public QMainWindow {
     }
 
     QToolBar *createEditorToolbar(bool layoutEditor) {
+        OPENVLSI_TRACY_ZONE("Editor/toolbar");
         auto *toolbar =
             new QToolBar(layoutEditor ? QStringLiteral("Layout tools") : QStringLiteral("Schematic tools"), this);
         toolbar->setMovable(false);
@@ -17613,6 +17692,7 @@ class DocumentWindow : public QMainWindow {
     }
 
     QToolBar *createLayoutOptionsToolbar() {
+        OPENVLSI_TRACY_ZONE("Editor/layoutOptionsToolbar");
         auto *toolbar = new QToolBar(QStringLiteral("Layout options"), this);
         toolbar->setMovable(false);
         toolbar->setIconSize(QSize(18, 18));
