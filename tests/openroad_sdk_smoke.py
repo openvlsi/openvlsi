@@ -305,10 +305,12 @@ def find_helper(explicit: str | None) -> Path:
     configured = explicit or os.environ.get("OPENVLSI_OPENROAD_HELPER")
     if configured:
         candidates.append(Path(configured))
-    candidates.extend(sorted((REPO_ROOT / "build").glob("*/**/openvlsi-openroad")))
+    for pattern in ("openvlsi-openroad", "openvlsi-openroad.exe"):
+        candidates.extend(sorted((REPO_ROOT / "build").glob(f"*/**/{pattern}")))
     cache = Path.home() / ".cache" / "openvlsi" / "openroad-sdk"
     if cache.is_dir():
-        candidates.extend(sorted(cache.glob("OpenROAD-*/bazel-bin/openvlsi_openroad/openvlsi-openroad")))
+        for pattern in ("openvlsi-openroad", "openvlsi-openroad.exe"):
+            candidates.extend(sorted(cache.glob(f"OpenROAD-*/bazel-bin/openvlsi_openroad/{pattern}")))
     on_path = shutil.which("openvlsi-openroad")
     if on_path:
         candidates.append(Path(on_path))

@@ -67,9 +67,11 @@ package list.
 
 ### macOS
 
+Install the Xcode command line tools, then:
+
 ```sh
 brew install qtbase qtsvg libngspice tomlplusplus spdlog nlohmann-json \
-    openssl@3 curl zlib simdjson pkgconf
+    openssl@3 curl zlib simdjson pkgconf bazelisk
 export PKG_CONFIG_PATH="$(brew --prefix qtbase)/lib/pkgconfig:$(brew --prefix qtsvg)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
 ```
 
@@ -104,17 +106,22 @@ xmake f -p mingw -a x86_64 --mingw="$(cygpath -w "$MINGW_PREFIX")" -m release
 
 ### OpenROAD
 
-OpenROAD's C++ helper is built with Bazel and Bash, so `openvlsi-openroad` is
-Linux-only by default. Disable it on other platforms (the rest of OpenVLSI builds
-normally):
+OpenROAD's C++ helper is built with Bazel and Bash. It is enabled by default on
+Linux and macOS and disabled by default on Windows, because the pinned
+OpenROAD/OpenSTA sources do not support native Windows builds. Disable it on any
+platform with:
 
 ```sh
 xmake f --openroad=n
 xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
 ```
 
+On Linux and macOS the helper build requires `bazelisk` or `bazel` on `PATH`.
+`OPENVLSI_OPENROAD_JOBS` sets the Bazel job count and defaults to `2`.
+
 Force it on an unsupported host with `xmake f --openroad=y` only when you have
-provided a compatible `openvlsi-openroad` helper yourself.
+provided a compatible helper in the build output directory (on Windows,
+`openvlsi-openroad.exe`); you can also set `OPENVLSI_OPENROAD_HELPER` at runtime.
 
 Optional targets are cached xmake options: `--gui` and `--python` default to
 enabled when their SDKs are found (pass `=n` to skip or `=y` to require them),
@@ -156,14 +163,14 @@ Optional targets are normal cached xmake options; configure them once with
   ```
 
 - **OpenROAD helper** (requires `bazelisk` or `bazel`; enabled by default on
-  Linux):
+  Linux and macOS):
 
   ```sh
   xmake f -m debug -y --openroad=y
   xmake build -y openvlsi-openroad
   ```
 
-Full-feature release build (Linux, with Qt 6 and the OpenROAD helper):
+Full-feature release build (Linux or macOS, with Qt 6 and the OpenROAD helper):
 
 ```sh
 xmake f -m release -y
@@ -187,8 +194,9 @@ server keeps the code it loaded at process start. `openvlsi-cli --version` and t
 MCP `openvlsi_version` tool print the commit, build time, executable path,
 `build_targets`, and feature flags.
 
-On Linux, building `openvlsi`, `openvlsi-cli`, or `openvlsi-mcp` also builds the required
-`openvlsi-openroad` helper when it is missing. To build it on its own:
+On Linux and macOS, building `openvlsi`, `openvlsi-cli`, or `openvlsi-mcp` also
+builds the required `openvlsi-openroad` helper when it is missing. To build it on
+its own:
 
 ```sh
 xmake build -y openvlsi-openroad
@@ -337,8 +345,9 @@ SDK or Bazel. Relative helper options resolve against `--run-dir`; unknown
 stages or options, missing values, malformed numbers, invalid pin sides, and
 unsupported macro orientations are rejected with exit code 2.
 
-Hosted CI keeps running only the fast suite (configured with `--openroad=n`). The
-real helper is exercised by an opt-in manual (or nightly) gate:
+Hosted CI keeps running only the fast suite (configured with `--openroad=n`).
+The real helper is built by the macOS release jobs and is exercised by an opt-in
+manual (or nightly) gate:
 
 ```sh
 scripts/build-openvlsi-openroad.sh      # or set OPENVLSI_OPENROAD_HELPER

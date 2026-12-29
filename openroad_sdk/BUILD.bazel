@@ -90,6 +90,10 @@ cc_shared_library(
         ":openvlsi_openroad",
         ":openvlsi_openroad_odb",
     ],
-    shared_lib_name = "libopenvlsi_openroad.so",
+    shared_lib_name = select({
+        "@platforms//os:macos": "libopenvlsi_openroad.dylib",
+        "@platforms//os:windows": "openvlsi_openroad.dll",
+        "//conditions:default": "libopenvlsi_openroad.so",
+    }),
     visibility = ["//visibility:public"],
 )

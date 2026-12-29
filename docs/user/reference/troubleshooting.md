@@ -54,7 +54,7 @@ schema and cross-references.
 | `implementation.stage` | A Yosys or OpenROAD stage failed. | Run `implementation-log --stage <stage>` and fix the first error. |
 | `implementation.gds` | KLayout, cell GDS, or the layer map is missing. | Run `implementation-toolchain`; install KLayout or fix the PDK deck. |
 | `RSZ-0089` during placement | The platform has no wire RC values for the corner. | Use a stack that sets `set_wire_rc`, or add the values to the platform config. |
-| Physical stages unavailable | Built with `--openroad=n`. | Use a build configured with OpenROAD enabled. |
+| Physical stages unavailable | Built with `--openroad=n` (the default on Windows), or the helper is missing. | Use a build configured with OpenROAD enabled, or point `OPENVLSI_OPENROAD_HELPER` at a compatible helper. |
 
 ## Getting more detail
 

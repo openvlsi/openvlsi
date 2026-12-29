@@ -33,12 +33,15 @@ The helper must be built against OpenROAD and its Bazel targets. OpenVLSI pins a
 tested OpenROAD/OpenSTA pair in `scripts/openroad-sdk-pins.env`.
 
 `openvlsi-openroad` is built from the pinned source pair (or from
-`OPENVLSI_OPENROAD_SRC`).
+`OPENVLSI_OPENROAD_SRC`) on Linux and macOS. The pinned upstream OpenROAD/OpenSTA
+sources do not support native Windows builds; Windows needs a compatible
+`openvlsi-openroad.exe` supplied through `OPENVLSI_OPENROAD_HELPER`.
 
 ### Automatic source build
 
 The helper is required by the physical implementation flow, so building `openvlsi`,
-`openvlsi-cli`, or `openvlsi-mcp` builds it automatically. To build it on its own:
+`openvlsi-cli`, or `openvlsi-mcp` builds it automatically on Linux and macOS. To
+build it on its own:
 
 ```sh
 xmake build openvlsi-openroad
@@ -88,7 +91,7 @@ The installed layout is:
 ```text
 <prefix>/bin/openvlsi-openroad
 <prefix>/include/openvlsi_openroad/*.hpp
-<prefix>/lib/libopenvlsi_openroad.so
+<prefix>/lib/libopenvlsi_openroad.so      # libopenvlsi_openroad.dylib on macOS
 <prefix>/lib/pkgconfig/openvlsi_openroad.pc
 ```
 
@@ -140,8 +143,8 @@ and an **Export CSV** action for the native maps.
 Physical stages always run through `openvlsi-openroad`. There is no Tcl fallback: if
 the helper cannot be found, `implementation-run` fails with a toolchain error
 and `implementation-toolchain` reports `openvlsi-openroad` as missing. Discovery
-checks `OPENVLSI_OPENROAD_HELPER`, the directory containing `openvlsi-cli`, and `PATH`, in
-that order.
+checks `OPENVLSI_OPENROAD_HELPER`, the directory containing `openvlsi-cli`
+(including `openvlsi-openroad.exe` on Windows), and `PATH`, in that order.
 
 ## Current status
 

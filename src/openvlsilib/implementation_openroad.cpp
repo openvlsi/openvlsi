@@ -322,6 +322,10 @@ std::optional<std::filesystem::path> findOpenVLSIOpenRoadHelper() {
     if (!executable.empty()) {
         if (const auto found = check(executable.parent_path() / "openvlsi-openroad"))
             return found;
+#ifdef _WIN32
+        if (const auto found = check(executable.parent_path() / "openvlsi-openroad.exe"))
+            return found;
+#endif
     }
     if (const auto found = findExecutableOnPath("openvlsi-openroad"))
         return found;

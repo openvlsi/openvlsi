@@ -76,8 +76,14 @@ inline bool hasOpenRoadHelper() {
             return true;
     }
     const auto executable = openvlsi::currentExecutablePath();
-    if (!executable.empty() && isFile(executable.parent_path() / "openvlsi-openroad"))
-        return true;
+    if (!executable.empty()) {
+        if (isFile(executable.parent_path() / "openvlsi-openroad"))
+            return true;
+#ifdef _WIN32
+        if (isFile(executable.parent_path() / "openvlsi-openroad.exe"))
+            return true;
+#endif
+    }
     return hasExecutable("openvlsi-openroad");
 }
 

@@ -26,6 +26,10 @@ if [[ -x "$bindir/openvlsi" ]]; then
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
     cp "$bindir/openvlsi" "$app/Contents/MacOS/openvlsi"
     chmod +x "$app/Contents/MacOS/openvlsi"
+    if [[ -x "$bindir/openvlsi-openroad" ]]; then
+        cp "$bindir/openvlsi-openroad" "$app/Contents/MacOS/openvlsi-openroad"
+        chmod +x "$app/Contents/MacOS/openvlsi-openroad"
+    fi
 
     if [[ -d "$staging/share/openvlsi/symbols" ]]; then
         cp -R "$staging/share/openvlsi/symbols" "$app/Contents/Resources/symbols"
@@ -71,8 +75,11 @@ PLIST
     fi
 
     if command -v dylibbundler >/dev/null 2>&1; then
-        dylibbundler -of -b -x "$app/Contents/MacOS/openvlsi" -d "$app/Contents/Frameworks" \
-            -p @executable_path/../Frameworks || true
+        for app_exe in "$app/Contents/MacOS/openvlsi" "$app/Contents/MacOS/openvlsi-openroad"; do
+            [[ -x "$app_exe" ]] || continue
+            dylibbundler -of -b -x "$app_exe" -d "$app/Contents/Frameworks" \
+                -p @executable_path/../Frameworks || true
+        done
     fi
 fi
 

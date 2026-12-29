@@ -31,9 +31,10 @@ the analog editors. The project hierarchy, Jobs dock, and Reports are shared.
 ## Requirements
 
 - **Synthesis** needs Yosys on `PATH`.
-- **Physical design** needs OpenROAD. Release builds bundle it as
-  `openvlsi-openroad`; builds configured with `--openroad=n` show the tabs but
-  cannot run the physical stages.
+- **Physical design** needs OpenROAD. Builds with `--openroad=y` (the default on
+  Linux and macOS) bundle it as `openvlsi-openroad`; Windows builds, and builds
+  configured with `--openroad=n`, show the tabs but cannot run the physical
+  stages.
 - **Standard cells and timing** come from a PDK package such as SKY130, IHP
   SG13G2, or GF180MCU. Install one with {doc}`/user/shared/packages`.
 

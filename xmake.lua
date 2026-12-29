@@ -10,6 +10,17 @@ local is_windows = is_plat("windows", "mingw", "msys", "cygwin")
 local is_msvc = is_plat("windows")
 local is_macos = is_plat("macosx")
 local is_linux = is_plat("linux")
+local openroad_helper_name = is_windows and "openvlsi-openroad.exe" or "openvlsi-openroad"
+
+local function host_bash()
+    if is_windows then
+        local configured = os.getenv("OPENVLSI_BASH")
+        if configured and configured ~= "" then
+            return configured
+        end
+    end
+    return "bash"
+end
 
 -- Project scripts run in a restricted Lua sandbox, so package discovery is
 -- done by looking for pkg-config metadata in the standard locations. Set
@@ -112,12 +123,12 @@ end
 
 -- Optional targets are normal cached xmake options:
 --   xmake f --openroad=n --gui=n --python=n
--- OpenROAD remains Linux-only by default because its helper is built with Bazel
--- and the Bash build script. GUI and Python targets are skipped when their SDKs
--- are not available.
+-- OpenROAD is enabled by default on Linux and macOS, where its pinned
+-- OpenROAD/OpenSTA sources build with Bazel. Native Windows builds are not
+-- supported by those upstream sources, so the option defaults to disabled there.
 option("openroad")
-    set_default(os.host() == "linux")
-    set_description("Build the OpenROAD physical-design helper")
+    set_default(os.host() == "linux" or os.host() == "macosx")
+    set_description("Build the OpenROAD physical-design helper (Linux and macOS)")
 option_end()
 
 option("gui")
@@ -518,8 +529,9 @@ local function apply_toolchain_flags()
 end
 
 -- The C++ OpenROAD helper is required by the physical implementation flow
--- and the ODB-backed previews. It is Linux-only in the default build because
--- its pinned upstream toolchain is built with Bazel and Bash.
+-- and the ODB-backed previews. It is enabled by default on Linux and macOS,
+-- where its pinned upstream toolchain is built with Bazel and Bash. Native
+-- Windows builds are not supported by the pinned OpenROAD/OpenSTA sources.
 if enable_openroad then
     target("openvlsi-openroad")
         set_kind("phony")
@@ -528,10 +540,10 @@ if enable_openroad then
             -- full OpenROAD Bazel build on every `xmake build/run openvlsi`. Skip it once
             -- the helper is installed; `xmake build -r openvlsi-openroad` still forces a
             -- rebuild.
-            if os.isfile(path.join(target:targetdir(), "openvlsi-openroad")) then
+            if os.isfile(path.join(target:targetdir(), openroad_helper_name)) then
                 return
             end
-            os.execv("bash", {
+            os.execv(host_bash(), {
                 path.join(os.projectdir(), "scripts", "build-openvlsi-openroad.sh"),
                 "--output-dir", target:targetdir()
             })
@@ -882,7 +894,7 @@ task("docs")
 
 task("openroad-sdk")
     on_run(function ()
-        os.exec("bash scripts/build-openvlsi-openroad.sh")
+        os.execv(host_bash(), {path.join(os.projectdir(), "scripts", "build-openvlsi-openroad.sh")})
     end)
     set_menu {usage = "Build the pinned C++ OpenROAD backend"}
 
@@ -926,6 +938,9 @@ xpack("openvlsi")
     add_installfiles("python/*.py", {prefixdir = "share/openvlsi/python"})
     add_installfiles("README.md", {prefixdir = "share/doc/openvlsi"})
     add_installfiles("LICENSE", {prefixdir = "share/doc/openvlsi"})
+    if enable_openroad then
+        add_installfiles(path.join(active_build_dir(), openroad_helper_name), {prefixdir = "bin"})
+    end
     if is_windows then
         -- Bundle the MSYS2/vcpkg runtime DLLs and Qt plugins next to the
         -- executables. Use the MSYS2 bash explicitly: Windows ships a WSL

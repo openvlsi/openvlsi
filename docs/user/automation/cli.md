@@ -444,12 +444,14 @@ are not executed. The same helper provides read-only ODB tooling (`openvlsi-open
 odb-info`, `openvlsi-openroad odb-preview`) and native heat-map CSV export
 (`openvlsi-openroad heatmap --kind placement|routing|power|pin|rudy|irdrop`). It is
 built with `xmake build openvlsi-openroad` (also pulled in by `openvlsi`, `openvlsi-cli`, and
-`openvlsi-mcp` on Linux) from the pinned OpenROAD/OpenSTA revisions; use
+`openvlsi-mcp` on Linux and macOS) from the pinned OpenROAD/OpenSTA revisions; use
 `scripts/build-openvlsi-openroad.sh --sdk-install <prefix>` for an SDK install. See
-`openroad_sdk/README.md`. The helper is Linux-only by default; on Windows and
-macOS build with `--openroad=n`, which leaves the physical
-implementation commands unavailable but keeps schematics, layout editing,
-simulation, packages, and MCP fully functional. Yosys synthesis is technology-independent and writes
+`openroad_sdk/README.md`. The helper is enabled by default on Linux and macOS; the
+pinned upstream does not support native Windows builds, so Windows builds default
+to `--openroad=n`, which leaves the physical implementation commands unavailable
+but keeps schematics, layout editing, simulation, packages, and MCP fully
+functional. A compatible Windows helper can be supplied with
+`OPENVLSI_OPENROAD_HELPER`. Yosys synthesis is technology-independent and writes
 the generic `synth/1_synth.v` netlist. `implementation-map` then maps it to the platform
 standard cells with `dfflibmap`/`abc`, writes `synth/2_tech_map.v`, records
 `logs/01-techmap.log` and `scripts/01-techmap.ys`, and copies the result to

@@ -2783,6 +2783,11 @@ QString ImplementationUiController::helperExecutable() const {
     const auto sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/openvlsi-openroad");
     if (QFileInfo(sibling).isExecutable())
         return sibling;
+#ifdef _WIN32
+    const auto siblingExe = QCoreApplication::applicationDirPath() + QStringLiteral("/openvlsi-openroad.exe");
+    if (QFileInfo(siblingExe).isExecutable())
+        return siblingExe;
+#endif
     const auto fromOpenvlsilib = openvlsi::findOpenRoadHelper();
     if (fromOpenvlsilib)
         return QString::fromStdString(fromOpenvlsilib->string());

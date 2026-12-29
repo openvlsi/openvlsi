@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Build the C++ OpenROAD backend used by OpenVLSI.
+# Build the C++ OpenROAD backend used by OpenVLSI on Linux and macOS.
 #
 # The OpenROAD and OpenSTA revisions are pinned in
 # scripts/openroad-sdk-pins.env. When OPENVLSI_OPENROAD_SRC is not set, the pinned
 # source pair is fetched into a fixed per-user cache; no sibling checkout or AUR
 # tree is required.
+#
+# The pinned OpenROAD/OpenSTA sources do not support native Windows builds.
+# Windows users need a compatible native openvlsi-openroad.exe helper and can
+# point OPENVLSI_OPENROAD_HELPER at it.
 #
 # Usage:
 #   scripts/build-openvlsi-openroad.sh
@@ -15,8 +19,8 @@
 #
 # The helper is copied next to openvlsi-cli by default so OpenVLSI and openvlsi-cli discover
 # it without extra configuration. Set OPENVLSI_OPENROAD_HELPER to override.
-# --sdk-install also installs libopenvlsi_openroad.so, public headers, the harness,
-# and a pkg-config file under the given prefix.
+# --sdk-install also installs the platform shared library, public headers, the
+# harness, and a pkg-config file under the given prefix.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,6 +32,27 @@ fi
 # shellcheck source=scripts/openroad-sdk-pins.env
 source "$pins_file"
 
+host_kernel="$(uname -s)"
+case "$host_kernel" in
+Linux) host_os="linux" ;;
+Darwin) host_os="macosx" ;;
+MINGW* | MSYS* | CYGWIN*) host_os="windows" ;;
+*) host_os="$(printf '%s' "$host_kernel" | tr '[:upper:]' '[:lower:]')" ;;
+esac
+host_arch="$(uname -m)"
+case "$host_arch" in
+aarch64 | arm64) host_arch="arm64" ;;
+x86_64 | amd64) host_arch="x86_64" ;;
+esac
+helper_name="openvlsi-openroad"
+shared_lib_name="libopenvlsi_openroad.so"
+if [[ "$host_os" == "windows" ]]; then
+    helper_name="openvlsi-openroad.exe"
+    shared_lib_name="openvlsi_openroad.dll"
+elif [[ "$host_os" == "macosx" ]]; then
+    shared_lib_name="libopenvlsi_openroad.dylib"
+fi
+
 openroad_src="${OPENVLSI_OPENROAD_SRC:-}"
 install_dir=""
 sdk_install_dir=""
@@ -36,16 +61,16 @@ jobs="${OPENVLSI_OPENROAD_JOBS:-2}"
 refresh=0
 fetch_only=0
 cache_root="$HOME/.cache/openvlsi/openroad-sdk"
-default_dir="$root/build/linux/x86_64/release"
+default_dir="$root/build/$host_os/$host_arch/release"
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
 Options:
-  --install <dir>         Also install openvlsi-openroad into <dir>.
-  --output-dir <dir>      Install openvlsi-openroad into <dir> instead of
-                          build/linux/x86_64/release.
+  --install <dir>         Also install $helper_name into <dir>.
+  --output-dir <dir>      Install $helper_name into <dir> instead of
+                          build/<host>/<arch>/release.
   --sdk-install <dir>     Install the helper, shared library, headers, and
                           pkg-config file under <dir>.
   --jobs <n>              Bazel job count (default: ${jobs}).
@@ -114,16 +139,16 @@ install_helper() {
     [[ -x "$source" ]] || die "helper is not executable: $source"
     local helper_dir="${output_dir:-$default_dir}"
     mkdir -p "$helper_dir"
-    rm -f "$helper_dir/openvlsi-openroad"
-    cp "$source" "$helper_dir/openvlsi-openroad"
-    chmod +x "$helper_dir/openvlsi-openroad"
-    info "Installed $helper_dir/openvlsi-openroad"
+    rm -f "$helper_dir/$helper_name"
+    cp "$source" "$helper_dir/$helper_name"
+    chmod +x "$helper_dir/$helper_name"
+    info "Installed $helper_dir/$helper_name"
     if [[ -n "$install_dir" ]]; then
         mkdir -p "$install_dir"
-        rm -f "$install_dir/openvlsi-openroad"
-        cp "$source" "$install_dir/openvlsi-openroad"
-        chmod +x "$install_dir/openvlsi-openroad"
-        info "Installed $install_dir/openvlsi-openroad"
+        rm -f "$install_dir/$helper_name"
+        cp "$source" "$install_dir/$helper_name"
+        chmod +x "$install_dir/$helper_name"
+        info "Installed $install_dir/$helper_name"
     fi
 }
 
@@ -178,7 +203,10 @@ resolve_openroad_source() {
 }
 
 run_source_build() {
-    local openroad_src_resolved bazel_cmd sdk_target built shared
+    local openroad_src_resolved bazel_cmd sdk_target built shared shared_name candidate
+    if [[ "$host_os" == "windows" ]]; then
+        die "native Windows builds of openvlsi-openroad are not supported: the pinned OpenROAD/OpenSTA sources require Linux or macOS. Supply a compatible $helper_name and set OPENVLSI_OPENROAD_HELPER."
+    fi
     openroad_src_resolved="$(resolve_openroad_source)"
     info "Using OpenROAD source: $openroad_src_resolved"
     if [[ "$fetch_only" -eq 1 ]]; then
@@ -201,19 +229,30 @@ run_source_build() {
         "$bazel_cmd" build --jobs="$jobs" --config=release --//:platform=cli "${build_targets[@]}"
     )
 
-    built="$openroad_src_resolved/bazel-bin/openvlsi_openroad/openvlsi-openroad"
+    built="$openroad_src_resolved/bazel-bin/openvlsi_openroad/$helper_name"
     [[ -x "$built" ]] || die "build finished but $built is missing"
     install_helper "$built"
 
     if [[ -n "$sdk_install_dir" ]]; then
-        shared="$openroad_src_resolved/bazel-bin/openvlsi_openroad/libopenvlsi_openroad.so"
+        shared="$openroad_src_resolved/bazel-bin/openvlsi_openroad/$shared_lib_name"
+        if [[ ! -f "$shared" ]]; then
+            for candidate in \
+                "$openroad_src_resolved/bazel-bin/openvlsi_openroad/libopenvlsi_openroad.so" \
+                "$openroad_src_resolved/bazel-bin/openvlsi_openroad/libopenvlsi_openroad.dylib"; do
+                if [[ -f "$candidate" ]]; then
+                    shared="$candidate"
+                    break
+                fi
+            done
+        fi
         [[ -f "$shared" ]] || die "build finished but $shared is missing"
+        shared_name="$(basename "$shared")"
         mkdir -p "$sdk_install_dir/lib" "$sdk_install_dir/bin" "$sdk_install_dir/include/openvlsi_openroad" \
             "$sdk_install_dir/lib/pkgconfig"
         cp "$root"/openroad_sdk/include/openvlsi_openroad/*.hpp "$sdk_install_dir/include/openvlsi_openroad/"
-        cp "$shared" "$sdk_install_dir/lib/libopenvlsi_openroad.so"
-        cp "$built" "$sdk_install_dir/bin/openvlsi-openroad"
-        chmod +x "$sdk_install_dir/bin/openvlsi-openroad"
+        cp "$shared" "$sdk_install_dir/lib/$shared_name"
+        cp "$built" "$sdk_install_dir/bin/$helper_name"
+        chmod +x "$sdk_install_dir/bin/$helper_name"
         cat >"$sdk_install_dir/lib/pkgconfig/openvlsi_openroad.pc" <<EOF
 prefix=$sdk_install_dir
 exec_prefix=\${prefix}

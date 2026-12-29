@@ -35,7 +35,7 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }}
-    timeout-minutes: 90
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -51,13 +51,14 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       MACOSX_DEPLOYMENT_TARGET: "13.0"
+      OPENVLSI_OPENROAD_JOBS: "2"
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install dependencies
         run: |
-          brew install libngspice tomlplusplus spdlog nlohmann-json openssl@3 curl zlib simdjson pkgconf dylibbundler
+          brew install libngspice tomlplusplus spdlog nlohmann-json openssl@3 curl zlib simdjson pkgconf dylibbundler bazelisk
           python3 -m venv "$RUNNER_TEMP/aqt"
           "$RUNNER_TEMP/aqt/bin/pip" install --quiet aqtinstall
           "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop 6.8.3 clang_64 -O "$HOME/Qt" --archives qtbase qtsvg qtwebsockets
@@ -84,8 +85,13 @@ jobs:
           "$RUNNER_TEMP/xmake-bin/xmake" --version
       - name: Build
         run: |
-          xmake f -y -m release --openroad=n --python=n
+          xmake f -y -m release --openroad=y --python=n
           xmake build -y openvlsi openvlsi-cli openvlsi-pkg openvlsi-mcp
+      - name: Verify OpenROAD helper
+        run: |
+          helper="$(find build -type f -name openvlsi-openroad -print -quit)"
+          test -x "$helper"
+          "$helper" --version
       - name: Package
         run: xmake pack -f zip --autobuild=n -o dist
       - uses: actions/upload-artifact@v4
