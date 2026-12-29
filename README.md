@@ -23,9 +23,8 @@ programmable design workflows.
 
 ![screenshot](.github/screenshot_1.png)
 
-Everything operates on one canonical project model in `openvlsilib`: the desktop
-application, CLI, package manager, MCP server, Python API, and agents are
-interfaces to the same core.
+Use the desktop app to draw schematics and layouts, or automate design workflows
+from the CLI, Python API, or MCP tools.
 
 ## Requirements
 
