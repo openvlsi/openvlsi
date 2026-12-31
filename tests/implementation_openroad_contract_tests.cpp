@@ -305,6 +305,10 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$FAKE_OPENROAD_FAIL_STAGE" ] && [ "$stage" = "$FAKE_OPENROAD_FAIL_STAGE" ]; then
   echo "fake openroad stage $stage exploded" >&2
+  if [ -n "$FAKE_OPENROAD_FAIL_JSON_ERROR" ]; then
+    printf '{"success":false,"cancelled":false,"error":"%s","artifacts":[],"metrics":{},"tools":{}}\n' "$FAKE_OPENROAD_FAIL_JSON_ERROR"
+    exit 1
+  fi
   exit 3
 fi
 mkdir -p db def final reports logs
@@ -448,11 +452,13 @@ exit 0
     // pending.
     REQUIRE(run.stages.at(openvlsi::ImplementationStage::routing).artifacts.size() > 0);
     setenv("FAKE_OPENROAD_FAIL_STAGE", "routing", 1);
+    setenv("FAKE_OPENROAD_FAIL_JSON_ERROR", "IO horizontal layer 'outline' is not defined in the technology", 1);
     openvlsi::ImplementationExecutionOptions failure;
     failure.from = openvlsi::ImplementationStage::routing;
     failure.to = openvlsi::ImplementationStage::final;
     const auto failed = openvlsi::executeImplementationRun(project, run, platform, root, failure);
     unsetenv("FAKE_OPENROAD_FAIL_STAGE");
+    unsetenv("FAKE_OPENROAD_FAIL_JSON_ERROR");
     CHECK(!failed.success);
     CHECK(run.status == openvlsi::ImplementationStatus::failed);
     CHECK(run.currentStage == openvlsi::ImplementationStage::routing);
@@ -461,6 +467,8 @@ exit 0
     const auto &routingState = run.stages.at(openvlsi::ImplementationStage::routing);
     CHECK(routingState.status == openvlsi::ImplementationStageStatus::failed);
     CHECK(routingState.artifacts.empty());
+    CHECK(routingState.error.rfind("Routing failed: IO horizontal layer 'outline' is not defined in the technology",
+                                   0) == 0);
     CHECK(routingState.error.find("fake openroad stage routing exploded") != std::string::npos);
     CHECK(run.lastError.find("fake openroad stage routing exploded") != std::string::npos);
     CHECK(readText(runDirectory / "logs" / "cpp-routing.log")

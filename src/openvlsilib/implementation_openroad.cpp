@@ -437,10 +437,44 @@ void mergeOpenRoadMetrics(const std::filesystem::path &path, std::map<std::strin
     }
 }
 
+std::string helperFailureError(const ProcessResult &result) {
+    const auto findIn = [](const std::string &text) -> std::string {
+        std::size_t end = text.size();
+        while (end > 0) {
+            const auto newline = text.rfind('\n', end - 1);
+            const auto start = newline == std::string::npos ? 0 : newline + 1;
+            const auto line = trim(text.substr(start, end - start));
+            end = start == 0 ? 0 : start - 1;
+            if (line.empty() || line.front() != '{')
+                continue;
+            const auto document = json::parse(line, nullptr, false);
+            if (document.is_discarded() || !document.is_object())
+                continue;
+            const auto success = document.find("success");
+            const auto error = document.find("error");
+            if (success == document.end() || !success->is_boolean() || success->get<bool>())
+                continue;
+            if (error == document.end() || !error->is_string())
+                continue;
+            const auto message = trim(error->get<std::string>());
+            if (!message.empty())
+                return message;
+        }
+        return {};
+    };
+    auto error = findIn(result.stdoutText);
+    if (error.empty())
+        error = findIn(result.logTail);
+    return error;
+}
+
 std::string stageFailureMessage(ImplementationStage stage, const ProcessResult &result) {
     std::ostringstream output;
     output << stageLabel(stage) << " failed";
-    if (!result.error.empty())
+    const auto helperError = helperFailureError(result);
+    if (!helperError.empty())
+        output << ": " << helperError;
+    else if (!result.error.empty())
         output << ": " << result.error;
     if (result.timedOut)
         output << ": timed out";
